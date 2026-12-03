@@ -1,0 +1,27 @@
+# Runtime data
+.dubdesk-data/
+projects/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Build artifacts
+backend/dist/
+backend/cmd/dubdesk/dist/*
+!backend/cmd/dubdesk/dist/.keep
+
+# Frontend
+frontend/dist/
+frontend/node_modules/
+frontend/.vite/
+
+# Optional Python AI worker
+ai-worker/.venv/
+ai-worker/__pycache__/
+ai-worker/.pytest_cache/
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo
+.ui-craft/

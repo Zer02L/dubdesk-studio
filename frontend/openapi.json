@@ -1,0 +1,4444 @@
+{
+  "components": {
+    "schemas": {
+      "AIJobInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AIJobInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "rel_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "Actor": {
+        "additionalProperties": false,
+        "properties": {
+          "color_hex": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "voice_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "voice_type",
+          "color_hex"
+        ],
+        "type": "object"
+      },
+      "ActorConflict": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_id": {
+            "type": "string"
+          },
+          "actor_name": {
+            "type": "string"
+          },
+          "char_a_name": {
+            "type": "string"
+          },
+          "char_b_name": {
+            "type": "string"
+          },
+          "cue_a_id": {
+            "type": "string"
+          },
+          "cue_b_id": {
+            "type": "string"
+          },
+          "gap_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "time_ms": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "actor_id",
+          "actor_name",
+          "cue_a_id",
+          "cue_b_id",
+          "char_a_name",
+          "char_b_name",
+          "gap_ms",
+          "time_ms"
+        ],
+        "type": "object"
+      },
+      "ActorDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ActorDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "color_hex": {
+            "type": "string"
+          },
+          "device_latency_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "discord_user_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "voice_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "voice_type",
+          "color_hex",
+          "device_latency_ms",
+          "discord_user_id"
+        ],
+        "type": "object"
+      },
+      "ActorWorkload": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "character_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/Character"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/ActorConflict"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "cue_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "load_status": {
+            "type": "string"
+          },
+          "recorded_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "share_percent": {
+            "format": "double",
+            "type": "number"
+          },
+          "total_duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "actor",
+          "character_count",
+          "characters",
+          "cue_count",
+          "recorded_count",
+          "total_duration_ms",
+          "share_percent",
+          "conflicts",
+          "load_status"
+        ],
+        "type": "object"
+      },
+      "AttachURLInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AttachURLInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "url": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "AudioTrackDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AudioTrackDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "color_hex": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "offset_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "opus_rel_path": {
+            "type": "string"
+          },
+          "peaks_rel_path": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "solo": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "start_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "volume": {
+            "format": "double",
+            "type": "number"
+          },
+          "wav_rel_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "source",
+          "name",
+          "wav_rel_path",
+          "opus_rel_path",
+          "peaks_rel_path",
+          "start_ms",
+          "offset_ms",
+          "volume",
+          "muted",
+          "solo",
+          "color_hex",
+          "duration_ms",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "AutoBalanceInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AutoBalanceInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "reassign_all": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "AutoBalanceOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AutoBalanceOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/CharacterDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "workload": {
+            "$ref": "#/components/schemas/WorkloadReport"
+          }
+        },
+        "required": [
+          "characters",
+          "workload"
+        ],
+        "type": "object"
+      },
+      "CatalogCharacter": {
+        "additionalProperties": false,
+        "properties": {
+          "avatar": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role"
+        ],
+        "type": "object"
+      },
+      "CatalogDetails": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CatalogDetails.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogCharacter"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "episodes": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogEpisode"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "item": {
+            "$ref": "#/components/schemas/CatalogItem"
+          }
+        },
+        "required": [
+          "item",
+          "characters",
+          "episodes"
+        ],
+        "type": "object"
+      },
+      "CatalogEpisode": {
+        "additionalProperties": false,
+        "properties": {
+          "aired": {
+            "type": "string"
+          },
+          "duration_sec": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "hls_1080_url": {
+            "type": "string"
+          },
+          "hls_720_url": {
+            "type": "string"
+          },
+          "hls_url": {
+            "type": "string"
+          },
+          "number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "title"
+        ],
+        "type": "object"
+      },
+      "CatalogItem": {
+        "additionalProperties": false,
+        "properties": {
+          "anilibria_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "episodes_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "imdb_id": {
+            "type": "string"
+          },
+          "mal_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poster": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "score": {
+            "type": "string"
+          },
+          "synopsis": {
+            "type": "string"
+          },
+          "title_en": {
+            "type": "string"
+          },
+          "title_ja": {
+            "type": "string"
+          },
+          "title_romaji": {
+            "type": "string"
+          },
+          "title_ru": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "year": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "title_en",
+          "type"
+        ],
+        "type": "object"
+      },
+      "Character": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_id": {
+            "type": "string"
+          },
+          "color_hex": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "solo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role",
+          "color_hex",
+          "muted",
+          "solo"
+        ],
+        "type": "object"
+      },
+      "CharacterDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CharacterDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "color_hex": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "solo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "role",
+          "color_hex",
+          "muted",
+          "solo",
+          "note"
+        ],
+        "type": "object"
+      },
+      "ConfigureFFmpegInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ConfigureFFmpegInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "ffmpeg_path": {
+            "type": "string"
+          },
+          "ffprobe_path": {
+            "type": "string"
+          },
+          "rescan": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "CreateActorInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateActorInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "color_hex": {
+            "type": "string"
+          },
+          "device_latency_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "discord_user_id": {
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "voice_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CreateCharInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateCharInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "color_hex": {
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CreateCueInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateCueInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "character_id": {
+            "type": "string"
+          },
+          "end_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "review_note": {
+            "type": "string"
+          },
+          "secondary_text": {
+            "type": "string"
+          },
+          "start_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_ms",
+          "end_ms",
+          "text"
+        ],
+        "type": "object"
+      },
+      "CreateInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "fps_den": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "fps_num": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title_en": {
+            "type": "string"
+          },
+          "title_ru": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title_ru"
+        ],
+        "type": "object"
+      },
+      "CreateSessionInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateSessionInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "anchor_media_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "room_code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "anchor_media_ms"
+        ],
+        "type": "object"
+      },
+      "CreateStyleInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateStyleInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "activate": {
+            "type": "boolean"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "style": {
+            "$ref": "#/components/schemas/SubtitleStyle"
+          }
+        },
+        "required": [
+          "name",
+          "style"
+        ],
+        "type": "object"
+      },
+      "CueDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CueDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "active_take_id": {
+            "type": "string"
+          },
+          "character_id": {
+            "type": "string"
+          },
+          "end_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "review_note": {
+            "type": "string"
+          },
+          "secondary_text": {
+            "type": "string"
+          },
+          "sort_order": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "start_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "takes": {
+            "items": {
+              "$ref": "#/components/schemas/CueTakeDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "start_ms",
+          "end_ms",
+          "text",
+          "secondary_text",
+          "status",
+          "active_take_id",
+          "review_note",
+          "sort_order",
+          "takes"
+        ],
+        "type": "object"
+      },
+      "CueTakeDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cue_id": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "opus_rel_path": {
+            "type": "string"
+          },
+          "peaks_rel_path": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "start_offset_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "wav_rel_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "cue_id",
+          "session_id",
+          "wav_rel_path",
+          "opus_rel_path",
+          "peaks_rel_path",
+          "start_offset_ms",
+          "duration_ms",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "EnvStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/EnvStatus.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "ffmpeg_path": {
+            "type": "string"
+          },
+          "ffprobe_path": {
+            "type": "string"
+          },
+          "hw_encoder": {
+            "type": "string"
+          },
+          "install_hint": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "hw_encoder"
+        ],
+        "type": "object"
+      },
+      "EpisodeDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "anilibria_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "episode_num": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "episode_title": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "imdb_id": {
+            "type": "string"
+          },
+          "mal_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poster_url": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "season": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "mal_id",
+          "imdb_id",
+          "anilibria_id",
+          "season",
+          "episode_num",
+          "episode_title",
+          "poster_url"
+        ],
+        "type": "object"
+      },
+      "ErrorDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "location": {
+            "description": "Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id'",
+            "type": "string"
+          },
+          "message": {
+            "description": "Error message text",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value at the given location"
+          }
+        },
+        "type": "object"
+      },
+      "ErrorModel": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ErrorModel.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "detail": {
+            "description": "A human-readable explanation specific to this occurrence of the problem.",
+            "examples": [
+              "Property foo is required but is missing."
+            ],
+            "type": "string"
+          },
+          "errors": {
+            "description": "Optional list of individual error details",
+            "items": {
+              "$ref": "#/components/schemas/ErrorDetail"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "instance": {
+            "description": "A URI reference that identifies the specific occurrence of the problem.",
+            "examples": [
+              "https://example.com/error-log/abc123"
+            ],
+            "format": "uri",
+            "type": "string"
+          },
+          "status": {
+            "description": "HTTP status code",
+            "examples": [
+              400
+            ],
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "A short, human-readable summary of the problem type. This value should not change between occurrences of the error.",
+            "examples": [
+              "Bad Request"
+            ],
+            "type": "string"
+          },
+          "type": {
+            "default": "about:blank",
+            "description": "A URI reference to human-readable documentation for the error.",
+            "examples": [
+              "https://example.com/errors/example"
+            ],
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ExtractSubInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ExtractSubInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "stream_index": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "stream_index"
+        ],
+        "type": "object"
+      },
+      "FinalizeSessionOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/FinalizeSessionOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "stems": {
+            "items": {
+              "$ref": "#/components/schemas/FinalizedStem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/AudioTrackDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "session_id",
+          "stems",
+          "tracks"
+        ],
+        "type": "object"
+      },
+      "FinalizedStem": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_id": {
+            "type": "string"
+          },
+          "drift_applied": {
+            "type": "boolean"
+          },
+          "drift_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "opus_rel_path": {
+            "type": "string"
+          },
+          "peaks_rel_path": {
+            "type": "string"
+          },
+          "sample_rate": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "start_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "wav_rel_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "actor_id",
+          "session_id",
+          "wav_rel_path",
+          "peaks_rel_path",
+          "start_ms",
+          "duration_ms",
+          "sample_rate",
+          "drift_ms",
+          "drift_applied"
+        ],
+        "type": "object"
+      },
+      "FontsOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/FontsOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "fonts": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "fonts"
+        ],
+        "type": "object"
+      },
+      "HealthStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/HealthStatus.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "device": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "url"
+        ],
+        "type": "object"
+      },
+      "ImportRemoteSubInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ImportRemoteSubInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "as_secondary": {
+            "type": "boolean"
+          },
+          "url": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "JobStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/JobStatus.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "output_path": {
+            "type": "string"
+          },
+          "progress": {
+            "format": "double",
+            "type": "number"
+          },
+          "result": {},
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "kind",
+          "status",
+          "progress"
+        ],
+        "type": "object"
+      },
+      "ListJobsOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ListJobsOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/RenderJobDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "type": "object"
+      },
+      "ListOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ListOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "projects"
+        ],
+        "type": "object"
+      },
+      "MediaAssetDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/MediaAssetDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "audio_track_index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "codec_info_json": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "rel_path": {
+            "type": "string"
+          },
+          "sample_rate": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "kind",
+          "rel_path",
+          "codec_info_json",
+          "audio_track_index",
+          "duration_ms",
+          "sample_rate",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "MpvCmdInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/MpvCmdInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "pos_sec": {
+            "format": "double",
+            "type": "number"
+          },
+          "rate": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "ProjectDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "folder_name": {
+            "type": "string"
+          },
+          "fps_den": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "fps_num": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title_en": {
+            "type": "string"
+          },
+          "title_ru": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "folder_name",
+          "title_ru",
+          "title_en",
+          "fps_num",
+          "fps_den",
+          "duration_ms",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "ProjectSnapshotDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ProjectSnapshotDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "actors": {
+            "items": {
+              "$ref": "#/components/schemas/ActorDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "audio_tracks": {
+            "items": {
+              "$ref": "#/components/schemas/AudioTrackDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/CharacterDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "cues": {
+            "items": {
+              "$ref": "#/components/schemas/CueDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "episode": {
+            "$ref": "#/components/schemas/EpisodeDTO"
+          },
+          "fonts": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "media_assets": {
+            "items": {
+              "$ref": "#/components/schemas/MediaAssetDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectDTO"
+          },
+          "render_jobs": {
+            "items": {
+              "$ref": "#/components/schemas/RenderJobDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "subtitle_styles": {
+            "items": {
+              "$ref": "#/components/schemas/SubtitleStyleRecordDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "project",
+          "media_assets",
+          "actors",
+          "characters",
+          "cues",
+          "audio_tracks",
+          "subtitle_styles",
+          "render_jobs",
+          "fonts"
+        ],
+        "type": "object"
+      },
+      "ProviderStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "cached": {
+            "type": "boolean"
+          },
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "latency_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "ok",
+          "cached",
+          "latency_ms",
+          "count"
+        ],
+        "type": "object"
+      },
+      "RenderJobDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/RenderJobDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "error_text": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "output_rel_path": {
+            "type": "string"
+          },
+          "progress": {
+            "format": "double",
+            "type": "number"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "kind",
+          "status",
+          "progress",
+          "output_rel_path",
+          "error_text",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "SearchResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SearchResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderStatus"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "statuses"
+        ],
+        "type": "object"
+      },
+      "SessionOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SessionOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "anchor_media_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "room_code": {
+            "type": "string"
+          },
+          "started_server_utc_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "room_code",
+          "anchor_media_ms",
+          "started_server_utc_ms",
+          "state",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "StartHLSInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/StartHLSInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "audio_track_index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "low_bitrate_720p": {
+            "type": "boolean"
+          },
+          "start_sec": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "StartHLSOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/StartHLSOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "playlist_url": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "playlist_url",
+          "tier"
+        ],
+        "type": "object"
+      },
+      "StartMpvInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/StartMpvInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "media_path": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "StartRenderInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/StartRenderInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "burn_subtitles": {
+            "type": "boolean"
+          },
+          "format": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SubtitleStyle": {
+        "additionalProperties": false,
+        "properties": {
+          "bgBlur": {
+            "format": "double",
+            "type": "number"
+          },
+          "bgColor": {
+            "type": "string"
+          },
+          "bgMode": {
+            "type": "string"
+          },
+          "bgOpacity": {
+            "format": "double",
+            "type": "number"
+          },
+          "bgPaddingX": {
+            "format": "double",
+            "type": "number"
+          },
+          "bgPaddingY": {
+            "format": "double",
+            "type": "number"
+          },
+          "bgRadius": {
+            "format": "double",
+            "type": "number"
+          },
+          "bottomOffset": {
+            "format": "double",
+            "type": "number"
+          },
+          "fontFamily": {
+            "type": "string"
+          },
+          "fontSize": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "fontWeight": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "letterSpacing": {
+            "format": "double",
+            "type": "number"
+          },
+          "lineHeight": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxWidthPercent": {
+            "format": "double",
+            "type": "number"
+          },
+          "outlineColor": {
+            "type": "string"
+          },
+          "outlineEnabled": {
+            "type": "boolean"
+          },
+          "outlineWidth": {
+            "format": "double",
+            "type": "number"
+          },
+          "shadowBlur": {
+            "format": "double",
+            "type": "number"
+          },
+          "shadowColor": {
+            "type": "string"
+          },
+          "shadowEnabled": {
+            "type": "boolean"
+          },
+          "shadowOffsetX": {
+            "format": "double",
+            "type": "number"
+          },
+          "shadowOffsetY": {
+            "format": "double",
+            "type": "number"
+          },
+          "shadowOpacity": {
+            "format": "double",
+            "type": "number"
+          },
+          "showSecondaryLang": {
+            "type": "boolean"
+          },
+          "showSpeakerName": {
+            "type": "boolean"
+          },
+          "speakerColorFromTrack": {
+            "type": "boolean"
+          },
+          "textAlign": {
+            "type": "string"
+          },
+          "textColor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fontFamily",
+          "fontSize",
+          "fontWeight",
+          "letterSpacing",
+          "lineHeight",
+          "textColor",
+          "textAlign",
+          "bottomOffset",
+          "maxWidthPercent",
+          "showSpeakerName",
+          "speakerColorFromTrack",
+          "showSecondaryLang",
+          "outlineEnabled",
+          "outlineWidth",
+          "outlineColor",
+          "shadowEnabled",
+          "shadowColor",
+          "shadowOpacity",
+          "shadowOffsetX",
+          "shadowOffsetY",
+          "shadowBlur",
+          "bgMode",
+          "bgColor",
+          "bgOpacity",
+          "bgPaddingX",
+          "bgPaddingY",
+          "bgRadius",
+          "bgBlur"
+        ],
+        "type": "object"
+      },
+      "SubtitleStyleRecordDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SubtitleStyleRecordDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "is_builtin": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "style": {
+            "$ref": "#/components/schemas/SubtitleStyle"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "is_active",
+          "is_builtin",
+          "style"
+        ],
+        "type": "object"
+      },
+      "SubtitleTrack": {
+        "additionalProperties": false,
+        "properties": {
+          "downloads": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "lang_label": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "lang",
+          "lang_label",
+          "url",
+          "filename",
+          "source"
+        ],
+        "type": "object"
+      },
+      "SubtitlesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SubtitlesResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderStatus"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/SubtitleTrack"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "tracks",
+          "statuses"
+        ],
+        "type": "object"
+      },
+      "SystemHealthOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SystemHealthOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "ai_worker": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "data_dir": {
+            "type": "string"
+          },
+          "ffmpeg": {
+            "$ref": "#/components/schemas/EnvStatus"
+          },
+          "lan_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "listen_addr": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tls_enabled": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "version",
+          "data_dir",
+          "lan_urls",
+          "tls_enabled",
+          "ffmpeg",
+          "ai_worker"
+        ],
+        "type": "object"
+      },
+      "UpdateActorInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateActorInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "color_hex": {
+            "type": "string"
+          },
+          "device_latency_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "discord_user_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "voice_type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateCharInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateCharInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "color_hex": {
+            "type": "string"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "solo": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateCueInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateCueInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "active_take_id": {
+            "type": "string"
+          },
+          "character_id": {
+            "type": "string"
+          },
+          "end_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "review_note": {
+            "type": "string"
+          },
+          "secondary_text": {
+            "type": "string"
+          },
+          "start_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateProjectInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateProjectInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "anilibria_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "episode_num": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "episode_title": {
+            "type": "string"
+          },
+          "fps_den": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "fps_num": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "imdb_id": {
+            "type": "string"
+          },
+          "mal_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poster_url": {
+            "type": "string"
+          },
+          "season": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title_en": {
+            "type": "string"
+          },
+          "title_ru": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateStyleInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateStyleInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "style": {
+            "$ref": "#/components/schemas/SubtitleStyle"
+          }
+        },
+        "required": [
+          "name",
+          "style"
+        ],
+        "type": "object"
+      },
+      "UpdateTrackInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateTrackInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "color_hex": {
+            "type": "string"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "offset_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "solo": {
+            "type": "boolean"
+          },
+          "start_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "volume": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "WorkloadReport": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/WorkloadReport.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "all_conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/ActorConflict"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "unassigned_cue_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "workloads": {
+            "items": {
+              "$ref": "#/components/schemas/ActorWorkload"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "workloads",
+          "all_conflicts",
+          "unassigned_cue_count"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "DubDesk Studio API",
+    "version": "2.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/actors/{actorId}": {
+      "delete": {
+        "operationId": "delete-actor",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "actorId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a voice actor",
+        "tags": [
+          "Casting"
+        ]
+      },
+      "patch": {
+        "operationId": "update-actor",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "actorId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateActorInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActorDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update actor metadata or calibrated device latency",
+        "tags": [
+          "Casting"
+        ]
+      }
+    },
+    "/api/ai/health": {
+      "get": {
+        "operationId": "get-ai-health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Check optional Python ai-worker status",
+        "tags": [
+          "AI"
+        ]
+      }
+    },
+    "/api/ai/jobs/{jobId}": {
+      "get": {
+        "operationId": "get-ai-job",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "jobId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Poll optional ai-worker job status",
+        "tags": [
+          "AI"
+        ]
+      }
+    },
+    "/api/audio-tracks/{trackId}": {
+      "delete": {
+        "operationId": "delete-audio-track",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trackId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete an audio track",
+        "tags": [
+          "Audio"
+        ]
+      },
+      "patch": {
+        "operationId": "update-audio-track",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trackId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTrackInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioTrackDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update audio track gain, offset, mute/solo, or actor link",
+        "tags": [
+          "Audio"
+        ]
+      }
+    },
+    "/api/catalog/details": {
+      "get": {
+        "operationId": "get-catalog-details",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogDetails"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get cast characters, episodes, and direct streams from a catalog provider",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
+    "/api/catalog/search": {
+      "get": {
+        "operationId": "search-catalog",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Search online anime/series/movie metadata across isolated providers",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
+    "/api/catalog/subtitles": {
+      "get": {
+        "operationId": "search-catalog-subtitles",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "imdb_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "mal_id",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "season",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "episode",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitlesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Search external RU/EN subtitle tracks",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
+    "/api/characters/{charId}": {
+      "delete": {
+        "operationId": "delete-character",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "charId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a character",
+        "tags": [
+          "Casting"
+        ]
+      },
+      "patch": {
+        "operationId": "update-character",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "charId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCharInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CharacterDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update character assignment, mute/solo, or note",
+        "tags": [
+          "Casting"
+        ]
+      }
+    },
+    "/api/cues/{cueId}": {
+      "delete": {
+        "operationId": "delete-cue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cueId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a cue line",
+        "tags": [
+          "Subtitles"
+        ]
+      },
+      "patch": {
+        "operationId": "update-cue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cueId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCueInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CueDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Edit cue timing, text, character, status, or active take",
+        "tags": [
+          "Subtitles"
+        ]
+      }
+    },
+    "/api/projects": {
+      "get": {
+        "operationId": "list-projects",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List all DubDesk Studio projects",
+        "tags": [
+          "Projects"
+        ]
+      },
+      "post": {
+        "operationId": "create-project",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSnapshotDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create a new portable studio project",
+        "tags": [
+          "Projects"
+        ]
+      }
+    },
+    "/api/projects/demo": {
+      "post": {
+        "operationId": "create-demo-project",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSnapshotDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create or retrieve the pre-populated Cowboy Bebop studio demo project",
+        "tags": [
+          "Projects"
+        ]
+      }
+    },
+    "/api/projects/{id}": {
+      "delete": {
+        "operationId": "delete-project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a project from the database",
+        "tags": [
+          "Projects"
+        ]
+      },
+      "get": {
+        "operationId": "get-project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSnapshotDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get complete studio snapshot for a project",
+        "tags": [
+          "Projects"
+        ]
+      },
+      "patch": {
+        "operationId": "update-project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProjectInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSnapshotDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update project metadata or episode details",
+        "tags": [
+          "Projects"
+        ]
+      }
+    },
+    "/api/projects/{id}/actors": {
+      "post": {
+        "operationId": "create-actor",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateActorInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActorDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create a voice actor in a project",
+        "tags": [
+          "Casting"
+        ]
+      }
+    },
+    "/api/projects/{id}/ai/jobs": {
+      "post": {
+        "operationId": "start-ai-job",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIJobInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Dispatch an optional Demucs M\u0026E, WhisperX alignment, or DeepFilterNet denoise job",
+        "tags": [
+          "AI"
+        ]
+      }
+    },
+    "/api/projects/{id}/casting/autobalance": {
+      "post": {
+        "operationId": "autobalance-casting",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoBalanceInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoBalanceOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Auto-balance character assignments to minimize conflicts and equalize load",
+        "tags": [
+          "Casting"
+        ]
+      }
+    },
+    "/api/projects/{id}/casting/workload": {
+      "get": {
+        "operationId": "get-casting-workload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadReport"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Compute actor workloads and \u003c0.8s character-switching conflicts",
+        "tags": [
+          "Casting"
+        ]
+      }
+    },
+    "/api/projects/{id}/catalog/import-subtitles": {
+      "post": {
+        "operationId": "import-catalog-subtitles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportRemoteSubInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSnapshotDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Download an online subtitle file from an allowlisted HTTPS source and import cues",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
+    "/api/projects/{id}/characters": {
+      "post": {
+        "operationId": "create-character",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCharInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CharacterDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create a character in a project",
+        "tags": [
+          "Casting"
+        ]
+      }
+    },
+    "/api/projects/{id}/cues": {
+      "post": {
+        "operationId": "create-cue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCueInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CueDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Add a cue line to a project",
+        "tags": [
+          "Subtitles"
+        ]
+      }
+    },
+    "/api/projects/{id}/fonts": {
+      "get": {
+        "operationId": "list-project-fonts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FontsOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List extracted MKV fonts available for JASSUB",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/api/projects/{id}/media/attach-url": {
+      "post": {
+        "operationId": "attach-online-media",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachURLInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaAssetDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Attach a direct online HLS/MP4 URL to the project",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/api/projects/{id}/media/hls/start": {
+      "post": {
+        "operationId": "start-hls-proxy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartHLSInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartHLSOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Start or seek local FFmpeg HLS segmentation for an imported video",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/api/projects/{id}/mpv/command": {
+      "post": {
+        "operationId": "command-mpv",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MpvCmdInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Send seek/pause/rate/stop command to external mpv monitor",
+        "tags": [
+          "MPV"
+        ]
+      }
+    },
+    "/api/projects/{id}/mpv/start": {
+      "post": {
+        "operationId": "start-mpv",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartMpvInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {},
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Launch an external mpv monitor synchronized via JSON IPC",
+        "tags": [
+          "MPV"
+        ]
+      }
+    },
+    "/api/projects/{id}/render": {
+      "post": {
+        "operationId": "start-render-job",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartRenderInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderJobDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Enqueue a background two-stage FFmpeg render job with sidechain auto-ducking",
+        "tags": [
+          "Render"
+        ]
+      }
+    },
+    "/api/projects/{id}/render-jobs": {
+      "get": {
+        "operationId": "list-render-jobs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListJobsOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List render jobs for a project",
+        "tags": [
+          "Render"
+        ]
+      }
+    },
+    "/api/projects/{id}/sessions": {
+      "post": {
+        "operationId": "create-recording-session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSessionInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create a Double-Ender recording session",
+        "tags": [
+          "Audio"
+        ]
+      }
+    },
+    "/api/projects/{id}/subtitle-styles": {
+      "post": {
+        "operationId": "create-subtitle-style",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStyleInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitleStyleRecordDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Save a custom subtitle style preset",
+        "tags": [
+          "Subtitles"
+        ]
+      }
+    },
+    "/api/projects/{id}/subtitle-styles/{styleId}/activate": {
+      "put": {
+        "operationId": "activate-subtitle-style",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "styleId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Set active subtitle style for preview and render",
+        "tags": [
+          "Subtitles"
+        ]
+      }
+    },
+    "/api/projects/{id}/subtitles/extract": {
+      "post": {
+        "operationId": "extract-mkv-subtitles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractSubInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSnapshotDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Extract an embedded subtitle stream from local MKV and import cues",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/api/render-jobs/{jobId}/cancel": {
+      "post": {
+        "operationId": "cancel-render-job",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "jobId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Cancel an active render job",
+        "tags": [
+          "Render"
+        ]
+      }
+    },
+    "/api/sessions/{sessionId}/finalize": {
+      "post": {
+        "operationId": "finalize-recording-session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalizeSessionOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Assemble uploaded Double-Ender chunks into 48kHz WAV, Opus preview, and .peaks",
+        "tags": [
+          "Audio"
+        ]
+      }
+    },
+    "/api/subtitle-styles/{styleId}": {
+      "patch": {
+        "operationId": "update-subtitle-style",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "styleId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStyleInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitleStyleRecordDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Update subtitle style settings",
+        "tags": [
+          "Subtitles"
+        ]
+      }
+    },
+    "/api/system/ffmpeg/configure": {
+      "post": {
+        "operationId": "configure-ffmpeg",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigureFFmpegInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Configure or rescan FFmpeg/ffprobe binary paths at runtime",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/api/system/health": {
+      "get": {
+        "operationId": "get-system-health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemHealthOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Check hub, FFmpeg, hardware encoder, TLS, and optional ai-worker health",
+        "tags": [
+          "System"
+        ]
+      }
+    }
+  }
+}

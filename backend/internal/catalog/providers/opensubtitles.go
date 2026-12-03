@@ -1,0 +1,138 @@
+package providers
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
+)
+
+// OpenSubtitles implements CatalogProvider subtitle search using OpenSubtitles v3 Stremio / REST API.
+type OpenSubtitles struct {
+	BaseURL   string
+	StremBase string
+	Client    *http.Client
+}
+
+func NewOpenSubtitles(restBase, stremBase string, client *http.Client) *OpenSubtitles {
+	if restBase == "" {
+		restBase = "https://rest.opensubtitles.org"
+	}
+	if stremBase == "" {
+		stremBase = "https://opensubtitles-v3.strem.io"
+	}
+	return &OpenSubtitles{
+		BaseURL:   strings.TrimRight(restBase, "/"),
+		StremBase: strings.TrimRight(stremBase, "/"),
+		Client:    client,
+	}
+}
+
+func (o *OpenSubtitles) Name() string { return "opensubtitles" }
+
+func (o *OpenSubtitles) Search(_ context.Context, _ catalog.SearchQuery) ([]catalog.CatalogItem, error) {
+	return nil, nil
+}
+
+func (o *OpenSubtitles) Details(_ context.Context, _ string) (*catalog.CatalogDetails, error) {
+	return nil, catalog.ErrNotSupported
+}
+
+func (o *OpenSubtitles) Subtitles(ctx context.Context, q catalog.SubtitleQuery) ([]catalog.SubtitleTrack, error) {
+	var tracks []catalog.SubtitleTrack
+
+	if q.IMDbID != "" {
+		target := q.IMDbID
+		mediaType := "movie"
+		if q.Season > 0 && q.Episode > 0 {
+			mediaType = "series"
+			target = fmt.Sprintf("%s:%d:%d", q.IMDbID, q.Season, q.Episode)
+		}
+		endpoint := fmt.Sprintf("%s/subtitles/%s/%s.json", o.StremBase, mediaType, url.PathEscape(target))
+		var resp struct {
+			Subtitles []struct {
+				ID   string `json:"id"`
+				URL  string `json:"url"`
+				Lang string `json:"lang"`
+			} `json:"subtitles"`
+		}
+		if err := doGetJSON(ctx, o.Client, endpoint, nil, &resp); err == nil {
+			for _, sub := range resp.Subtitles {
+				lang := normalizeLang(sub.Lang)
+				if lang != "ru" && lang != "en" {
+					continue
+				}
+				tracks = append(tracks, catalog.SubtitleTrack{
+					ID:        "os3:" + sub.ID,
+					Lang:      lang,
+					LangLabel: langLabel(lang),
+					URL:       sub.URL,
+					Filename:  fmt.Sprintf("%s_%s.srt", target, lang),
+					Source:    "OpenSubtitles v3",
+					Format:    "srt",
+				})
+			}
+		}
+	}
+
+	if q.Title != "" && len(tracks) == 0 {
+		endpoint := fmt.Sprintf("%s/search/query-%s/sublanguageid-rus,eng", o.BaseURL, url.PathEscape(q.Title))
+		var rows []struct {
+			IDSubtitleFile string `json:"IDSubtitleFile"`
+			SubFileName    string `json:"SubFileName"`
+			ISO639         string `json:"ISO639"`
+			SubFormat      string `json:"SubFormat"`
+			SubDownloadLink string `json:"SubDownloadLink"`
+			SubDownloadsCnt int   `json:"SubDownloadsCnt,string"`
+		}
+		headers := map[string]string{
+			"X-User-Agent": "TemporaryUserAgent",
+		}
+		if err := doGetJSON(ctx, o.Client, endpoint, headers, &rows); err == nil {
+			for _, row := range rows {
+				if len(tracks) >= 12 {
+					break
+				}
+				lang := normalizeLang(row.ISO639)
+				tracks = append(tracks, catalog.SubtitleTrack{
+					ID:        "os:" + row.IDSubtitleFile,
+					Lang:      lang,
+					LangLabel: langLabel(lang),
+					URL:       row.SubDownloadLink,
+					Filename:  row.SubFileName,
+					Source:    "OpenSubtitles REST",
+					Downloads: row.SubDownloadsCnt,
+					Format:    row.SubFormat,
+				})
+			}
+		}
+	}
+
+	return tracks, nil
+}
+
+func normalizeLang(raw string) string {
+	l := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.HasPrefix(l, "ru"):
+		return "ru"
+	case strings.HasPrefix(l, "en"):
+		return "en"
+	default:
+		return l
+	}
+}
+
+func langLabel(lang string) string {
+	switch lang {
+	case "ru":
+		return "Русский"
+	case "en":
+		return "English"
+	default:
+		return strings.ToUpper(lang)
+	}
+}

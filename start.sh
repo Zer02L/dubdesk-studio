@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BACKEND_DIR="$ROOT_DIR/backend"
+FRONTEND_DIR="$ROOT_DIR/frontend"
+DIST_DIR="$BACKEND_DIR/dist"
+
+MODE="run"
+FORCE_BUILD=0
+OPEN_BROWSER=1
+PASSTHROUGH_ARGS=()
+
+usage() {
+  cat <<'EOF'
+DubDesk Studio — единый скрипт запуска
+
+Использование:
+  ./start.sh [опции проекта] [-- аргументы dubdesk]
+
+Режимы:
+  (по умолчанию)      Запускает готовый или локально собранный бинарь и открывает браузер
+  --build             Принудительно пересобирает фронтенд и бэкенд перед запуском
+  --dev               Запускает одновременно Vite (HMR) и Go-бэкенд в dev-режиме
+
+Удобные опции:
+  --lan               Слушать на 0.0.0.0:8080 (для подключения друзей по локальной сети)
+  --https             Включить встроенный самоподписанный HTTPS (нужно для микрофонов по LAN)
+  --no-open           Не открывать браузер автоматически
+  --addr HOST:PORT    Задать адрес и порт вручную (по умолчанию 127.0.0.1:8080)
+  --data-dir DIR      Папка БД и проектов (по умолчанию .dubdesk-data)
+  --ffmpeg-path PATH  Явный путь к ffmpeg или папке bin/
+  -h, --help          Показать эту справку
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --dev)
+      MODE="dev"
+      shift
+      ;;
+    --build)
+      FORCE_BUILD=1
+      shift
+      ;;
+    --no-open)
+      OPEN_BROWSER=0
+      shift
+      ;;
+    --https|--self-signed-https)
+      PASSTHROUGH_ARGS+=("--self-signed-https")
+      shift
+      ;;
+    --)
+      shift
+      PASSTHROUGH_ARGS+=("$@")
+      break
+      ;;
+    *)
+      PASSTHROUGH_ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+export CGO_ENABLED=0
+if [[ -z "${DUBDESK_DATA_DIR:-}" ]]; then
+  export DUBDESK_DATA_DIR="$ROOT_DIR/.dubdesk-data"
+fi
+
+# Prefer tools on PATH; fall back to mise shims if available.
+run_go() {
+  if command -v go >/dev/null 2>&1; then
+    go "$@"
+  elif command -v mise >/dev/null 2>&1; then
+    mise exec -- go "$@"
+  else
+    echo "Ошибка: не найден Go (установите Go 1.25+ или выполните 'mise install' / 'nix develop')." >&2
+    exit 1
+  fi
+}
+
+run_pnpm() {
+  if command -v pnpm >/dev/null 2>&1; then
+    pnpm "$@"
+  elif command -v mise >/dev/null 2>&1; then
+    mise exec -- pnpm "$@"
+  else
+    echo "Ошибка: не найден pnpm (установите pnpm или выполните 'mise install' / 'nix develop')." >&2
+    exit 1
+  fi
+}
+
+# Ensure FFmpeg is discoverable for both dev tools and packaged runs (including NixOS).
+ensure_ffmpeg_in_path() {
+  if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+    return 0
+  fi
+  if [[ -d /nix/store ]]; then
+    local candidate=""
+    for dir in /nix/store/*-ffmpeg*-bin/bin; do
+      if [[ -x "$dir/ffmpeg" && -x "$dir/ffprobe" ]]; then
+        if [[ "$dir" != *"-headless-"* ]]; then
+          candidate="$dir"
+        elif [[ -z "$candidate" ]]; then
+          candidate="$dir"
+        fi
+      fi
+    done
+    if [[ -n "$candidate" ]]; then
+      export PATH="$candidate:$PATH"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+build_all() {
+  echo "==> Сборка фронтенда..."
+  (
+    cd "$FRONTEND_DIR"
+    if [[ ! -d node_modules ]]; then
+      run_pnpm install --frozen-lockfile
+    fi
+    run_pnpm run build
+  )
+  rm -rf "$BACKEND_DIR/cmd/dubdesk/dist"
+  mkdir -p "$BACKEND_DIR/cmd/dubdesk/dist"
+  touch "$BACKEND_DIR/cmd/dubdesk/dist/.keep"
+  cp -r "$FRONTEND_DIR/dist/." "$BACKEND_DIR/cmd/dubdesk/dist/"
+
+  echo "==> Сборка Go-бинаря..."
+  mkdir -p "$DIST_DIR"
+  (
+    cd "$BACKEND_DIR"
+    run_go build -trimpath -ldflags='-s -w' -o "$DIST_DIR/dubdesk" ./cmd/dubdesk
+  )
+}
+
+resolve_host_binary() {
+  local os_name arch_name arch_bin="" local_bin="$DIST_DIR/dubdesk"
+  os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
+  arch_name="$(uname -m)"
+  case "$arch_name" in
+    x86_64|amd64) arch_name="amd64" ;;
+    aarch64|arm64) arch_name="arm64" ;;
+  esac
+  if [[ "$os_name" == "linux" || "$os_name" == "darwin" ]]; then
+    arch_bin="$DIST_DIR/dubdesk-${os_name}-${arch_name}"
+  fi
+
+  if [[ -x "$local_bin" && -n "$arch_bin" && -x "$arch_bin" ]]; then
+    if [[ "$arch_bin" -nt "$local_bin" ]]; then
+      echo "$arch_bin"
+    else
+      echo "$local_bin"
+    fi
+    return 0
+  fi
+  if [[ -x "$local_bin" ]]; then
+    echo "$local_bin"
+    return 0
+  fi
+  if [[ -n "$arch_bin" && -x "$arch_bin" ]]; then
+    echo "$arch_bin"
+    return 0
+  fi
+  return 1
+}
+
+if [[ "$OPEN_BROWSER" -eq 1 ]]; then
+  PASSTHROUGH_ARGS+=("--open")
+fi
+
+ensure_ffmpeg_in_path || true
+
+if [[ "$MODE" == "dev" ]]; then
+  echo "==> Запуск DubDesk Studio в dev-режиме (Vite + Go)..."
+  if [[ ! -d "$FRONTEND_DIR/node_modules" ]]; then
+    (cd "$FRONTEND_DIR" && run_pnpm install --frozen-lockfile)
+  fi
+
+  VITE_PID=""
+  cleanup_dev() {
+    if [[ -n "$VITE_PID" ]] && kill -0 "$VITE_PID" >/dev/null 2>&1; then
+      kill "$VITE_PID" >/dev/null 2>&1 || true
+      wait "$VITE_PID" >/dev/null 2>&1 || true
+    fi
+  }
+  trap cleanup_dev EXIT INT TERM
+
+  (
+    cd "$FRONTEND_DIR"
+    run_pnpm dev --port 5173
+  ) &
+  VITE_PID=$!
+
+  # Wait briefly for Vite dev server so --open lands on a live page immediately.
+  for _ in $(seq 1 40); do
+    if (echo >/dev/tcp/127.0.0.1/5173) >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.25
+  done
+
+  cd "$BACKEND_DIR"
+  run_go run ./cmd/dubdesk --dev-proxy http://127.0.0.1:5173 "${PASSTHROUGH_ARGS[@]}"
+  exit 0
+fi
+
+BIN_PATH=""
+if [[ "$FORCE_BUILD" -eq 1 ]]; then
+  build_all
+  BIN_PATH="$DIST_DIR/dubdesk"
+else
+  BIN_PATH="$(resolve_host_binary || true)"
+  if [[ -z "$BIN_PATH" ]]; then
+    build_all
+    BIN_PATH="$DIST_DIR/dubdesk"
+  fi
+fi
+
+if ! command -v ffmpeg >/dev/null 2>&1 && command -v nix >/dev/null 2>&1; then
+  echo "==> FFmpeg не найден в PATH, пробуем запуск через nix shell nixpkgs#ffmpeg..."
+  exec nix shell nixpkgs#ffmpeg -c "$BIN_PATH" "${PASSTHROUGH_ARGS[@]}"
+fi
+
+exec "$BIN_PATH" "${PASSTHROUGH_ARGS[@]}"

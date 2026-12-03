@@ -1,0 +1,193 @@
+import createClient from 'openapi-fetch';
+import type { components, paths } from './schema';
+import type { PendingChunkMeta } from '../audio/chunkBuffer';
+
+export const apiClient = createClient<paths>({ baseUrl: '' });
+
+type NonNullArrays<T> = {
+  [K in keyof T]: null extends T[K]
+    ? NonNullable<T[K]> extends Array<infer U>
+      ? NonNullArrays<U>[]
+      : T[K]
+    : T[K] extends Array<infer U>
+      ? NonNullArrays<U>[]
+      : T[K] extends object
+        ? NonNullArrays<T[K]>
+        : T[K];
+};
+
+export type ProjectDTO = components['schemas']['ProjectDTO'];
+export type ProjectSnapshotDTO = NonNullArrays<components['schemas']['ProjectSnapshotDTO']>;
+export type ActorDTO = components['schemas']['ActorDTO'];
+export type CharacterDTO = components['schemas']['CharacterDTO'];
+export type CueDTO = NonNullArrays<components['schemas']['CueDTO']>;
+export type AudioTrackDTO = components['schemas']['AudioTrackDTO'];
+export type SubtitleStyle = components['schemas']['SubtitleStyle'];
+export type SubtitleStyleRecordDTO = components['schemas']['SubtitleStyleRecordDTO'];
+export type MediaAssetDTO = components['schemas']['MediaAssetDTO'];
+export type RenderJobDTO = components['schemas']['RenderJobDTO'];
+export type WorkloadReport = NonNullArrays<components['schemas']['WorkloadReport']>;
+export type ActorConflict = components['schemas']['ActorConflict'];
+export type ActorWorkload = NonNullArrays<components['schemas']['ActorWorkload']>;
+export type SystemHealth = NonNullArrays<components['schemas']['SystemHealthOutputBody']>;
+export type CatalogItem = components['schemas']['CatalogItem'];
+export type CatalogDetails = NonNullArrays<components['schemas']['CatalogDetails']>;
+export type SubtitleTrack = components['schemas']['SubtitleTrack'];
+export type SearchResponse = NonNullArrays<components['schemas']['SearchResponse']>;
+export type SubtitlesResponse = NonNullArrays<components['schemas']['SubtitlesResponse']>;
+export type AIJobStatus = components['schemas']['JobStatus'];
+
+export function normalizeSnapshot(raw: components['schemas']['ProjectSnapshotDTO']): ProjectSnapshotDTO {
+  return {
+    ...raw,
+    actors: raw.actors || [],
+    audio_tracks: raw.audio_tracks || [],
+    characters: raw.characters || [],
+    cues: (raw.cues || []).map((c) => ({ ...c, takes: c.takes || [] })),
+    fonts: raw.fonts || [],
+    media_assets: raw.media_assets || [],
+    render_jobs: raw.render_jobs || [],
+    subtitle_styles: raw.subtitle_styles || [],
+  };
+}
+
+export function normalizeWorkload(raw: components['schemas']['WorkloadReport']): WorkloadReport {
+  return {
+    ...raw,
+    all_conflicts: raw.all_conflicts || [],
+    workloads: (raw.workloads || []).map((w) => ({
+      ...w,
+      characters: w.characters || [],
+      conflicts: w.conflicts || [],
+    })),
+  };
+}
+
+export function normalizeCatalogDetails(raw: components['schemas']['CatalogDetails']): CatalogDetails {
+  return {
+    ...raw,
+    characters: raw.characters || [],
+    episodes: raw.episodes || [],
+  };
+}
+
+export function normalizeSearchResponse(raw: components['schemas']['SearchResponse']): SearchResponse {
+  return {
+    items: raw.items || [],
+    statuses: raw.statuses || [],
+  };
+}
+
+export function normalizeSubtitlesResponse(raw: components['schemas']['SubtitlesResponse']): SubtitlesResponse {
+  return {
+    tracks: raw.tracks || [],
+    statuses: raw.statuses || [],
+  };
+}
+
+export function proxiedImageUrl(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  if (rawUrl.startsWith('/')) return rawUrl;
+  return `/api/proxy/image?url=${encodeURIComponent(rawUrl)}`;
+}
+
+export function audioStreamUrl(projectId: string, relPath: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/audio/stream?path=${encodeURIComponent(relPath)}`;
+}
+
+export function peaksUrl(projectId: string, relPath: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/peaks?path=${encodeURIComponent(relPath)}`;
+}
+
+export function fontFileUrl(projectId: string, filename: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/fonts/${encodeURIComponent(filename)}`;
+}
+
+export function exportDownloadUrl(projectId: string, kind: 'rpp' | 'otio' | 'stems.zip'): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/export/${kind}`;
+}
+
+export function subtitleExportUrl(projectId: string, format: 'ass' | 'srt' | 'vtt' | 'csv', includeSpeaker = true): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/subtitles/export?format=${format}&includeSpeaker=${includeSpeaker ? 'true' : 'false'}`;
+}
+
+export async function uploadChunkBinary(meta: PendingChunkMeta, pcm: ArrayBuffer): Promise<void> {
+  const qs = new URLSearchParams({
+    sampleRate: String(meta.sampleRate),
+    channels: String(meta.channels),
+    exactSampleOffset: String(meta.exactSampleOffset),
+    mediaPositionAtChunkMs: String(meta.mediaPositionAtChunkMs),
+    serverUtcEstimatedMs: String(meta.serverUtcEstimatedMs),
+    deviceLatencyMs: String(meta.deviceLatencyMs),
+    sampleCount: String(meta.sampleCount),
+  });
+  const url = `/api/sessions/${encodeURIComponent(meta.sessionId)}/participants/${encodeURIComponent(meta.actorId)}/chunks/${meta.seqNo}?${qs.toString()}`;
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: pcm,
+  });
+  if (!res.ok) {
+    throw new Error(`Chunk upload HTTP ${res.status}`);
+  }
+}
+
+export async function uploadSubtitlesMultipart(
+  projectId: string,
+  file: File,
+  encoding = 'auto',
+  mode: 'replace' | 'secondary' = 'replace'
+): Promise<{ format: string; encoding: string; count: number; snapshot: ProjectSnapshotDTO }> {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('encoding', encoding);
+  fd.append('mode', mode);
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/subtitles/import`, {
+    method: 'POST',
+    body: fd,
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const parsed = (await res.json()) as {
+    format: string;
+    encoding: string;
+    count: number;
+    snapshot: components['schemas']['ProjectSnapshotDTO'];
+  };
+  return { ...parsed, snapshot: normalizeSnapshot(parsed.snapshot) };
+}
+
+export async function uploadMediaMultipart(projectId: string, file: File): Promise<unknown> {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/media/upload`, {
+    method: 'POST',
+    body: fd,
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  return await res.json();
+}
+
+export async function uploadAudioTrackMultipart(
+  projectId: string,
+  file: File,
+  opts: { actorId?: string; name?: string; startMs?: number; source?: string }
+): Promise<AudioTrackDTO> {
+  const fd = new FormData();
+  fd.append('file', file);
+  if (opts.actorId) fd.append('actor_id', opts.actorId);
+  if (opts.name) fd.append('name', opts.name);
+  if (opts.startMs != null) fd.append('start_ms', String(opts.startMs));
+  if (opts.source) fd.append('source', opts.source);
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/audio/import`, {
+    method: 'POST',
+    body: fd,
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  return (await res.json()) as AudioTrackDTO;
+}

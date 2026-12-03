@@ -1,0 +1,404 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/dubdesk/dubdesk-studio/backend/internal/ai"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/api"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/audio"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog/providers"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/media"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/proc"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/room"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/store"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/store/sqlc"
+	"github.com/google/uuid"
+)
+
+var version = "dev"
+
+func main() {
+	defaultData := os.Getenv("DUBDESK_DATA_DIR")
+	if defaultData == "" {
+		defaultData = ".dubdesk-data"
+	}
+
+	var (
+		addr            = flag.String("addr", "127.0.0.1:8080", "HTTP/HTTPS listen address")
+		dataDir         = flag.String("data-dir", defaultData, "Directory for SQLite database and portable project folders")
+		devProxy        = flag.String("dev-proxy", "", "Optional Vite dev server URL (e.g. http://localhost:5173)")
+		tlsCert         = flag.String("tls-cert", "", "Path to TLS certificate PEM")
+		tlsKey          = flag.String("tls-key", "", "Path to TLS private key PEM")
+		selfSignedHTTPS = flag.Bool("self-signed-https", false, "Generate and use a local SAN self-signed HTTPS certificate for LAN mics")
+		aiWorkerURL     = flag.String("ai-worker-url", "http://127.0.0.1:8787", "Optional local Python ai-worker base URL")
+		ffmpegPath      = flag.String("ffmpeg-path", "", "Explicit path to ffmpeg binary or bin directory")
+		ffprobePath     = flag.String("ffprobe-path", "", "Explicit path to ffprobe binary or bin directory")
+		mpvPath         = flag.String("mpv-path", "", "Explicit path to mpv binary")
+		openUI          = flag.Bool("open", false, "Open DubDesk Studio UI automatically in the default browser")
+		lanMode         = flag.Bool("lan", false, "Bind on 0.0.0.0 so devices in the local network can connect")
+		dumpOpenAPI     = flag.String("dump-openapi", "", "Write OpenAPI 3.1 JSON schema to the given path and exit")
+	)
+	flag.Parse()
+
+	addrExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "addr" {
+			addrExplicit = true
+		}
+	})
+
+	listenAddr := *addr
+	if *lanMode && !addrExplicit {
+		listenAddr = "0.0.0.0:8080"
+	}
+
+	rootCtx, cancelRoot := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancelRoot()
+
+	// Fast path for dumping OpenAPI 3.1 schema without initializing persistent user data if requested.
+	if *dumpOpenAPI != "" {
+		if err := dumpSchema(*dumpOpenAPI); err != nil {
+			log.Fatalf("dump openapi: %v", err)
+		}
+		return
+	}
+
+	absDataDir, err := filepath.Abs(*dataDir)
+	if err != nil {
+		log.Fatalf("resolve data-dir: %v", err)
+	}
+	db, err := store.Open(rootCtx, filepath.Join(absDataDir, "dubdesk.sqlite"))
+	if err != nil {
+		log.Fatalf("open sqlite: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	pfs, err := store.NewProjectFS(absDataDir)
+	if err != nil {
+		log.Fatalf("init project fs: %v", err)
+	}
+
+	sup := proc.NewSupervisor()
+	defer func() {
+		sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer scancel()
+		_ = sup.Shutdown(sctx)
+	}()
+
+	mediaDetector := media.NewDetector(*ffmpegPath, *ffprobePath)
+	mediaDetector.SetDataDir(absDataDir)
+	mediaEnv := mediaDetector.Detect(rootCtx)
+
+	hub := room.NewHub(rootCtx)
+
+	reaperWatcher, err := store.NewReaperWatcher(400*time.Millisecond, func(ev store.ReaperEvent) {
+		handleReaperMasterDetected(rootCtx, db, pfs, mediaDetector.FFmpegPath(), hub, ev)
+	})
+	if err == nil {
+		if existingProjects, perr := db.ReadQ.ListProjects(rootCtx); perr == nil {
+			for _, p := range existingProjects {
+				if dir, derr := pfs.EnsureLayout(p.FolderName); derr == nil {
+					_ = reaperWatcher.WatchProject(p.ID, p.FolderName, filepath.Join(dir, "reaper_watch"))
+				}
+			}
+		}
+		go func() {
+			if rerr := reaperWatcher.Run(rootCtx); rerr != nil {
+				log.Printf("reaper watcher stopped: %v", rerr)
+			}
+		}()
+	}
+
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+	catSvc := catalog.NewService(
+		catalog.NewCache(db),
+		catalog.NewHostLimiter(),
+		providers.NewShikimori("", httpClient),
+		providers.NewAniLibria("", "", httpClient),
+		providers.NewJikan("", httpClient),
+		providers.NewCinemeta("", httpClient),
+		providers.NewOpenSubtitles("", "", httpClient),
+	)
+	if extProvs, perr := providers.LoadManifestProviders(filepath.Join(absDataDir, "providers"), httpClient); perr == nil {
+		for _, p := range extProvs {
+			catSvc.RegisterProvider(p)
+		}
+	}
+
+	frontendHandler, err := buildFrontendHandler(*devProxy)
+	if err != nil {
+		log.Fatalf("init frontend handler: %v", err)
+	}
+
+	certFile, keyFile := *tlsCert, *tlsKey
+	if *selfSignedHTTPS && (certFile == "" || keyFile == "") {
+		certFile, keyFile, err = ensureSelfSignedCert(filepath.Join(absDataDir, "certs"))
+		if err != nil {
+			log.Fatalf("generate self-signed cert: %v", err)
+		}
+	}
+	tlsEnabled := certFile != "" && keyFile != ""
+	scheme := "http"
+	if tlsEnabled {
+		scheme = "https"
+	}
+
+	ln, actualAddr, err := listenWithFallback(listenAddr, !addrExplicit)
+	if err != nil {
+		log.Fatalf("listen %s: %v", listenAddr, err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	localURL := formatLocalURL(scheme, actualAddr)
+	lanURLs := collectLANURLs(scheme, actualAddr)
+
+	hlsMgr := media.NewHLSManager(sup, mediaEnv.FFmpegPath)
+	hlsMgr.SetFFmpegPathResolver(mediaDetector.FFmpegPath)
+
+	renderQ := media.NewRenderQueue(sup, mediaEnv.FFmpegPath)
+	renderQ.SetFFmpegPathResolver(mediaDetector.FFmpegPath)
+
+	chunkStore := audio.NewDiskChunkStore(pfs, mediaEnv.FFmpegPath)
+	chunkStore.FFmpegPathFn = mediaDetector.FFmpegPath
+
+	srv := api.NewServer(api.Dependencies{
+		Version:       version,
+		DataDir:       absDataDir,
+		ListenAddr:    actualAddr,
+		LANURLs:       lanURLs,
+		TLSEnabled:    tlsEnabled,
+		MPVPath:       *mpvPath,
+		DB:            db,
+		ProjectFS:     pfs,
+		ReaperWatcher: reaperWatcher,
+		Supervisor:    sup,
+		MediaEnv:      mediaDetector,
+		HLS:           hlsMgr,
+		RenderQueue:   renderQ,
+		Chunks:        chunkStore,
+		Catalog:       catSvc,
+		AI:            ai.NewClient(*aiWorkerURL),
+		RoomHub:       hub,
+		Frontend:      frontendHandler,
+	})
+	defer srv.CloseMPVAll(context.Background())
+
+	httpServer := &http.Server{
+		Addr:              actualAddr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	printStartupBanner(localURL, lanURLs, actualAddr, absDataDir, mediaEnv)
+
+	errCh := make(chan error, 1)
+	go func() {
+		if tlsEnabled {
+			errCh <- httpServer.ServeTLS(ln, certFile, keyFile)
+		} else {
+			errCh <- httpServer.Serve(ln)
+		}
+	}()
+
+	if *openUI {
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			if berr := openBrowser(localURL); berr != nil {
+				log.Printf("open browser skipped: %v", berr)
+			}
+		}()
+	}
+
+	select {
+	case <-rootCtx.Done():
+		log.Printf("shutting down DubDesk Studio...")
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(shutCtx)
+	case serveErr := <-errCh:
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			log.Fatalf("server error: %v", serveErr)
+		}
+	}
+}
+
+func listenWithFallback(addr string, allowFallback bool) (net.Listener, string, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err == nil || !allowFallback {
+		if err != nil {
+			return nil, "", err
+		}
+		return ln, ln.Addr().String(), nil
+	}
+
+	host, _, splitErr := net.SplitHostPort(addr)
+	if splitErr != nil {
+		host = "127.0.0.1"
+	}
+	for port := 8081; port <= 8090; port++ {
+		candidate := net.JoinHostPort(host, strconv.Itoa(port))
+		if ln2, err2 := net.Listen("tcp", candidate); err2 == nil {
+			log.Printf("port %s busy, switched to %s", addr, ln2.Addr().String())
+			return ln2, ln2.Addr().String(), nil
+		}
+	}
+	return nil, "", err
+}
+
+func formatLocalURL(scheme, actualAddr string) string {
+	host, port, err := net.SplitHostPort(actualAddr)
+	if err != nil {
+		return scheme + "://" + actualAddr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(host, port))
+}
+
+func collectLANURLs(scheme, actualAddr string) []string {
+	host, port, err := net.SplitHostPort(actualAddr)
+	if err != nil {
+		return []string{}
+	}
+	if host != "" && host != "0.0.0.0" && host != "::" {
+		ip := net.ParseIP(host)
+		if ip == nil || ip.IsLoopback() {
+			return []string{}
+		}
+		return []string{fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(host, port))}
+	}
+
+	ifaces, err := net.InterfaceAddrs()
+	if err != nil {
+		return []string{}
+	}
+	seen := make(map[string]struct{})
+	var urls []string
+	for _, a := range ifaces {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok || ipNet.IP.IsLoopback() {
+			continue
+		}
+		v4 := ipNet.IP.To4()
+		if v4 == nil {
+			continue
+		}
+		u := fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(v4.String(), port))
+		if _, exists := seen[u]; !exists {
+			seen[u] = struct{}{}
+			urls = append(urls, u)
+		}
+	}
+	if urls == nil {
+		return []string{}
+	}
+	return urls
+}
+
+func printStartupBanner(localURL string, lanURLs []string, actualAddr, dataDir string, mediaEnv media.EnvStatus) {
+	log.Printf("DubDesk Studio hub ready")
+	log.Printf("  Local URL : %s", localURL)
+	if len(lanURLs) > 0 {
+		log.Printf("  LAN URL   : %s", strings.Join(lanURLs, " , "))
+	} else {
+		log.Printf("  LAN URL   : disabled (listening on %s; pass --lan to share in local network)", actualAddr)
+	}
+	if mediaEnv.Available {
+		log.Printf("  FFmpeg    : %s (%s, source=%s)", mediaEnv.FFmpegPath, mediaEnv.HWEncoder, mediaEnv.Source)
+	} else {
+		log.Printf("  FFmpeg    : not found (%s)", mediaEnv.InstallHint)
+	}
+	log.Printf("  Data dir  : %s", dataDir)
+}
+
+func openBrowser(rawURL string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", rawURL)
+	case "darwin":
+		cmd = exec.Command("open", rawURL)
+	default:
+		cmd = exec.Command("xdg-open", rawURL)
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+func dumpSchema(outPath string) error {
+	srv := api.NewServer(api.Dependencies{Version: version})
+	raw, err := srv.OpenAPIJSON()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return err
+	}
+	return store.AtomicWriteFile(outPath, append(raw, '\n'), 0o644)
+}
+
+func handleReaperMasterDetected(ctx context.Context, db *store.DB, pfs *store.ProjectFS, ffmpegPath string, hub *room.Hub, ev store.ReaperEvent) {
+	var durMs int64
+	peaksRel := ""
+	if strings.HasSuffix(strings.ToLower(ev.FullPath), ".wav") {
+		if floats, sr, err := audio.ReadWAVMonoFloat32(ev.FullPath); err == nil && sr > 0 {
+			durMs = int64(len(floats)) * 1000 / int64(sr)
+			peaksRel = filepath.ToSlash(filepath.Join("peaks", "daw_"+uuid.NewString()[:6]+".peaks"))
+			if peaksFull, perr := pfs.Resolve(ev.FolderName, peaksRel); perr == nil {
+				if pb, err := audio.EncodePeaks(audio.ComputePeaksFloat32(floats, sr)); err == nil {
+					_ = store.AtomicWriteFile(peaksFull, pb, 0o644)
+				}
+			}
+		}
+	}
+	_ = ffmpegPath
+
+	tr, err := db.WriteQ.CreateAudioTrack(ctx, sqlc.CreateAudioTrackParams{
+		ID:           "daw-" + uuid.NewString()[:8],
+		ProjectID:    ev.ProjectID,
+		ActorID:      sql.NullString{},
+		Source:       "daw_master",
+		Name:         "DAW Master · " + filepath.Base(ev.RelPath),
+		WavRelPath:   ev.RelPath,
+		PeaksRelPath: peaksRel,
+		StartMs:      0,
+		OffsetMs:     0,
+		Volume:       1.0,
+		ColorHex:     "#10B981",
+		DurationMs:   durMs,
+		CreatedAt:    time.Now().UnixMilli(),
+	})
+	if err != nil {
+		return
+	}
+	if hub != nil {
+		hub.BroadcastEvent(ev.ProjectID, "master_detected", map[string]any{
+			"track_id":   tr.ID,
+			"rel_path":   ev.RelPath,
+			"name":       tr.Name,
+			"size_bytes": ev.SizeBytes,
+		})
+	}
+	fmt.Printf("reaper_watch imported %s for project %s\n", ev.RelPath, ev.ProjectID)
+}

@@ -1,0 +1,109 @@
+[tools]
+go = "1.27.4"
+node = "26.13.1"
+pnpm = "12.23.0"
+sqlc = "latest"
+golangci-lint = "2.15.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.9.0"
+
+[env]
+CGO_ENABLED = "0"
+DUBDESK_DATA_DIR = "{{config_root}}/.dubdesk-data"
+
+[tasks.setup]
+description = "Install mise tools and frontend pnpm dependencies"
+run = """
+mise install
+cd frontend && pnpm install
+"""
+
+[tasks.sqlc]
+description = "Generate sqlc Go code from SQL queries"
+run = "cd backend && sqlc generate"
+
+[tasks.openapi]
+description = "Dump OpenAPI 3.1 schema from Go backend and generate TS types"
+run = """
+cd backend && CGO_ENABLED=0 go run ./cmd/dubdesk --dump-openapi ../frontend/openapi.json
+cd ../frontend && pnpm exec openapi-typescript openapi.json -o src/api/schema.d.ts
+"""
+
+[tasks.start]
+description = "Build if needed, launch DubDesk Studio hub, and open browser"
+run = "./start.sh"
+
+[tasks."start:lan"]
+description = "Launch DubDesk Studio hub accessible on the local network"
+run = "./start.sh --lan"
+
+[tasks.dev]
+description = "Run Vite HMR dev server and Go backend together"
+run = "./start.sh --dev"
+
+[tasks."dev:backend"]
+description = "Run Go backend in dev proxy mode pointing to Vite"
+run = "cd backend && CGO_ENABLED=0 go run ./cmd/dubdesk --dev-proxy http://localhost:5173"
+
+[tasks."dev:frontend"]
+description = "Run Vite frontend dev server via pnpm"
+run = "cd frontend && pnpm dev"
+
+[tasks."build:frontend"]
+description = "Build frontend with pnpm and copy dist into backend embed directory"
+run = """
+cd frontend && pnpm install --frozen-lockfile && pnpm run build
+rm -rf ../backend/cmd/dubdesk/dist && mkdir -p ../backend/cmd/dubdesk/dist
+touch ../backend/cmd/dubdesk/dist/.keep
+cp -r dist/. ../backend/cmd/dubdesk/dist/
+"""
+
+[tasks.build]
+description = "Build embedded static binary for host platform"
+depends = ["build:frontend"]
+run = "cd backend && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/dubdesk ./cmd/dubdesk"
+
+[tasks."test:backend"]
+description = "Run Go backend tests with CGO_ENABLED=0"
+run = "cd backend && CGO_ENABLED=0 go test -count=1 ./..."
+
+[tasks."test:frontend"]
+description = "Run Vue typecheck and Vitest unit tests via pnpm"
+run = """
+cd frontend && pnpm run typecheck && pnpm run test
+"""
+
+[tasks."lint:cgo"]
+description = "Ensure zero CGo files exist in backend dependency graph"
+run = """
+cd backend
+CGO_FILES="$(CGO_ENABLED=0 go list -f '{% raw %}{{if .CgoFiles}}{{.ImportPath}}: {{.CgoFiles}}{{end}}{% endraw %}' ./...)"
+if [ -n "$CGO_FILES" ]; then
+  echo "Unexpected CGo files found:"
+  echo "$CGO_FILES"
+  exit 1
+fi
+"""
+
+[tasks."lint:backend"]
+description = "Run golangci-lint on backend"
+run = "cd backend && CGO_ENABLED=0 golangci-lint run ./..."
+
+[tasks.vuln]
+description = "Run govulncheck security audit on Go backend"
+run = "cd backend && CGO_ENABLED=0 govulncheck ./..."
+
+[tasks.check]
+description = "Run CGo purity check, backend tests, frontend tests, and govulncheck"
+depends = ["lint:cgo", "test:backend", "test:frontend", "vuln"]
+
+[tasks.release]
+description = "Cross-compile Linux, Windows, and macOS release binaries with embedded UI"
+depends = ["build:frontend"]
+run = """
+cd backend
+mkdir -p dist
+CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/dubdesk-linux-amd64 ./cmd/dubdesk
+CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/dubdesk-linux-arm64 ./cmd/dubdesk
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/dubdesk-windows-amd64.exe ./cmd/dubdesk
+CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/dubdesk-darwin-arm64 ./cmd/dubdesk
+"""

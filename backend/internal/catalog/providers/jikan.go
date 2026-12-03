@@ -1,0 +1,192 @@
+package providers
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
+)
+
+// Jikan implements CatalogProvider for Jikan v4 (MyAnimeList REST API).
+type Jikan struct {
+	BaseURL string
+	Client  *http.Client
+}
+
+func NewJikan(baseURL string, client *http.Client) *Jikan {
+	if baseURL == "" {
+		baseURL = "https://api.jikan.moe/v4"
+	}
+	return &Jikan{BaseURL: strings.TrimRight(baseURL, "/"), Client: client}
+}
+
+func (j *Jikan) Name() string { return "jikan" }
+
+func (j *Jikan) Search(ctx context.Context, q catalog.SearchQuery) ([]catalog.CatalogItem, error) {
+	if q.Type != "" && q.Type != "all" && q.Type != "anime" {
+		return nil, nil
+	}
+	limit := q.Limit
+	if limit <= 0 || limit > 15 {
+		limit = 10
+	}
+	endpoint := fmt.Sprintf("%s/top/anime?limit=%d&filter=bypopularity", j.BaseURL, limit)
+	if strings.TrimSpace(q.Query) != "" {
+		endpoint = fmt.Sprintf("%s/anime?q=%s&limit=%d&sfw=true", j.BaseURL, url.QueryEscape(q.Query), limit)
+	}
+
+	var payload struct {
+		Data []struct {
+			MalID         int64   `json:"mal_id"`
+			Title         string  `json:"title"`
+			TitleEnglish  string  `json:"title_english"`
+			TitleJapanese string  `json:"title_japanese"`
+			Year          int     `json:"year"`
+			Episodes      int     `json:"episodes"`
+			Score         float64 `json:"score"`
+			Synopsis      string  `json:"synopsis"`
+			Images        struct {
+				JPG struct {
+					LargeImageURL string `json:"large_image_url"`
+					ImageURL      string `json:"image_url"`
+				} `json:"jpg"`
+			} `json:"images"`
+		} `json:"data"`
+	}
+	if err := doGetJSON(ctx, j.Client, endpoint, nil, &payload); err != nil {
+		return nil, err
+	}
+
+	items := make([]catalog.CatalogItem, 0, len(payload.Data))
+	for _, a := range payload.Data {
+		titleEn := a.TitleEnglish
+		if titleEn == "" {
+			titleEn = a.Title
+		}
+		poster := a.Images.JPG.LargeImageURL
+		if poster == "" {
+			poster = a.Images.JPG.ImageURL
+		}
+		score := ""
+		if a.Score > 0 {
+			score = fmt.Sprintf("%.2f", a.Score)
+		}
+		items = append(items, catalog.CatalogItem{
+			ID:            fmt.Sprintf("jikan:%d", a.MalID),
+			Provider:      j.Name(),
+			MALID:         a.MalID,
+			TitleEn:       titleEn,
+			TitleRomaji:   a.Title,
+			TitleJa:       a.TitleJapanese,
+			Type:          "anime",
+			Year:          a.Year,
+			EpisodesCount: a.Episodes,
+			Poster:        poster,
+			Score:         score,
+			Synopsis:      a.Synopsis,
+		})
+	}
+	return items, nil
+}
+
+func (j *Jikan) Details(ctx context.Context, externalID string) (*catalog.CatalogDetails, error) {
+	idStr := strings.TrimPrefix(externalID, "jikan:")
+	var animeResp struct {
+		Data struct {
+			MalID         int64   `json:"mal_id"`
+			Title         string  `json:"title"`
+			TitleEnglish  string  `json:"title_english"`
+			TitleJapanese string  `json:"title_japanese"`
+			Year          int     `json:"year"`
+			Episodes      int     `json:"episodes"`
+			Score         float64 `json:"score"`
+			Synopsis      string  `json:"synopsis"`
+			Images        struct {
+				JPG struct {
+					LargeImageURL string `json:"large_image_url"`
+				} `json:"jpg"`
+			} `json:"images"`
+		} `json:"data"`
+	}
+	if err := doGetJSON(ctx, j.Client, fmt.Sprintf("%s/anime/%s", j.BaseURL, url.PathEscape(idStr)), nil, &animeResp); err != nil {
+		return nil, err
+	}
+
+	var charsResp struct {
+		Data []struct {
+			Role      string `json:"role"`
+			Character struct {
+				MalID  int64  `json:"mal_id"`
+				Name   string `json:"name"`
+				Images struct {
+					JPG struct {
+						ImageURL string `json:"image_url"`
+					} `json:"jpg"`
+				} `json:"images"`
+			} `json:"character"`
+		} `json:"data"`
+	}
+	_ = doGetJSON(ctx, j.Client, fmt.Sprintf("%s/anime/%s/characters", j.BaseURL, url.PathEscape(idStr)), nil, &charsResp)
+
+	chars := make([]catalog.CatalogCharacter, 0, len(charsResp.Data))
+	for _, c := range charsResp.Data {
+		role := "Supporting"
+		if strings.EqualFold(c.Role, "Main") {
+			role = "Main"
+		}
+		chars = append(chars, catalog.CatalogCharacter{
+			ID:     fmt.Sprintf("jikan-char-%d", c.Character.MalID),
+			Name:   c.Character.Name,
+			Role:   role,
+			Avatar: c.Character.Images.JPG.ImageURL,
+		})
+	}
+
+	var epsResp struct {
+		Data []struct {
+			MalID int    `json:"mal_id"`
+			Title string `json:"title"`
+			Aired string `json:"aired"`
+		} `json:"data"`
+	}
+	_ = doGetJSON(ctx, j.Client, fmt.Sprintf("%s/anime/%s/episodes?page=1", j.BaseURL, url.PathEscape(idStr)), nil, &epsResp)
+
+	eps := make([]catalog.CatalogEpisode, 0, len(epsResp.Data))
+	for _, e := range epsResp.Data {
+		eps = append(eps, catalog.CatalogEpisode{
+			Number:      e.MalID,
+			Title:       e.Title,
+			Aired:       e.Aired,
+			DurationSec: 1440,
+		})
+	}
+
+	titleEn := animeResp.Data.TitleEnglish
+	if titleEn == "" {
+		titleEn = animeResp.Data.Title
+	}
+	return &catalog.CatalogDetails{
+		Item: catalog.CatalogItem{
+			ID:            fmt.Sprintf("jikan:%d", animeResp.Data.MalID),
+			Provider:      j.Name(),
+			MALID:         animeResp.Data.MalID,
+			TitleEn:       titleEn,
+			TitleRomaji:   animeResp.Data.Title,
+			TitleJa:       animeResp.Data.TitleJapanese,
+			Type:          "anime",
+			Year:          animeResp.Data.Year,
+			EpisodesCount: animeResp.Data.Episodes,
+			Poster:        animeResp.Data.Images.JPG.LargeImageURL,
+			Synopsis:      animeResp.Data.Synopsis,
+		},
+		Characters: chars,
+		Episodes:   eps,
+	}, nil
+}
+
+func (j *Jikan) Subtitles(_ context.Context, _ catalog.SubtitleQuery) ([]catalog.SubtitleTrack, error) {
+	return nil, nil
+}

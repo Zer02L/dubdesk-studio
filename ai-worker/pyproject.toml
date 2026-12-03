@@ -1,0 +1,16 @@
+[project]
+name = "dubdesk-ai-worker"
+version = "0.1.0"
+description = "Optional Python AI worker for DubDesk Studio (Demucs M&E, WhisperX alignment, DeepFilterNet)"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+  "fastapi>=0.115.0",
+  "uvicorn>=0.32.0",
+  "pydantic>=2.9.0",
+]
+
+[project.optional-dependencies]
+demucs = ["demucs>=4.0.1"]
+whisperx = ["whisperx>=3.2.0"]
+denoise = ["deepfilternet>=0.5.6"]
+all = ["demucs>=4.0.1", "whisperx>=3.2.0", "deepfilternet>=0.5.6"]

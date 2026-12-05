@@ -15,6 +15,7 @@ class DoubleEnderProcessor extends AudioWorkletProcessor {
     this.totalSamples = 0;
     this.capturing = false;
     this.peakRmsCounter = 0;
+    this.peakRmsMax = 0;
 
     this.port.onmessage = (event) => {
       const msg = event.data;
@@ -62,17 +63,22 @@ class DoubleEnderProcessor extends AudioWorkletProcessor {
     }
     const ch0 = input[0];
 
-    // Always compute lightweight RMS meter for mic check & calibration
+    // Always compute lightweight RMS meter with max-hold over ~18 quanta (~20.8 Hz @ 48 kHz)
     let sumSq = 0;
     for (let i = 0; i < ch0.length; i += 1) {
       const s = ch0[i];
       sumSq += s * s;
     }
+    const rms = Math.sqrt(sumSq / ch0.length);
+    if (rms > this.peakRmsMax) {
+      this.peakRmsMax = rms;
+    }
     this.peakRmsCounter += 1;
-    if (this.peakRmsCounter >= 4) {
+    if (this.peakRmsCounter >= 18) {
+      const peakRms = this.peakRmsMax;
       this.peakRmsCounter = 0;
-      const rms = Math.sqrt(sumSq / ch0.length);
-      this.port.postMessage({ type: 'meter', rms, capturing: this.capturing });
+      this.peakRmsMax = 0;
+      this.port.postMessage({ type: 'meter', rms: peakRms, capturing: this.capturing });
     }
 
     if (!this.capturing) {

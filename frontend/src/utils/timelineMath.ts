@@ -49,3 +49,56 @@ export function filterVisibleCues(sortedCues: CueDTO[], viewStartMs: number, vie
   }
   return out;
 }
+
+/**
+ * Builds monotonically non-decreasing prefix max of end_ms for O(log N) overlapping interval queries.
+ */
+export function buildPrefixMaxEnd(sortedCues: CueDTO[]): number[] {
+  const prefix = new Array<number>(sortedCues.length);
+  let maxEnd = -Infinity;
+  for (let i = 0; i < sortedCues.length; i += 1) {
+    if (sortedCues[i].end_ms > maxEnd) {
+      maxEnd = sortedCues[i].end_ms;
+    }
+    prefix[i] = maxEnd;
+  }
+  return prefix;
+}
+
+/**
+ * Returns the first cue in start_ms-sorted cues active at timeMs (start_ms <= timeMs <= end_ms)
+ * in O(log N) average time, handling arbitrarily long earlier overlapping cues via prefixMaxEnd.
+ */
+export function findActiveCue(
+  sortedCues: CueDTO[],
+  timeMs: number,
+  prefixMaxEnd?: number[]
+): CueDTO | null {
+  const n = sortedCues.length;
+  if (n === 0) return null;
+
+  const maxEnds =
+    prefixMaxEnd && prefixMaxEnd.length === n ? prefixMaxEnd : buildPrefixMaxEnd(sortedCues);
+
+  if (maxEnds[n - 1] < timeMs) return null;
+
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (maxEnds[mid] < timeMs) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+
+  for (let i = lo; i < n; i += 1) {
+    const cue = sortedCues[i];
+    if (cue.start_ms > timeMs) break;
+    if (cue.end_ms >= timeMs) {
+      return cue;
+    }
+  }
+  return null;
+}

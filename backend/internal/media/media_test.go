@@ -5,8 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/dubdesk/dubdesk-studio/backend/internal/proc"
 )
 
 func TestParseFFProbeJSONTierDecision(t *testing.T) {
@@ -177,4 +182,128 @@ func containsPair(args []string, key, val string) bool {
 		}
 	}
 	return false
+}
+
+func TestRenderQueueWorkDirCleanupAndQueuedCancel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fake ffmpeg test uses /bin/sh")
+	}
+
+	tmpDir := t.TempDir()
+	fakeFFmpeg := filepath.Join(tmpDir, "ffmpeg")
+	script := `#!/bin/sh
+# Sleep briefly during Stage B (-progress pipe:1) so job2 sits in queue and can be cancelled
+for arg in "$@"; do
+  if [ "$arg" = "pipe:1" ]; then
+    sleep 0.25
+    printf "out_time_us=1000000\nprogress=end\n"
+    exit 0
+  fi
+done
+# Last arg is output path; touch it
+for last; do :; done
+mkdir -p "$(dirname "$last")"
+printf "ok" > "$last"
+`
+	if err := os.WriteFile(fakeFFmpeg, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	sup := proc.NewSupervisor()
+	defer func() {
+		_ = sup.Shutdown(context.Background())
+	}()
+	rq := NewRenderQueue(sup, fakeFFmpeg)
+
+	work1 := filepath.Join(tmpDir, "exports", ".tmp_job1")
+	work2 := filepath.Join(tmpDir, "exports", ".tmp_job2")
+	work3 := filepath.Join(tmpDir, "exports", ".tmp_job3")
+	out1 := filepath.Join(tmpDir, "exports", "out1.mkv")
+	out2 := filepath.Join(tmpDir, "exports", "out2.mkv")
+	out3 := filepath.Join(tmpDir, "exports", "out3.mkv")
+
+	var mu sync.Mutex
+	statuses := make(map[string]string)
+	done1 := make(chan struct{})
+	done2 := make(chan struct{})
+	done3 := make(chan struct{})
+	started1 := make(chan struct{})
+
+	var once1 sync.Once
+	go func() {
+		defer close(done1)
+		rq.ExecuteJob(
+			context.Background(), "job1", "p1", work1, 1000,
+			nil, nil, "", "", "", "", "libx264", out1, "exports/out1.mkv",
+			func(ev RenderProgressEvent) {
+				mu.Lock()
+				statuses[ev.JobID] = ev.Status
+				mu.Unlock()
+				if ev.Status == "running" {
+					once1.Do(func() { close(started1) })
+				}
+			},
+		)
+	}()
+
+	<-started1
+
+	// Launch job2 while job1 holds the semaphore, then cancel job2 immediately.
+	go func() {
+		defer close(done2)
+		rq.ExecuteJob(
+			context.Background(), "job2", "p1", work2, 1000,
+			nil, nil, "", "", "", "", "libx264", out2, "exports/out2.mkv",
+			func(ev RenderProgressEvent) {
+				mu.Lock()
+				statuses[ev.JobID] = ev.Status
+				mu.Unlock()
+			},
+		)
+	}()
+
+	// Wait briefly until job2 registers in rq.active, then cancel it while queued.
+	deadline := time.Now().Add(time.Second)
+	cancelled := false
+	for time.Now().Before(deadline) {
+		if rq.Cancel("job2") {
+			cancelled = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !cancelled {
+		t.Fatal("expected job2 to be registered and cancellable while queued")
+	}
+	<-done2
+
+	// Launch job3; it must acquire the semaphore once job1 finishes.
+	go func() {
+		defer close(done3)
+		rq.ExecuteJob(
+			context.Background(), "job3", "p1", work3, 1000,
+			nil, nil, "", "", "", "", "libx264", out3, "exports/out3.mkv",
+			func(ev RenderProgressEvent) {
+				mu.Lock()
+				statuses[ev.JobID] = ev.Status
+				mu.Unlock()
+			},
+		)
+	}()
+
+	<-done1
+	<-done3
+
+	mu.Lock()
+	s1, s2, s3 := statuses["job1"], statuses["job2"], statuses["job3"]
+	mu.Unlock()
+
+	if s1 != "completed" || s2 != "cancelled" || s3 != "completed" {
+		t.Fatalf("unexpected render statuses: job1=%q job2=%q job3=%q", s1, s2, s3)
+	}
+	for _, wd := range []string{work1, work2, work3} {
+		if _, err := os.Stat(wd); !os.IsNotExist(err) {
+			t.Fatalf("expected temporary workDir %s to be cleaned up, stat err=%v", wd, err)
+		}
+	}
 }

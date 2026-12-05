@@ -59,7 +59,8 @@ watch(
     } else {
       stopPreview();
     }
-  }
+  },
+  { immediate: true }
 );
 
 function stopPreview(): void {

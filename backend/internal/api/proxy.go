@@ -118,13 +118,12 @@ func (s *Server) handleProxyMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	finalURL, err := resolveValidatedMediaURL(r.Context(), parsed)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-
 	if mode == "audio" {
+		finalURL, err := resolveValidatedMediaURL(r.Context(), parsed)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
 		env := s.deps.MediaEnv.Detect(r.Context())
 		if !env.Available {
 			http.Error(w, "ffmpeg not available for audio transcoding", http.StatusServiceUnavailable)
@@ -163,8 +162,11 @@ func (s *Server) handleProxyMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client := newValidatedRedirectClient(30*time.Second, validateAllowedMediaURL)
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, finalURL, nil)
+	client := s.mediaStreamClient
+	if client == nil {
+		client = newMediaStreamClient()
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, parsed.String(), nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -200,6 +202,14 @@ func (s *Server) handleProxyMedia(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, io.LimitReader(resp.Body, 128<<20))
 }
 
+func validatedMediaCheckRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 6 {
+		return errors.New("too many redirects")
+	}
+	_, err := validateAllowedMediaURL(req.URL.String())
+	return err
+}
+
 func newValidatedRedirectClient(timeout time.Duration, validator func(string) (*url.URL, error)) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
@@ -210,6 +220,22 @@ func newValidatedRedirectClient(timeout time.Duration, validator func(string) (*
 			_, err := validator(req.URL.String())
 			return err
 		},
+	}
+}
+
+func newMediaStreamClient() *http.Client {
+	var tr *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		tr = base.Clone()
+	} else {
+		tr = &http.Transport{}
+	}
+	tr.ResponseHeaderTimeout = 15 * time.Second
+	tr.IdleConnTimeout = 90 * time.Second
+	tr.MaxIdleConnsPerHost = 16
+	return &http.Client{
+		Transport:     tr,
+		CheckRedirect: validatedMediaCheckRedirect,
 	}
 }
 

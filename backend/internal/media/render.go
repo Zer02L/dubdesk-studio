@@ -313,21 +313,23 @@ type RenderProgressEvent struct {
 	ErrorText     string  `json:"error_text,omitempty"`
 }
 
-// RenderQueue manages asynchronous two-stage FFmpeg render jobs with throttled progress updates.
+// RenderQueue manages asynchronous two-stage FFmpeg render jobs with bounded concurrency.
 type RenderQueue struct {
 	sup          *proc.Supervisor
 	ffmpegPath   string
 	ffmpegPathFn func() string
+	sem          chan struct{}
 
 	mu     sync.Mutex
 	active map[string]context.CancelFunc
 }
 
-// NewRenderQueue creates a RenderQueue.
+// NewRenderQueue creates a RenderQueue with serialized FFmpeg render concurrency (1 concurrent render).
 func NewRenderQueue(sup *proc.Supervisor, ffmpegPath string) *RenderQueue {
 	return &RenderQueue{
 		sup:        sup,
 		ffmpegPath: ffmpegPath,
+		sem:        make(chan struct{}, 1),
 		active:     make(map[string]context.CancelFunc),
 	}
 }
@@ -382,6 +384,23 @@ func (q *RenderQueue) ExecuteJob(
 		q.mu.Unlock()
 	}()
 
+	if q.sem != nil {
+		select {
+		case q.sem <- struct{}{}:
+			defer func() { <-q.sem }()
+		case <-ctx.Done():
+			if onProgress != nil {
+				onProgress(RenderProgressEvent{
+					JobID:     jobID,
+					ProjectID: projectID,
+					Status:    "cancelled",
+					ErrorText: ctx.Err().Error(),
+				})
+			}
+			return
+		}
+	}
+
 	ffmpegPath := q.currentFFmpegPath()
 	if ffmpegPath == "" {
 		if onProgress != nil {
@@ -400,6 +419,9 @@ func (q *RenderQueue) ExecuteJob(
 			onProgress(RenderProgressEvent{JobID: jobID, ProjectID: projectID, Status: "failed", ErrorText: err.Error()})
 		}
 		return
+	}
+	if workDir != "" {
+		defer func() { _ = os.RemoveAll(workDir) }()
 	}
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
 		if onProgress != nil {

@@ -440,6 +440,35 @@ func (q *Queries) ListTakesByProject(ctx context.Context, projectID string) ([]C
 	return items, nil
 }
 
+const shiftCuesByProject = `-- name: ShiftCuesByProject :exec
+UPDATE cues
+SET
+  start_ms = MAX(0, start_ms + CAST(?1 AS INTEGER)),
+  end_ms = MAX(MAX(0, start_ms + CAST(?1 AS INTEGER)) + 100, end_ms + CAST(?1 AS INTEGER))
+WHERE project_id = ?2
+`
+
+type ShiftCuesByProjectParams struct {
+	DeltaMs   int64  `json:"delta_ms"`
+	ProjectID string `json:"project_id"`
+}
+
+func (q *Queries) ShiftCuesByProject(ctx context.Context, arg ShiftCuesByProjectParams) error {
+	_, err := q.db.ExecContext(ctx, shiftCuesByProject, arg.DeltaMs, arg.ProjectID)
+	return err
+}
+
+const swapCueLanguagesByProject = `-- name: SwapCueLanguagesByProject :exec
+UPDATE cues
+SET text = secondary_text, secondary_text = text
+WHERE project_id = ? AND TRIM(secondary_text) != ''
+`
+
+func (q *Queries) SwapCueLanguagesByProject(ctx context.Context, projectID string) error {
+	_, err := q.db.ExecContext(ctx, swapCueLanguagesByProject, projectID)
+	return err
+}
+
 const updateCue = `-- name: UpdateCue :one
 UPDATE cues
 SET character_id = ?, start_ms = ?, end_ms = ?, text = ?, secondary_text = ?, status = ?, active_take_id = ?, review_note = ?, sort_order = ?

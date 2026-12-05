@@ -34,7 +34,8 @@ watch(
       ffmpegInput.value = systemStore.health?.ffmpeg.ffmpeg_path || '';
       ffprobeInput.value = systemStore.health?.ffmpeg.ffprobe_path || '';
     }
-  }
+  },
+  { immediate: true }
 );
 
 const roomQuerySuffix = computed(() => {

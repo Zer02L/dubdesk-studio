@@ -81,6 +81,105 @@ func WritePCM16WAV(dstPath string, sampleRate int, channels int, writeSamples fu
 	return totalSamples, nil
 }
 
+// ComputePeaksFromWAVFile streams a 16-bit/24-bit/32-bit PCM or 32-bit float WAV file
+// in fixed 64 KB frame-aligned chunks and builds 3-level mipmap peaks without loading the WAV into RAM.
+func ComputePeaksFromWAVFile(wavPath string) (PeakData, int64, error) {
+	f, err := os.Open(wavPath)
+	if err != nil {
+		return PeakData{}, 0, err
+	}
+	defer func() { _ = f.Close() }()
+
+	var riff [12]byte
+	if _, err := io.ReadFull(f, riff[:]); err != nil {
+		return PeakData{}, 0, fmt.Errorf("audio: read riff header: %w", err)
+	}
+	if string(riff[0:4]) != "RIFF" || string(riff[8:12]) != "WAVE" {
+		return PeakData{}, 0, errors.New("audio: not a RIFF/WAVE file")
+	}
+
+	var audioFormat, channels, bitsPerSample uint16
+	var sampleRate uint32
+	var pb *PeakBuilder
+
+	for {
+		var chunkHdr [8]byte
+		if _, err := io.ReadFull(f, chunkHdr[:]); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return PeakData{}, 0, err
+		}
+		chunkID := string(chunkHdr[0:4])
+		chunkSize := binary.LittleEndian.Uint32(chunkHdr[4:8])
+
+		switch chunkID {
+		case "fmt ":
+			buf := make([]byte, chunkSize)
+			if _, err := io.ReadFull(f, buf); err != nil {
+				return PeakData{}, 0, err
+			}
+			if len(buf) < 16 {
+				return PeakData{}, 0, errors.New("audio: invalid fmt chunk")
+			}
+			audioFormat = binary.LittleEndian.Uint16(buf[0:2])
+			channels = binary.LittleEndian.Uint16(buf[2:4])
+			sampleRate = binary.LittleEndian.Uint32(buf[4:8])
+			bitsPerSample = binary.LittleEndian.Uint16(buf[14:16])
+		case "data":
+			if channels == 0 || bitsPerSample == 0 || sampleRate == 0 {
+				return PeakData{}, 0, errors.New("audio: data chunk before fmt")
+			}
+			bytesPerSample := int(bitsPerSample) / 8
+			frameSize := bytesPerSample * int(channels)
+			if frameSize <= 0 {
+				return PeakData{}, 0, errors.New("audio: invalid wav frame size")
+			}
+			if pb == nil {
+				pb = NewPeakBuilder(sampleRate)
+			}
+
+			bufFrames := max(1, (64*1024)/frameSize)
+			rawBuf := make([]byte, bufFrames*frameSize)
+			floatBuf := make([]float32, bufFrames)
+
+			remaining := int64(chunkSize)
+			for remaining >= int64(frameSize) {
+				toRead := min(int64(len(rawBuf)), remaining)
+				toRead = (toRead / int64(frameSize)) * int64(frameSize)
+				if _, err := io.ReadFull(f, rawBuf[:toRead]); err != nil {
+					return PeakData{}, 0, err
+				}
+				frames := decodePCMIntoMonoFloat32(rawBuf[:toRead], floatBuf, audioFormat, int(channels), int(bitsPerSample))
+				pb.Push(floatBuf[:frames])
+				remaining -= toRead
+			}
+			if remaining > 0 {
+				if _, err := io.CopyN(io.Discard, f, remaining); err != nil {
+					return PeakData{}, 0, err
+				}
+			}
+		default:
+			if _, err := f.Seek(int64(chunkSize), io.SeekCurrent); err != nil {
+				return PeakData{}, 0, err
+			}
+		}
+		if chunkSize%2 == 1 {
+			_, _ = f.Seek(1, io.SeekCurrent)
+		}
+	}
+
+	if sampleRate == 0 {
+		return PeakData{}, 0, errors.New("audio: missing fmt chunk")
+	}
+	if pb == nil {
+		pb = NewPeakBuilder(sampleRate)
+	}
+	peaks := pb.Finish()
+	durMs := int64(math.Round(float64(peaks.TotalSamples) / float64(sampleRate) * 1000.0))
+	return peaks, durMs, nil
+}
+
 // ReadWAVMonoFloat32 reads a 16-bit/24-bit PCM or 32-bit float WAV file and downmixes to mono Float32 samples
 // for .peaks generation without calling FFmpeg.
 func ReadWAVMonoFloat32(wavPath string) ([]float32, uint32, error) {
@@ -159,6 +258,17 @@ func decodePCMToMonoFloat32(raw []byte, audioFormat uint16, channels int, bitsPe
 	}
 	frames := len(raw) / frameSize
 	out := make([]float32, frames)
+	decodePCMIntoMonoFloat32(raw, out, audioFormat, channels, bitsPerSample)
+	return out
+}
+
+func decodePCMIntoMonoFloat32(raw []byte, dst []float32, audioFormat uint16, channels int, bitsPerSample int) int {
+	bytesPerSample := bitsPerSample / 8
+	frameSize := bytesPerSample * channels
+	if frameSize <= 0 {
+		return 0
+	}
+	frames := min(len(dst), len(raw)/frameSize)
 
 	for i := range frames {
 		var sum float32
@@ -180,15 +290,24 @@ func decodePCMToMonoFloat32(raw []byte, audioFormat uint16, channels int, bitsPe
 				sum += float32(v) / 2147483648.0
 			}
 		}
-		out[i] = sum / float32(channels)
+		dst[i] = sum / float32(channels)
 	}
-	return out
+	return frames
 }
 
 // Float32LEBytesToPCM16 converts packed little-endian Float32 PCM bytes to int16 PCM samples and returns mono float32 values too.
 func Float32LEBytesToPCM16(raw []byte, buf16 []byte) ([]float32, []byte) {
+	return Float32LEBytesToPCM16Into(raw, nil, buf16)
+}
+
+// Float32LEBytesToPCM16Into converts packed little-endian Float32 PCM bytes into reusable float32 and PCM16 buffers.
+func Float32LEBytesToPCM16Into(raw []byte, floatBuf []float32, buf16 []byte) ([]float32, []byte) {
 	n := len(raw) / 4
-	floats := make([]float32, n)
+	if cap(floatBuf) < n {
+		floatBuf = make([]float32, n)
+	} else {
+		floatBuf = floatBuf[:n]
+	}
 	if cap(buf16) < n*2 {
 		buf16 = make([]byte, n*2)
 	} else {
@@ -201,9 +320,9 @@ func Float32LEBytesToPCM16(raw []byte, buf16 []byte) ([]float32, []byte) {
 		} else if v < -1 {
 			v = -1
 		}
-		floats[i] = v
+		floatBuf[i] = v
 		s16 := floatToInt16(v)
 		binary.LittleEndian.PutUint16(buf16[i*2:i*2+2], uint16(s16))
 	}
-	return floats, buf16
+	return floatBuf, buf16
 }

@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path"
@@ -270,18 +272,34 @@ func (s *Server) handleMediaUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := r.ParseMultipartForm(64 << 20); err != nil {
+	mr, err := r.MultipartReader()
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	file, header, err := r.FormFile("file")
-	if err != nil {
+	var filePart *multipart.Part
+	for {
+		part, perr := mr.NextPart()
+		if errors.Is(perr, io.EOF) {
+			break
+		}
+		if perr != nil {
+			http.Error(w, perr.Error(), http.StatusBadRequest)
+			return
+		}
+		if part.FormName() == "file" {
+			filePart = part
+			break
+		}
+		_ = part.Close()
+	}
+	if filePart == nil {
 		http.Error(w, "missing multipart 'file'", http.StatusBadRequest)
 		return
 	}
-	defer func() { _ = file.Close() }()
+	defer func() { _ = filePart.Close() }()
 
-	ext := strings.ToLower(filepath.Ext(header.Filename))
+	ext := strings.ToLower(filepath.Ext(filePart.FileName()))
 	if ext == "" {
 		ext = ".mkv"
 	}
@@ -300,12 +318,17 @@ func (s *Server) handleMediaUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if _, err := io.Copy(dst, file); err != nil {
+	if _, err := io.Copy(dst, filePart); err != nil {
 		_ = dst.Close()
+		_ = os.Remove(fullPath)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	_ = dst.Close()
+	if err := dst.Close(); err != nil {
+		_ = os.Remove(fullPath)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	var probeRes *media.ProbeResult
 	codecJSON := "{}"

@@ -163,7 +163,14 @@ export const useRoomStore = defineStore('room', () => {
         () => transport.currentTimeSec,
         () => client.serverNowMs(),
         (d) => {
-          recorderDiag.value = d;
+          const cur = recorderDiag.value;
+          if (cur.sampleRate !== d.sampleRate) cur.sampleRate = d.sampleRate;
+          if (cur.baseLatencyMs !== d.baseLatencyMs) cur.baseLatencyMs = d.baseLatencyMs;
+          if (cur.outputLatencyMs !== d.outputLatencyMs) cur.outputLatencyMs = d.outputLatencyMs;
+          if (cur.bluetoothWarning !== d.bluetoothWarning) cur.bluetoothWarning = d.bluetoothWarning;
+          if (cur.capturing !== d.capturing) cur.capturing = d.capturing;
+          if (cur.wakeLockActive !== d.wakeLockActive) cur.wakeLockActive = d.wakeLockActive;
+          if (cur.rms !== d.rms) cur.rms = d.rms;
         }
       );
     }

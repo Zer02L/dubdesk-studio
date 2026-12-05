@@ -375,11 +375,11 @@ func handleReaperMasterDetected(ctx context.Context, db *store.DB, pfs *store.Pr
 	var durMs int64
 	peaksRel := ""
 	if strings.HasSuffix(strings.ToLower(ev.FullPath), ".wav") {
-		if floats, sr, err := audio.ReadWAVMonoFloat32(ev.FullPath); err == nil && sr > 0 {
-			durMs = int64(len(floats)) * 1000 / int64(sr)
+		if pd, dms, err := audio.ComputePeaksFromWAVFile(ev.FullPath); err == nil && pd.SampleRate > 0 {
+			durMs = dms
 			peaksRel = filepath.ToSlash(filepath.Join("peaks", "daw_"+uuid.NewString()[:6]+".peaks"))
 			if peaksFull, perr := pfs.Resolve(ev.FolderName, peaksRel); perr == nil {
-				if pb, err := audio.EncodePeaks(audio.ComputePeaksFloat32(floats, sr)); err == nil {
+				if pb, err := audio.EncodePeaks(pd); err == nil {
 					_ = store.AtomicWriteFile(peaksFull, pb, 0o644)
 				}
 			}

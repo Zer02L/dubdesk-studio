@@ -16,6 +16,18 @@ SET character_id = ?, start_ms = ?, end_ms = ?, text = ?, secondary_text = ?, st
 WHERE id = ?
 RETURNING *;
 
+-- name: ShiftCuesByProject :exec
+UPDATE cues
+SET
+  start_ms = MAX(0, start_ms + CAST(sqlc.arg(delta_ms) AS INTEGER)),
+  end_ms = MAX(MAX(0, start_ms + CAST(sqlc.arg(delta_ms) AS INTEGER)) + 100, end_ms + CAST(sqlc.arg(delta_ms) AS INTEGER))
+WHERE project_id = sqlc.arg(project_id);
+
+-- name: SwapCueLanguagesByProject :exec
+UPDATE cues
+SET text = secondary_text, secondary_text = text
+WHERE project_id = ? AND TRIM(secondary_text) != '';
+
 -- name: DeleteCue :exec
 DELETE FROM cues WHERE id = ?;
 

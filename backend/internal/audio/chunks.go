@@ -12,9 +12,11 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store"
 )
@@ -158,19 +160,61 @@ func (d *DiskChunkStore) FinalizeSession(ctx context.Context, projectFolder, ses
 		return nil, err
 	}
 
-	var results []FinalizedStem
+	var actorIDs []string
 	for _, entry := range actorDirs {
-		if !entry.IsDir() {
-			continue
+		if entry.IsDir() {
+			actorIDs = append(actorIDs, entry.Name())
 		}
-		actorID := entry.Name()
-		stem, err := d.finalizeActor(ctx, projectFolder, sessSan, actorID, filepath.Join(chunksRootFull, actorID))
-		if err != nil {
-			return nil, err
-		}
-		if stem != nil {
-			results = append(results, *stem)
-		}
+	}
+	if len(actorIDs) == 0 {
+		return []FinalizedStem{}, nil
+	}
+
+	workers := min(len(actorIDs), min(4, max(1, runtime.NumCPU())))
+	gCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	jobs := make(chan string, len(actorIDs))
+	for _, actorID := range actorIDs {
+		jobs <- actorID
+	}
+	close(jobs)
+
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		results  []FinalizedStem
+		errOnce  sync.Once
+		firstErr error
+	)
+
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for actorID := range jobs {
+				if gCtx.Err() != nil {
+					return
+				}
+				stem, err := d.finalizeActor(gCtx, projectFolder, sessSan, actorID, filepath.Join(chunksRootFull, actorID))
+				if err != nil {
+					errOnce.Do(func() {
+						firstErr = err
+						cancel()
+					})
+					return
+				}
+				if stem != nil {
+					mu.Lock()
+					results = append(results, *stem)
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
 	}
 	sort.Slice(results, func(i, j int) bool {
 		return results[i].ActorID < results[j].ActorID
@@ -231,8 +275,11 @@ func (d *DiskChunkStore) finalizeActor(ctx context.Context, projectFolder, sessS
 		return nil, err
 	}
 
-	var allMonoFloats []float32
+	pb := NewPeakBuilder(uint32(sampleRate))
+	var floatBuf []float32
 	var pcm16Buf []byte
+	var monoBuf []float32
+	var mono16Buf []byte
 	silenceChunk := make([]byte, 4096)
 
 	totalWrittenSamples, err := WritePCM16WAV(wavFull, sampleRate, 1, func(w io.Writer) (int, error) {
@@ -246,12 +293,12 @@ func (d *DiskChunkStore) finalizeActor(ctx context.Context, projectFolder, sessS
 			// Fill any gap caused by lost chunks or dropped packets with exact silence.
 			if c.Meta.ExactSampleOffset > cursor {
 				gapSamples := int(c.Meta.ExactSampleOffset - cursor)
+				pb.PushSilence(gapSamples)
 				for gapSamples > 0 {
 					n := min(gapSamples, len(silenceChunk)/2)
 					if _, err := w.Write(silenceChunk[:n*2]); err != nil {
 						return 0, err
 					}
-					allMonoFloats = append(allMonoFloats, make([]float32, n)...)
 					total += n
 					gapSamples -= n
 				}
@@ -263,34 +310,43 @@ func (d *DiskChunkStore) finalizeActor(ctx context.Context, projectFolder, sessS
 			if err != nil {
 				return 0, err
 			}
-			floats, p16 := Float32LEBytesToPCM16(rawPCM, pcm16Buf)
+			floats, p16 := Float32LEBytesToPCM16Into(rawPCM, floatBuf, pcm16Buf)
+			floatBuf = floats
 			pcm16Buf = p16
 
 			if channels > 1 {
 				// Downmix interleaved multi-channel to mono.
 				frames := len(floats) / channels
-				mono := make([]float32, frames)
-				mono16 := make([]byte, frames*2)
+				if cap(monoBuf) < frames {
+					monoBuf = make([]float32, frames)
+				} else {
+					monoBuf = monoBuf[:frames]
+				}
+				if cap(mono16Buf) < frames*2 {
+					mono16Buf = make([]byte, frames*2)
+				} else {
+					mono16Buf = mono16Buf[:frames*2]
+				}
 				for i := range frames {
 					var sum float32
 					for ch := range channels {
 						sum += floats[i*channels+ch]
 					}
 					m := sum / float32(channels)
-					mono[i] = m
-					binary.LittleEndian.PutUint16(mono16[i*2:i*2+2], uint16(floatToInt16(m)))
+					monoBuf[i] = m
+					binary.LittleEndian.PutUint16(mono16Buf[i*2:i*2+2], uint16(floatToInt16(m)))
 				}
-				if _, err := w.Write(mono16); err != nil {
+				if _, err := w.Write(mono16Buf); err != nil {
 					return 0, err
 				}
-				allMonoFloats = append(allMonoFloats, mono...)
+				pb.Push(monoBuf)
 				total += frames
 				cursor += int64(frames)
 			} else {
 				if _, err := w.Write(p16); err != nil {
 					return 0, err
 				}
-				allMonoFloats = append(allMonoFloats, floats...)
+				pb.Push(floats)
 				total += len(floats)
 				cursor += int64(len(floats))
 			}
@@ -308,6 +364,7 @@ func (d *DiskChunkStore) finalizeActor(ctx context.Context, projectFolder, sessS
 	// Check clock drift on long recordings (>= 5 minutes).
 	var driftMs int64
 	driftApplied := false
+	wavModified := false
 	last := chunks[len(chunks)-1]
 	if durationMs >= 5*60*1000 && last.Meta.ServerUtcEstimatedMs > chunks[0].Meta.ServerUtcEstimatedMs {
 		expectedServerMs := last.Meta.ServerUtcEstimatedMs - chunks[0].Meta.ServerUtcEstimatedMs + (last.Meta.SampleCount*1000)/int64(sampleRate)
@@ -315,6 +372,7 @@ func (d *DiskChunkStore) finalizeActor(ctx context.Context, projectFolder, sessS
 		if math.Abs(float64(driftMs)) > 20 && ffmpegPath != "" {
 			if err := d.correctDriftWithFFmpeg(ctx, ffmpegPath, wavFull, sampleRate, expectedServerMs, durationMs); err == nil {
 				driftApplied = true
+				wavModified = true
 				durationMs = expectedServerMs
 			}
 		}
@@ -324,10 +382,7 @@ func (d *DiskChunkStore) finalizeActor(ctx context.Context, projectFolder, sessS
 	if sampleRate != 48000 && ffmpegPath != "" {
 		if err := d.resampleTo48k(ctx, ffmpegPath, wavFull); err == nil {
 			sampleRate = 48000
-			if floats, sr, rerr := ReadWAVMonoFloat32(wavFull); rerr == nil {
-				allMonoFloats = floats
-				sampleRate = int(sr)
-			}
+			wavModified = true
 		}
 	}
 
@@ -337,7 +392,20 @@ func (d *DiskChunkStore) finalizeActor(ctx context.Context, projectFolder, sessS
 	if err != nil {
 		return nil, err
 	}
-	peakData := ComputePeaksFloat32(allMonoFloats, uint32(sampleRate))
+	var peakData PeakData
+	if wavModified {
+		if pd, recalcDurMs, perr := ComputePeaksFromWAVFile(wavFull); perr == nil && pd.SampleRate > 0 {
+			peakData = pd
+			sampleRate = int(pd.SampleRate)
+			if !driftApplied && recalcDurMs > 0 {
+				durationMs = recalcDurMs
+			}
+		} else {
+			peakData = pb.Finish()
+		}
+	} else {
+		peakData = pb.Finish()
+	}
 	peakBytes, err := EncodePeaks(peakData)
 	if err != nil {
 		return nil, err

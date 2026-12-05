@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import Hls from 'hls.js';
-import JASSUB from 'jassub';
+import type HlsType from 'hls.js';
+import type JassubType from 'jassub';
 import { AlertTriangle, Loader2, Upload } from '@lucide/vue';
 import { apiClient, fontFileUrl, proxiedMediaUrl, uploadMediaMultipart, type CueDTO } from '../api/client';
 import { useProjectStore } from '../stores/project';
@@ -11,6 +11,7 @@ import { useTransportStore } from '../stores/transport';
 import { computeExpectedMediaSec, computeFileQuickFingerprint, evaluateDriftCorrection } from '../sync/roomClient';
 import { buildClientASS } from '../utils/assClient';
 import { pickStoryboardFrame } from '../utils/studioConstants';
+import { buildPrefixMaxEnd, findActiveCue } from '../utils/timelineMath';
 import MonitorHeaderBar, { type EditorLayoutPreset } from './video/MonitorHeaderBar.vue';
 import SubtitleOverlay from './video/SubtitleOverlay.vue';
 import VideoScrubber from './video/VideoScrubber.vue';
@@ -58,9 +59,30 @@ const syncStatusNote = ref('');
 const jassubActive = ref(false);
 const isFullscreen = ref(false);
 
-let hlsInstance: Hls | null = null;
-let jassubInstance: JASSUB | null = null;
+let hlsInstance: HlsType | null = null;
+let jassubInstance: JassubType | null = null;
+let attachEpoch = 0;
+let jassubEpoch = 0;
+let jassubTimer: ReturnType<typeof setTimeout> | null = null;
+let jassubVideoEl: HTMLVideoElement | null = null;
+let jassubFontsKey = '';
+let hlsModulePromise: Promise<typeof import('hls.js')['default']> | null = null;
+let jassubModulePromise: Promise<typeof import('jassub')['default']> | null = null;
 let driftInterval: ReturnType<typeof setInterval> | null = null;
+
+function loadHls(): Promise<typeof import('hls.js')['default']> {
+  if (!hlsModulePromise) {
+    hlsModulePromise = import('hls.js').then((m) => m.default);
+  }
+  return hlsModulePromise;
+}
+
+function loadJassub(): Promise<typeof import('jassub')['default']> {
+  if (!jassubModulePromise) {
+    jassubModulePromise = import('jassub').then((m) => m.default);
+  }
+  return jassubModulePromise;
+}
 let virtualRafId: number | null = null;
 let lastVirtualTs = 0;
 let wasRateNudging = false;
@@ -78,12 +100,14 @@ const resolvedPlaybackUrl = computed(() => {
 
 const storyboardFrame = computed(() => pickStoryboardFrame(transport.currentTimeSec * 1000));
 
-const activeCueOverlay = computed<CueDTO | null>(() => {
-  const snap = projectStore.snapshot;
-  if (!snap) return null;
-  const nowMs = transport.currentTimeSec * 1000;
-  return snap.cues.find((c) => nowMs >= c.start_ms && nowMs <= c.end_ms) || null;
+const sortedCues = computed(() => {
+  const cues = projectStore.snapshot?.cues || [];
+  return [...cues].sort((a, b) => a.start_ms - b.start_ms);
 });
+const sortedCuesPrefixMaxEnd = computed(() => buildPrefixMaxEnd(sortedCues.value));
+const activeCueOverlay = computed<CueDTO | null>(() =>
+  findActiveCue(sortedCues.value, transport.currentTimeSec * 1000, sortedCuesPrefixMaxEnd.value)
+);
 
 const sourceAudioStreams = computed<ProbeAudioStream[]>(() => {
   const assets = projectStore.snapshot?.media_assets || [];
@@ -137,7 +161,8 @@ function startVirtualClock(): void {
   virtualRafId = requestAnimationFrame(step);
 }
 
-function attachSource(url: string, kind: string): void {
+async function attachSource(url: string, kind: string): Promise<void> {
+  const epoch = ++attachEpoch;
   const v = videoEl.value;
   if (!v) return;
 
@@ -157,47 +182,67 @@ function attachSource(url: string, kind: string): void {
   v.muted = transport.muted;
 
   if (kind === 'hls' || url.toLowerCase().includes('.m3u8')) {
-    if (Hls.isSupported()) {
-      hlsInstance = new Hls({ enableWorker: true, lowLatencyMode: false });
-      hlsInstance.loadSource(url);
-      hlsInstance.attachMedia(v);
-      hlsInstance.on(Hls.Events.ERROR, (_ev, data) => {
-        if (!data.fatal) return;
-        const next = projectStore.tryNextCatalogVideoFallback();
-        if (next) {
-          toastStore.info(`Переключение на резервный поток: ${next.source_label}`);
-          return;
-        }
-        if (url.startsWith('https://')) {
-          toastStore.error('Ошибка HLS-потока. Проверьте другой источник или включите прокси.');
-        }
-      });
-    } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
-      v.src = url;
+    try {
+      const Hls = await loadHls();
+      if (epoch !== attachEpoch || videoEl.value !== v) return;
+      if (Hls.isSupported()) {
+        hlsInstance = new Hls({ enableWorker: true, lowLatencyMode: false });
+        hlsInstance.loadSource(url);
+        hlsInstance.attachMedia(v);
+        hlsInstance.on(Hls.Events.ERROR, (_ev, data) => {
+          if (!data.fatal) return;
+          const next = projectStore.tryNextCatalogVideoFallback();
+          if (next) {
+            toastStore.info(`Переключение на резервный поток: ${next.source_label}`);
+            return;
+          }
+          if (url.startsWith('https://')) {
+            toastStore.error('Ошибка HLS-потока. Проверьте другой источник или включите прокси.');
+          }
+        });
+      } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
+        v.src = url;
+      }
+    } catch {
+      if (epoch === attachEpoch && v.canPlayType('application/vnd.apple.mpegurl')) {
+        v.src = url;
+      }
     }
   } else {
     v.src = url;
   }
 }
 
-async function initOrReloadJassub(): Promise<void> {
-  const v = videoEl.value;
-  const snap = projectStore.snapshot;
-  if (jassubInstance) {
+async function destroyJassub(): Promise<void> {
+  const inst = jassubInstance;
+  jassubInstance = null;
+  jassubVideoEl = null;
+  jassubFontsKey = '';
+  jassubActive.value = false;
+  if (inst) {
     try {
-      await jassubInstance.destroy();
+      await inst.destroy();
     } catch {
       // Ignore cleanup errors
     }
-    jassubInstance = null;
-    jassubActive.value = false;
   }
-  if (!v || !snap || !snap.cues.length || !resolvedPlaybackUrl.value || !transport.showSubtitles) {
+}
+
+async function syncJassub(): Promise<void> {
+  const epoch = ++jassubEpoch;
+  const v = videoEl.value;
+  const snap = projectStore.snapshot;
+  const style = projectStore.activeSubtitleStyle;
+  const canShow = Boolean(
+    v && snap && snap.cues.length && resolvedPlaybackUrl.value && transport.showSubtitles && style
+  );
+
+  if (!canShow || !v || !snap || !style) {
+    await destroyJassub();
     return;
   }
-  const style = projectStore.activeSubtitleStyle;
-  if (!style) return;
 
+  const fontsKey = `${snap.project.id}::${(snap.fonts || []).join('|')}`;
   const assContent = buildClientASS(
     snap.project.title_ru || snap.project.title_en,
     snap.cues,
@@ -205,19 +250,80 @@ async function initOrReloadJassub(): Promise<void> {
     style
   );
 
+  // Reuse existing worker via renderer.setTrack() when video and font list match
+  if (
+    jassubInstance &&
+    !jassubInstance._destroyed &&
+    jassubVideoEl === v &&
+    jassubFontsKey === fontsKey
+  ) {
+    try {
+      await jassubInstance.ready;
+      if (epoch !== jassubEpoch || !jassubInstance || jassubInstance._destroyed) return;
+      await jassubInstance.renderer.setTrack(assContent);
+      if (epoch !== jassubEpoch) return;
+      jassubActive.value = true;
+      return;
+    } catch {
+      // Fall through to full worker recreation
+    }
+  }
+
+  await destroyJassub();
+  if (epoch !== jassubEpoch) return;
+
   const fontUrls = (snap.fonts || []).map((f) => fontFileUrl(snap.project.id, f));
   try {
-    jassubInstance = new JASSUB({
+    const JASSUB = await loadJassub();
+    if (epoch !== jassubEpoch || videoEl.value !== v) return;
+
+    const inst = new JASSUB({
       video: v,
       subContent: assContent,
       fonts: fontUrls,
       libassMemoryLimit: 64,
       libassGlyphLimit: 2000,
     });
+
+    try {
+      await inst.ready;
+    } catch {
+      await inst.destroy().catch(() => {});
+      if (epoch === jassubEpoch) {
+        jassubActive.value = false;
+      }
+      return;
+    }
+
+    if (epoch !== jassubEpoch || videoEl.value !== v) {
+      await inst.destroy().catch(() => {});
+      return;
+    }
+
+    jassubInstance = inst;
+    jassubVideoEl = v;
+    jassubFontsKey = fontsKey;
     jassubActive.value = true;
   } catch {
-    jassubActive.value = false;
+    if (epoch === jassubEpoch) {
+      jassubActive.value = false;
+    }
   }
+}
+
+function scheduleJassubSync(immediate = false): void {
+  if (jassubTimer !== null) {
+    clearTimeout(jassubTimer);
+    jassubTimer = null;
+  }
+  if (immediate) {
+    void syncJassub();
+    return;
+  }
+  jassubTimer = setTimeout(() => {
+    jassubTimer = null;
+    void syncJassub();
+  }, 130);
 }
 
 function handleLoadedMetadata(): void {
@@ -329,7 +435,7 @@ function seekBy(deltaSec: number): void {
 }
 
 function stepCue(delta: -1 | 1): void {
-  const cues = [...(projectStore.snapshot?.cues || [])].sort((a, b) => a.start_ms - b.start_ms);
+  const cues = sortedCues.value;
   if (!cues.length) return;
   const idx = cues.findIndex((c) => c.id === projectStore.selectedCueId);
   const nextIdx = idx === -1 ? 0 : Math.max(0, Math.min(cues.length - 1, idx + delta));
@@ -523,8 +629,8 @@ watch(
 );
 
 watch([resolvedPlaybackUrl, () => projectStore.activeVideoKind], ([url, kind]) => {
-  attachSource(url || '', kind || '');
-  void initOrReloadJassub();
+  void attachSource(url || '', kind || '');
+  scheduleJassubSync(true);
 });
 
 watch(
@@ -538,16 +644,17 @@ watch(
 );
 
 watch(
-  () => [
-    projectStore.snapshot?.cues,
-    projectStore.activeSubtitleStyle,
-    projectStore.snapshot?.fonts,
-    transport.showSubtitles,
+  [
+    () => projectStore.snapshot?.cues,
+    () => projectStore.snapshot?.characters,
+    () => projectStore.activeSubtitleStyle,
+    () => projectStore.snapshot?.fonts,
+    () => transport.showSubtitles,
   ],
-  () => {
-    void initOrReloadJassub();
-  },
-  { deep: true }
+  (_next, prev) => {
+    const showChanged = Boolean(prev) && prev[4] !== transport.showSubtitles;
+    scheduleJassubSync(showChanged);
+  }
 );
 
 watch(
@@ -567,7 +674,7 @@ watch(
       }))
     );
   },
-  { deep: true, immediate: true }
+  { immediate: true }
 );
 
 onMounted(() => {
@@ -575,9 +682,9 @@ onMounted(() => {
   document.addEventListener('fullscreenchange', onFullscreenChange);
 
   if (resolvedPlaybackUrl.value) {
-    attachSource(resolvedPlaybackUrl.value, projectStore.activeVideoKind);
+    void attachSource(resolvedPlaybackUrl.value, projectStore.activeVideoKind);
   }
-  void initOrReloadJassub();
+  scheduleJassubSync(true);
 
   roomStore.setPrepareVideoHook(async (targetSec: number) => {
     const v = videoEl.value;
@@ -599,12 +706,18 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  ++attachEpoch;
+  ++jassubEpoch;
+  if (jassubTimer !== null) {
+    clearTimeout(jassubTimer);
+    jassubTimer = null;
+  }
   unregisterHandlers?.();
   document.removeEventListener('fullscreenchange', onFullscreenChange);
   stopVirtualClock();
   if (driftInterval) clearInterval(driftInterval);
   if (hlsInstance) hlsInstance.destroy();
-  if (jassubInstance) void jassubInstance.destroy();
+  void destroyJassub();
   if (localObjectUrl) URL.revokeObjectURL(localObjectUrl);
 });
 </script>

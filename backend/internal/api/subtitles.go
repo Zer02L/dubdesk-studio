@@ -332,30 +332,9 @@ func (s *Server) registerSubtitleRoutes() {
 			}
 			return nil, humaInternal(err)
 		}
-		cueRows, err := s.deps.DB.ReadQ.ListCuesByProject(ctx, in.ProjectID)
-		if err != nil {
-			return nil, humaInternal(err)
-		}
-		if err := s.deps.DB.ExecTx(ctx, func(q *sqlc.Queries) error {
-			for _, c := range cueRows {
-				newStart := max(int64(0), c.StartMs+in.Body.DeltaMs)
-				newEnd := max(newStart+100, c.EndMs+in.Body.DeltaMs)
-				if _, err := q.UpdateCue(ctx, sqlc.UpdateCueParams{
-					CharacterID:   c.CharacterID,
-					StartMs:       newStart,
-					EndMs:         newEnd,
-					Text:          c.Text,
-					SecondaryText: c.SecondaryText,
-					Status:        c.Status,
-					ActiveTakeID:  c.ActiveTakeID,
-					ReviewNote:    c.ReviewNote,
-					SortOrder:     c.SortOrder,
-					ID:            c.ID,
-				}); err != nil {
-					return err
-				}
-			}
-			return nil
+		if err := s.deps.DB.WriteQ.ShiftCuesByProject(ctx, sqlc.ShiftCuesByProjectParams{
+			DeltaMs:   in.Body.DeltaMs,
+			ProjectID: in.ProjectID,
 		}); err != nil {
 			return nil, humaInternal(err)
 		}
@@ -382,32 +361,7 @@ func (s *Server) registerSubtitleRoutes() {
 			}
 			return nil, humaInternal(err)
 		}
-		cueRows, err := s.deps.DB.ReadQ.ListCuesByProject(ctx, in.ProjectID)
-		if err != nil {
-			return nil, humaInternal(err)
-		}
-		if err := s.deps.DB.ExecTx(ctx, func(q *sqlc.Queries) error {
-			for _, c := range cueRows {
-				if strings.TrimSpace(c.SecondaryText) == "" {
-					continue
-				}
-				if _, err := q.UpdateCue(ctx, sqlc.UpdateCueParams{
-					CharacterID:   c.CharacterID,
-					StartMs:       c.StartMs,
-					EndMs:         c.EndMs,
-					Text:          c.SecondaryText,
-					SecondaryText: c.Text,
-					Status:        c.Status,
-					ActiveTakeID:  c.ActiveTakeID,
-					ReviewNote:    c.ReviewNote,
-					SortOrder:     c.SortOrder,
-					ID:            c.ID,
-				}); err != nil {
-					return err
-				}
-			}
-			return nil
-		}); err != nil {
+		if err := s.deps.DB.WriteQ.SwapCueLanguagesByProject(ctx, in.ProjectID); err != nil {
 			return nil, humaInternal(err)
 		}
 		snap, err := s.loadProjectSnapshot(ctx, in.ProjectID)
@@ -890,11 +844,11 @@ func (s *Server) handleUploadCueTake(w http.ResponseWriter, r *http.Request) {
 
 	var durMs int64
 	peaksRel := ""
-	if floats, sr, rerr := audio.ReadWAVMonoFloat32(wavFull); rerr == nil && sr > 0 {
-		durMs = int64(len(floats)) * 1000 / int64(sr)
+	if pd, dms, rerr := audio.ComputePeaksFromWAVFile(wavFull); rerr == nil && pd.SampleRate > 0 {
+		durMs = dms
 		candPeaks := path.Join("peaks", takeID+".peaks")
 		if peaksFull, perr := s.deps.ProjectFS.Resolve(proj.FolderName, candPeaks); perr == nil {
-			if pb, err := audio.EncodePeaks(audio.ComputePeaksFloat32(floats, sr)); err == nil {
+			if pb, err := audio.EncodePeaks(pd); err == nil {
 				if store.AtomicWriteFile(peaksFull, pb, 0o644) == nil {
 					peaksRel = candPeaks
 				}

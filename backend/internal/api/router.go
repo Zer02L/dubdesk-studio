@@ -50,6 +50,8 @@ type Server struct {
 	router chi.Router
 	huma   huma.API
 
+	mediaStreamClient *http.Client
+
 	mpvMu  sync.Mutex
 	mpvMap map[string]mpv.MpvBridge
 }
@@ -58,6 +60,16 @@ type Server struct {
 func NewServer(deps Dependencies) *Server {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
+	r.Use(middleware.Compress(
+		5,
+		"application/json",
+		"application/javascript",
+		"text/javascript",
+		"text/css",
+		"text/html",
+		"application/wasm",
+		"image/svg+xml",
+	))
 	r.Use(coopCoepMiddleware)
 
 	cfg := huma.DefaultConfig("DubDesk Studio API", "2.0.0")
@@ -66,10 +78,11 @@ func NewServer(deps Dependencies) *Server {
 	h := humachi.New(r, cfg)
 
 	s := &Server{
-		deps:   deps,
-		router: r,
-		huma:   h,
-		mpvMap: make(map[string]mpv.MpvBridge),
+		deps:              deps,
+		router:            r,
+		huma:              h,
+		mediaStreamClient: newMediaStreamClient(),
+		mpvMap:            make(map[string]mpv.MpvBridge),
 	}
 
 	s.registerSystemRoutes()

@@ -1,6 +1,6 @@
-import bridgeCockpitImg from '../assets/images/anime_scene_bridge_cockpit_1796198122881.jpg';
-import neonAlleyImg from '../assets/images/anime_scene_neon_alley_1796198126228.jpg';
-import noirStationImg from '../assets/images/anime_scene_noir_station_1796198124503.jpg';
+import bridgeCockpitImg from '../assets/images/anime_scene_bridge_cockpit_1796198122881.webp';
+import neonAlleyImg from '../assets/images/anime_scene_neon_alley_1796198126228.webp';
+import noirStationImg from '../assets/images/anime_scene_noir_station_1796198124503.webp';
 
 export const STUDIO_PALETTE = [
   '#3B82F6',

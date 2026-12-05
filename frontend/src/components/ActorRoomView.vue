@@ -17,6 +17,7 @@ import { useToastStore } from '../stores/toast';
 import { useTransportStore } from '../stores/transport';
 import VideoMonitor from './VideoMonitor.vue';
 import RythmoBand from './RythmoBand.vue';
+import RmsMeterBar from './RmsMeterBar.vue';
 
 const projectStore = useProjectStore();
 const roomStore = useRoomStore();
@@ -366,12 +367,7 @@ async function persistLatency(ms: number): Promise<void> {
 
             <!-- Live RMS Meter -->
             <div class="space-y-1">
-              <div class="h-2 w-full overflow-hidden rounded bg-canvas">
-                <div
-                  class="h-full bg-ready"
-                  :style="{ width: `${Math.min(100, Math.round(roomStore.recorderDiag.rms * 400))}%` }"
-                />
-              </div>
+              <RmsMeterBar />
               <div class="font-mono-tabular flex justify-between text-[11px] text-ink-muted">
                 <span>Буфер OPFS в очереди: {{ roomStore.chunkBacklogCount }}</span>
                 <span>Задержка тракта: {{ roomStore.recorderDiag.baseLatencyMs + roomStore.recorderDiag.outputLatencyMs }} мс</span>

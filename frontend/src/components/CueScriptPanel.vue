@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   ArrowLeftRight,
   Clock,
@@ -13,6 +13,7 @@ import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
 import { useTransportStore } from '../stores/transport';
 import { CUE_STATUS_META, formatTimecode } from '../utils/studioConstants';
+import { buildPrefixMaxEnd, findActiveCue } from '../utils/timelineMath';
 
 const projectStore = useProjectStore();
 const transport = useTransportStore();
@@ -46,6 +47,127 @@ const filteredCues = computed(() => {
         chName.toLowerCase().includes(q)
       );
     });
+});
+
+const filteredPrefixMaxEnd = computed(() => buildPrefixMaxEnd(filteredCues.value));
+const activeCueId = computed<string | null>(
+  () => findActiveCue(filteredCues.value, transport.currentTimeSec * 1000, filteredPrefixMaxEnd.value)?.id ?? null
+);
+
+const VIRTUALIZE_THRESHOLD = 200;
+const OVERSCAN = 8;
+const listEl = ref<HTMLDivElement | null>(null);
+const scrollTop = ref(0);
+const viewportHeight = ref(600);
+
+function estimateCueHeight(cue: CueDTO): number {
+  return 64 + (cue.text.length > 42 ? 16 : 0) + (cue.secondary_text ? 20 : 0) + 4;
+}
+
+const rowOffsets = computed<number[]>(() => {
+  const cues = filteredCues.value;
+  const offsets = new Array<number>(cues.length + 1);
+  offsets[0] = 0;
+  for (let i = 0; i < cues.length; i += 1) {
+    offsets[i + 1] = offsets[i] + estimateCueHeight(cues[i]);
+  }
+  return offsets;
+});
+
+const visibleSlice = computed(() => {
+  const cues = filteredCues.value;
+  const n = cues.length;
+  if (n <= VIRTUALIZE_THRESHOLD) {
+    return { cues, topPx: 0, bottomPx: 0 };
+  }
+  const offsets = rowOffsets.value;
+  const top = Math.max(0, scrollTop.value);
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (offsets[mid + 1] <= top) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  const first = lo;
+  const bottom = top + Math.max(200, viewportHeight.value);
+  let lo2 = first;
+  let hi2 = n - 1;
+  while (lo2 < hi2) {
+    const mid = (lo2 + hi2) >> 1;
+    if (offsets[mid + 1] < bottom) {
+      lo2 = mid + 1;
+    } else {
+      hi2 = mid;
+    }
+  }
+  const start = Math.max(0, first - OVERSCAN);
+  const end = Math.min(n, lo2 + 1 + OVERSCAN);
+  return {
+    cues: cues.slice(start, end),
+    topPx: offsets[start],
+    bottomPx: Math.max(0, offsets[n] - offsets[end]),
+  };
+});
+
+function onListScroll(): void {
+  if (listEl.value) {
+    scrollTop.value = listEl.value.scrollTop;
+  }
+}
+
+watch([search, filterCharId, filterStatus], () => {
+  scrollTop.value = 0;
+  if (listEl.value) {
+    listEl.value.scrollTop = 0;
+  }
+});
+
+watch(
+  () => projectStore.selectedCueId,
+  async (id) => {
+    const el = listEl.value;
+    if (!id || !el) return;
+    const cues = filteredCues.value;
+    const idx = cues.findIndex((c) => c.id === id);
+    if (idx < 0) return;
+
+    if (cues.length > VIRTUALIZE_THRESHOLD) {
+      const offsets = rowOffsets.value;
+      const curTop = el.scrollTop;
+      const viewH = Math.max(200, viewportHeight.value);
+      if (offsets[idx] < curTop || offsets[idx + 1] > curTop + viewH) {
+        const targetTop = Math.max(0, offsets[idx] - viewH * 0.33);
+        el.scrollTop = targetTop;
+        scrollTop.value = targetTop;
+      }
+    }
+    await nextTick();
+    const card = el.querySelector<HTMLElement>(`[data-cue-id="${CSS?.escape ? CSS.escape(id) : id}"]`);
+    card?.scrollIntoView?.({ block: 'nearest' });
+  }
+);
+
+let listResizeObs: ResizeObserver | null = null;
+onMounted(() => {
+  const el = listEl.value;
+  if (!el) return;
+  viewportHeight.value = el.clientHeight || 600;
+  if (typeof ResizeObserver !== 'undefined') {
+    listResizeObs = new ResizeObserver(() => {
+      if (listEl.value) {
+        viewportHeight.value = listEl.value.clientHeight || 600;
+      }
+    });
+    listResizeObs.observe(el);
+  }
+});
+
+onBeforeUnmount(() => {
+  listResizeObs?.disconnect();
 });
 
 function selectAndSeek(cue: CueDTO): void {
@@ -240,60 +362,66 @@ async function handleSwapLanguages(): Promise<void> {
     </div>
 
     <!-- Scrollable cue list -->
-    <div class="flex-1 space-y-1 overflow-y-auto p-2">
-      <div
-        v-for="cue in filteredCues"
-        :key="cue.id"
-        class="group relative cursor-pointer rounded-md border p-2 transition-colors"
-        :class="
-          projectStore.selectedCueId === cue.id
-            ? 'border-amber/70 bg-amber/10'
-            : transport.currentTimeSec * 1000 >= cue.start_ms && transport.currentTimeSec * 1000 <= cue.end_ms
-              ? 'border-teal/50 bg-teal/10'
-              : 'border-hairline bg-elevated/60 hover:border-border-strong hover:bg-hover/60'
-        "
-        @click="selectAndSeek(cue)"
-      >
+    <div ref="listEl" class="flex-1 overflow-y-auto p-2" @scroll="onListScroll">
+      <div v-if="visibleSlice.topPx > 0" :style="{ height: `${visibleSlice.topPx}px` }" aria-hidden="true" />
+      <div class="space-y-1">
         <div
-          class="absolute inset-y-1.5 left-0 w-1 rounded-r"
-          :style="{ backgroundColor: charMap.get(cue.character_id || '')?.color_hex || '#6C7486' }"
-        />
+          v-for="cue in visibleSlice.cues"
+          :key="cue.id"
+          :data-cue-id="cue.id"
+          style="contain: layout style"
+          class="group relative cursor-pointer rounded-md border p-2 transition-colors"
+          :class="
+            projectStore.selectedCueId === cue.id
+              ? 'border-amber/70 bg-amber/10'
+              : activeCueId === cue.id
+                ? 'border-teal/50 bg-teal/10'
+                : 'border-hairline bg-elevated/60 hover:border-border-strong hover:bg-hover/60'
+          "
+          @click="selectAndSeek(cue)"
+        >
+          <div
+            class="absolute inset-y-1.5 left-0 w-1 rounded-r"
+            :style="{ backgroundColor: charMap.get(cue.character_id || '')?.color_hex || '#6C7486' }"
+          />
 
-        <div class="pl-2">
-          <div class="flex items-center justify-between gap-2 text-[10px]">
-            <span
-              class="truncate font-semibold"
-              :style="{ color: charMap.get(cue.character_id || '')?.color_hex || '#9BA4B5' }"
-            >
-              {{ charMap.get(cue.character_id || '')?.name || 'Без роли' }}
-            </span>
-
-            <div class="flex shrink-0 items-center gap-1.5">
+          <div class="pl-2">
+            <div class="flex items-center justify-between gap-2 text-[10px]">
               <span
-                v-if="cue.takes.length > 0"
-                class="flex items-center gap-0.5 rounded bg-teal/15 px-1 py-0.5 text-teal"
-                title="Есть записанные дубли"
+                class="truncate font-semibold"
+                :style="{ color: charMap.get(cue.character_id || '')?.color_hex || '#9BA4B5' }"
               >
-                <Mic class="h-2.5 w-2.5" />
-                {{ cue.takes.length }}
+                {{ charMap.get(cue.character_id || '')?.name || 'Без роли' }}
               </span>
-              <span
-                class="h-1.5 w-1.5 rounded-full"
-                :class="CUE_STATUS_META[cue.status]?.dotCls || 'bg-zinc-500'"
-                :title="CUE_STATUS_META[cue.status]?.label || cue.status"
-              />
-              <span class="font-mono-tabular text-ink-subtle">
-                {{ formatTimecode(cue.start_ms) }}
-              </span>
-            </div>
-          </div>
 
-          <p class="mt-1 line-clamp-2 text-xs leading-snug text-ink">{{ cue.text }}</p>
-          <p v-if="cue.secondary_text" class="mt-0.5 line-clamp-1 text-[11px] text-ink-subtle">
-            {{ cue.secondary_text }}
-          </p>
+              <div class="flex shrink-0 items-center gap-1.5">
+                <span
+                  v-if="cue.takes.length > 0"
+                  class="flex items-center gap-0.5 rounded bg-teal/15 px-1 py-0.5 text-teal"
+                  title="Есть записанные дубли"
+                >
+                  <Mic class="h-2.5 w-2.5" />
+                  {{ cue.takes.length }}
+                </span>
+                <span
+                  class="h-1.5 w-1.5 rounded-full"
+                  :class="CUE_STATUS_META[cue.status]?.dotCls || 'bg-zinc-500'"
+                  :title="CUE_STATUS_META[cue.status]?.label || cue.status"
+                />
+                <span class="font-mono-tabular text-ink-subtle">
+                  {{ formatTimecode(cue.start_ms) }}
+                </span>
+              </div>
+            </div>
+
+            <p class="mt-1 line-clamp-2 text-xs leading-snug text-ink">{{ cue.text }}</p>
+            <p v-if="cue.secondary_text" class="mt-0.5 line-clamp-1 text-[11px] text-ink-subtle">
+              {{ cue.secondary_text }}
+            </p>
+          </div>
         </div>
       </div>
+      <div v-if="visibleSlice.bottomPx > 0" :style="{ height: `${visibleSlice.bottomPx}px` }" aria-hidden="true" />
 
       <div v-if="filteredCues.length === 0" class="py-10 text-center text-xs text-ink-subtle">
         Нет реплик по выбранному фильтру

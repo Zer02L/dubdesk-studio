@@ -1,17 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { AlertTriangle, X } from '@lucide/vue';
 import TopBar, { type StudioTab } from './components/TopBar.vue';
 import EditorWorkspace from './components/EditorWorkspace.vue';
-import CatalogView from './components/CatalogView.vue';
-import CastingPanel from './components/CastingPanel.vue';
-import ActorRoomView from './components/ActorRoomView.vue';
-import ExportDawPanel from './components/ExportDawPanel.vue';
-import VideoUrlModal from './components/VideoUrlModal.vue';
-import OnlineAudioModal from './components/OnlineAudioModal.vue';
-import ExportModal from './components/ExportModal.vue';
-import SystemModal from './components/SystemModal.vue';
-import HotkeysModal from './components/HotkeysModal.vue';
 import ToastHost from './components/ToastHost.vue';
 import { apiClient } from './api/client';
 import { useProjectStore } from './stores/project';
@@ -19,6 +10,16 @@ import { useRoomStore } from './stores/room';
 import { useSystemStore } from './stores/system';
 import { useToastStore } from './stores/toast';
 import { useTransportStore } from './stores/transport';
+
+const CatalogView = defineAsyncComponent(() => import('./components/CatalogView.vue'));
+const CastingPanel = defineAsyncComponent(() => import('./components/CastingPanel.vue'));
+const ActorRoomView = defineAsyncComponent(() => import('./components/ActorRoomView.vue'));
+const ExportDawPanel = defineAsyncComponent(() => import('./components/ExportDawPanel.vue'));
+const VideoUrlModal = defineAsyncComponent(() => import('./components/VideoUrlModal.vue'));
+const OnlineAudioModal = defineAsyncComponent(() => import('./components/OnlineAudioModal.vue'));
+const ExportModal = defineAsyncComponent(() => import('./components/ExportModal.vue'));
+const SystemModal = defineAsyncComponent(() => import('./components/SystemModal.vue'));
+const HotkeysModal = defineAsyncComponent(() => import('./components/HotkeysModal.vue'));
 
 const validTabs: StudioTab[] = ['studio', 'catalog', 'casting', 'room', 'export'];
 
@@ -364,11 +365,11 @@ onBeforeUnmount(() => {
       </template>
     </main>
 
-    <VideoUrlModal :open="videoUrlModalOpen" @close="videoUrlModalOpen = false" />
-    <OnlineAudioModal :open="onlineAudioModalOpen" @close="onlineAudioModalOpen = false" />
-    <ExportModal :open="exportModalOpen" @close="exportModalOpen = false" @open-daw="activeTab = 'export'" />
-    <SystemModal :open="systemModalOpen" :initial-tab="systemModalTab" @close="systemModalOpen = false" />
-    <HotkeysModal :open="hotkeysModalOpen" @close="hotkeysModalOpen = false" />
+    <VideoUrlModal v-if="videoUrlModalOpen" :open="videoUrlModalOpen" @close="videoUrlModalOpen = false" />
+    <OnlineAudioModal v-if="onlineAudioModalOpen" :open="onlineAudioModalOpen" @close="onlineAudioModalOpen = false" />
+    <ExportModal v-if="exportModalOpen" :open="exportModalOpen" @close="exportModalOpen = false" @open-daw="activeTab = 'export'" />
+    <SystemModal v-if="systemModalOpen" :open="systemModalOpen" :initial-tab="systemModalTab" @close="systemModalOpen = false" />
+    <HotkeysModal v-if="hotkeysModalOpen" :open="hotkeysModalOpen" @close="hotkeysModalOpen = false" />
     <ToastHost />
   </div>
 </template>

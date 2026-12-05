@@ -515,3 +515,70 @@ func TestAttachOnlineMediaMetadataPersistence(t *testing.T) {
 		t.Fatalf("expected project duration updated to 1440000, got %d", snap.Project.DurationMs)
 	}
 }
+
+func TestMediaUploadStreaming(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	cRes, err := http.Post(ts.URL+"/api/projects", "application/json", strings.NewReader(`{"title_ru":"Upload Test"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap api.ProjectSnapshotDTO
+	if err := json.NewDecoder(cRes.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	_ = cRes.Body.Close()
+	pid := snap.Project.ID
+
+	// 1. Missing 'file' field returns 400.
+	var emptyMP bytes.Buffer
+	mwEmpty := multipart.NewWriter(&emptyMP)
+	_ = mwEmpty.WriteField("other", "value")
+	_ = mwEmpty.Close()
+	badRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/media/upload", mwEmpty.FormDataContentType(), &emptyMP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badRes.Body.Close()
+	if badRes.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for missing file part, got %d", badRes.StatusCode)
+	}
+
+	// 2. Valid streaming multipart upload persists payload and streams back identically.
+	payload := bytes.Repeat([]byte("MKVSTREAMDATA123"), 8192)
+	var mpBuf bytes.Buffer
+	mw := multipart.NewWriter(&mpBuf)
+	_ = mw.WriteField("note", "ignored-leading-field")
+	fw, _ := mw.CreateFormFile("file", "episode01.mkv")
+	_, _ = fw.Write(payload)
+	_ = mw.Close()
+
+	upRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/media/upload", mw.FormDataContentType(), &mpBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var upOut struct {
+		Asset api.MediaAssetDTO `json:"asset"`
+	}
+	if err := json.NewDecoder(upRes.Body).Decode(&upOut); err != nil {
+		t.Fatal(err)
+	}
+	_ = upRes.Body.Close()
+	if upRes.StatusCode != http.StatusOK || upOut.Asset.ID == "" {
+		t.Fatalf("expected 200 media upload, got status=%d out=%+v", upRes.StatusCode, upOut)
+	}
+
+	streamRes, err := http.Get(ts.URL + "/api/projects/" + pid + "/media/assets/" + upOut.Asset.ID + "/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotBytes, _ := io.ReadAll(streamRes.Body)
+	_ = streamRes.Body.Close()
+	if streamRes.StatusCode != http.StatusOK || !bytes.Equal(gotBytes, payload) {
+		t.Fatalf("streamed upload mismatch: status=%d len=%d (want %d)", streamRes.StatusCode, len(gotBytes), len(payload))
+	}
+}

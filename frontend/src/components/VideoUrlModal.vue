@@ -31,7 +31,8 @@ watch(
           : '';
       useProxy.value = projectStore.activeVideoProxyRequired;
     }
-  }
+  },
+  { immediate: true }
 );
 
 function applyUrl(): void {

@@ -60,6 +60,22 @@ const sortedCues = computed(() => {
   return [...cues].sort((a, b) => a.start_ms - b.start_ms);
 });
 
+const charToActor = computed(
+  () => new Map((projectStore.snapshot?.characters || []).map((c) => [c.id, c.actor_id || '']))
+);
+
+let cachedCanvasRect: DOMRect | null = null;
+function refreshCanvasRect(): DOMRect | null {
+  cachedCanvasRect = canvasRef.value?.getBoundingClientRect() ?? null;
+  return cachedCanvasRect;
+}
+function getCanvasRect(): DOMRect | null {
+  return cachedCanvasRect ?? refreshCanvasRect();
+}
+function invalidateCanvasRect(): void {
+  cachedCanvasRect = null;
+}
+
 const lanes = computed(() => {
   const snap = projectStore.snapshot;
   if (!snap) return [];
@@ -182,13 +198,13 @@ function draw(): void {
 
   // Virtualized cue blocks (with live drag preview)
   if (snap && mode.value !== 'audio') {
-    const charToActor = new Map(snap.characters.map((c) => [c.id, c.actor_id || '']));
+    const actorByChar = charToActor.value;
     const visibleCues = filterVisibleCues(sortedCues.value, viewStartMs, viewEndMs);
 
     for (const cue of visibleCues) {
       let laneId = cue.character_id || '';
       if (mode.value === 'actors') {
-        laneId = charToActor.get(cue.character_id || '') || '';
+        laneId = actorByChar.get(cue.character_id || '') || '';
       }
       const laneIdx = laneIdxById.get(laneId);
       if (laneIdx === undefined) continue;
@@ -318,11 +334,15 @@ function draw(): void {
   }
 }
 
-function hitTestCue(e: MouseEvent): { cue: CueDTO; zone: 'left' | 'right' | 'body'; sec: number } | null {
+function hitTestCue(
+  e: MouseEvent,
+  providedRect?: DOMRect
+): { cue: CueDTO; zone: 'left' | 'right' | 'body'; sec: number } | null {
   const canvas = canvasRef.value;
   const snap = projectStore.snapshot;
   if (!canvas || !snap || mode.value === 'audio') return null;
-  const rect = canvas.getBoundingClientRect();
+  const rect = providedRect ?? getCanvasRect();
+  if (!rect) return null;
   const x = e.clientX - rect.left;
   const y = e.clientY - rect.top;
   if (x < laneLabelWidth || y < rulerHeight) return null;
@@ -333,12 +353,18 @@ function hitTestCue(e: MouseEvent): { cue: CueDTO; zone: 'left' | 'right' | 'bod
   const lane = lanes.value[laneIdx];
   if (!lane) return null;
 
-  const charToActor = new Map(snap.characters.map((c) => [c.id, c.actor_id || '']));
-  for (const cue of sortedCues.value) {
+  const actorByChar = charToActor.value;
+  const padSec = Math.max(0.5, 8 / Math.max(1, pxPerSec));
+  const candidates = filterVisibleCues(
+    sortedCues.value,
+    Math.max(0, (sec - padSec) * 1000),
+    (sec + padSec) * 1000
+  );
+  for (const cue of candidates) {
     const matchesLane =
       mode.value === 'characters'
         ? cue.character_id === lane.id
-        : charToActor.get(cue.character_id || '') === lane.id;
+        : actorByChar.get(cue.character_id || '') === lane.id;
     if (!matchesLane) continue;
     const x1 = laneLabelWidth + (cue.start_ms / 1000 - transport.scrollStartSec) * pxPerSec;
     const x2 = laneLabelWidth + (cue.end_ms / 1000 - transport.scrollStartSec) * pxPerSec;
@@ -357,7 +383,8 @@ function hitTestCue(e: MouseEvent): { cue: CueDTO; zone: 'left' | 'right' | 'bod
 function handlePointerDown(e: PointerEvent): void {
   const canvas = canvasRef.value;
   if (!canvas) return;
-  const rect = canvas.getBoundingClientRect();
+  const rect = refreshCanvasRect();
+  if (!rect) return;
   const x = e.clientX - rect.left;
   const y = e.clientY - rect.top;
 
@@ -377,7 +404,7 @@ function handlePointerDown(e: PointerEvent): void {
   pointerDragged = false;
   canvas.setPointerCapture(e.pointerId);
 
-  const hit = hitTestCue(e);
+  const hit = hitTestCue(e, rect);
   if (hit && y >= rulerHeight) {
     projectStore.selectedCueId = hit.cue.id;
     const kind =
@@ -410,11 +437,12 @@ function handlePointerDown(e: PointerEvent): void {
 function handlePointerMove(e: PointerEvent): void {
   const canvas = canvasRef.value;
   if (!canvas) return;
-  const rect = canvas.getBoundingClientRect();
+  const rect = getCanvasRect();
+  if (!rect) return;
   const x = e.clientX - rect.left;
 
   if (!dragState) {
-    const hit = hitTestCue(e);
+    const hit = hitTestCue(e, rect);
     if (hit) {
       cursorStyle.value = hit.zone === 'body' ? 'grab' : 'ew-resize';
     } else {
@@ -550,6 +578,7 @@ watch(
     projectStore.selectedCueId,
     projectStore.snapshot,
     projectStore.peaksCache,
+    lanes.value,
   ],
   () => {
     if (transport.autoFollow && transport.playing && containerRef.value) {
@@ -563,21 +592,25 @@ watch(
       }
     }
     scheduleDraw();
-  },
-  { deep: true }
+  }
 );
 
 let resizeObs: ResizeObserver | null = null;
 onMounted(() => {
   if (containerRef.value && typeof ResizeObserver !== 'undefined') {
-    resizeObs = new ResizeObserver(scheduleDraw);
+    resizeObs = new ResizeObserver(() => {
+      invalidateCanvasRect();
+      scheduleDraw();
+    });
     resizeObs.observe(containerRef.value);
   }
+  window.addEventListener('resize', invalidateCanvasRect);
   scheduleDraw();
 });
 
 onBeforeUnmount(() => {
   resizeObs?.disconnect();
+  window.removeEventListener('resize', invalidateCanvasRect);
 });
 </script>
 
@@ -715,7 +748,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div ref="containerRef" class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+    <div
+      ref="containerRef"
+      class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+      @scroll="invalidateCanvasRect"
+    >
       <div v-if="projectStore.loading && !projectStore.snapshot" class="p-4 text-xs text-ink-muted">
         Загрузка дорожек таймлайна...
       </div>
@@ -731,6 +768,7 @@ onBeforeUnmount(() => {
         ref="canvasRef"
         class="block touch-none"
         :style="{ cursor: cursorStyle }"
+        @pointerenter="refreshCanvasRect"
         @pointerdown="handlePointerDown"
         @pointermove="handlePointerMove"
         @pointerup="handlePointerUp"

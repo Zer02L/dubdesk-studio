@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -216,5 +217,193 @@ func TestReaperWatcherDebounce(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for reaper_watch event")
+	}
+}
+
+func TestPerfIndexesExplainQueryPlan(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "dubdesk.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	now := time.Now().UnixMilli()
+	if _, err := db.WriteQ.CreateProject(ctx, sqlc.CreateProjectParams{
+		ID:         "p1",
+		Slug:       "p1",
+		FolderName: "p1",
+		TitleRu:    "Тест",
+		TitleEn:    "Test",
+		FpsNum:     24000,
+		FpsDen:     1001,
+		DurationMs: 60000,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteQ.CreateActor(ctx, sqlc.CreateActorParams{ID: "a1", ProjectID: "p1", Name: "Actor 1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteQ.CreateCharacter(ctx, sqlc.CreateCharacterParams{ID: "ch1", ProjectID: "p1", Name: "Char 1", AliasesJson: "[]"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteQ.CreateCue(ctx, sqlc.CreateCueParams{ID: "c1", ProjectID: "p1", CharacterID: sql.NullString{String: "ch1", Valid: true}, StartMs: 100, EndMs: 500, Text: "Hi", Status: "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteQ.CreateCueTake(ctx, sqlc.CreateCueTakeParams{ID: "tk1", CueID: "c1", WavRelPath: "stems/tk1.wav", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteQ.CreateSubtitleStyle(ctx, sqlc.CreateSubtitleStyleParams{ID: "st1", ProjectID: "p1", Name: "Default", IsActive: 1, IsBuiltin: 1, StyleJson: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteQ.CreateMediaAsset(ctx, sqlc.CreateMediaAssetParams{ID: "m1", ProjectID: "p1", Kind: "original_video", RelPath: "media/v.mkv", CodecInfoJson: "{}", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	checks := []struct {
+		name           string
+		query          string
+		args           []any
+		forbidTempTree bool
+	}{
+		{
+			name:           "ListCuesByProject",
+			query:          "SELECT * FROM cues WHERE project_id = ? ORDER BY start_ms ASC, sort_order ASC",
+			args:           []any{"p1"},
+			forbidTempTree: true,
+		},
+		{
+			name:           "ListTakesByCue",
+			query:          "SELECT * FROM cue_takes WHERE cue_id = ? ORDER BY created_at DESC",
+			args:           []any{"c1"},
+			forbidTempTree: true,
+		},
+		{
+			name:           "ListTakesByProject",
+			query:          "SELECT ct.* FROM cue_takes ct INNER JOIN cues c ON c.id = ct.cue_id WHERE c.project_id = ? ORDER BY ct.created_at DESC",
+			args:           []any{"p1"},
+			forbidTempTree: false,
+		},
+		{
+			name:           "ListCharactersByProject",
+			query:          "SELECT * FROM characters WHERE project_id = ? ORDER BY rowid ASC",
+			args:           []any{"p1"},
+			forbidTempTree: true,
+		},
+		{
+			name:           "ListActorsByProject",
+			query:          "SELECT * FROM actors WHERE project_id = ? ORDER BY name ASC",
+			args:           []any{"p1"},
+			forbidTempTree: true,
+		},
+		{
+			name:           "ListSubtitleStylesByProject",
+			query:          "SELECT * FROM subtitle_styles WHERE project_id = ? ORDER BY is_builtin DESC, name ASC",
+			args:           []any{"p1"},
+			forbidTempTree: true,
+		},
+		{
+			name:           "GetLatestMediaAssetByKind",
+			query:          "SELECT * FROM media_assets WHERE project_id = ? AND kind = ? ORDER BY created_at DESC LIMIT 1",
+			args:           []any{"p1", "original_video"},
+			forbidTempTree: true,
+		},
+	}
+
+	for _, tc := range checks {
+		rows, err := db.Reader.QueryContext(ctx, "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
+		if err != nil {
+			t.Fatalf("%s explain failed: %v", tc.name, err)
+		}
+		var plans []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				_ = rows.Close()
+				t.Fatal(err)
+			}
+			plans = append(plans, detail)
+		}
+		_ = rows.Close()
+		joined := strings.Join(plans, " | ")
+		if strings.Contains(joined, "SCAN ") {
+			t.Fatalf("%s unexpectedly performs table SCAN: %s", tc.name, joined)
+		}
+		if tc.forbidTempTree && strings.Contains(joined, "USE TEMP B-TREE") {
+			t.Fatalf("%s unexpectedly uses TEMP B-TREE: %s", tc.name, joined)
+		}
+	}
+}
+
+func TestShiftCuesAndSwapLanguagesBulkSQL(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "dubdesk.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	now := time.Now().UnixMilli()
+	if _, err := db.WriteQ.CreateProject(ctx, sqlc.CreateProjectParams{
+		ID:         "p1",
+		Slug:       "p1",
+		FolderName: "p1",
+		TitleRu:    "Тест",
+		TitleEn:    "Test",
+		FpsNum:     24000,
+		FpsDen:     1001,
+		DurationMs: 60000,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.WriteQ.CreateCue(ctx, sqlc.CreateCueParams{
+		ID: "c1", ProjectID: "p1", StartMs: 100, EndMs: 500, Text: "Привет", SecondaryText: "Hello", Status: "pending", SortOrder: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteQ.CreateCue(ctx, sqlc.CreateCueParams{
+		ID: "c2", ProjectID: "p1", StartMs: 100, EndMs: 250, Text: "Только RU", SecondaryText: "   ", Status: "pending", SortOrder: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.WriteQ.ShiftCuesByProject(ctx, sqlc.ShiftCuesByProjectParams{
+		DeltaMs:   -300,
+		ProjectID: "p1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	c1, err := db.ReadQ.GetCue(ctx, "c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c1.StartMs != 0 || c1.EndMs != 200 {
+		t.Fatalf("expected c1 clamped to (0, 200), got (%d, %d)", c1.StartMs, c1.EndMs)
+	}
+	c2, err := db.ReadQ.GetCue(ctx, "c2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c2.StartMs != 0 || c2.EndMs != 100 {
+		t.Fatalf("expected c2 clamped to (0, 100), got (%d, %d)", c2.StartMs, c2.EndMs)
+	}
+
+	if err := db.WriteQ.SwapCueLanguagesByProject(ctx, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	c1After, _ := db.ReadQ.GetCue(ctx, "c1")
+	if c1After.Text != "Hello" || c1After.SecondaryText != "Привет" {
+		t.Fatalf("expected c1 swapped languages, got text=%q secondary=%q", c1After.Text, c1After.SecondaryText)
+	}
+	c2After, _ := db.ReadQ.GetCue(ctx, "c2")
+	if c2After.Text != "Только RU" || c2After.SecondaryText != "   " {
+		t.Fatalf("expected c2 untouched when secondary_text blank, got text=%q secondary=%q", c2After.Text, c2After.SecondaryText)
 	}
 }

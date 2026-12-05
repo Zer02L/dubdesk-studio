@@ -557,11 +557,11 @@ func (s *Server) finalizeImportedAudioTrack(
 	opusRel := ""
 	var durMs int64
 	peaksRel := ""
-	if floats, sr, rerr := audio.ReadWAVMonoFloat32(wavFull); rerr == nil && sr > 0 {
-		durMs = int64(len(floats)) * 1000 / int64(sr)
+	if pd, dms, rerr := audio.ComputePeaksFromWAVFile(wavFull); rerr == nil && pd.SampleRate > 0 {
+		durMs = dms
 		peaksRel = path.Join("peaks", trackID+".peaks")
 		if peaksFull, perr := s.deps.ProjectFS.Resolve(proj.FolderName, peaksRel); perr == nil {
-			if pb, err := audio.EncodePeaks(audio.ComputePeaksFloat32(floats, sr)); err == nil {
+			if pb, err := audio.EncodePeaks(pd); err == nil {
 				_ = store.AtomicWriteFile(peaksFull, pb, 0o644)
 			}
 		}

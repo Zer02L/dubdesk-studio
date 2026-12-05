@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, markRaw, ref } from 'vue';
 import {
   apiClient,
   audioStreamUrl,
@@ -175,7 +175,7 @@ export const useProjectStore = defineStore('project', () => {
         const buf = await res.arrayBuffer();
         peaksCache.value = {
           ...peaksCache.value,
-          [tr.peaks_rel_path]: decodePeaksBinary(buf),
+          [tr.peaks_rel_path]: markRaw(decodePeaksBinary(buf)),
         };
       } catch {
         // Ignore single peak load error

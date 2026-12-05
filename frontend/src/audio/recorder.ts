@@ -83,7 +83,8 @@ export class DoubleEnderRecorder {
       const msg = ev.data;
       if (!msg) return;
       if (msg.type === 'meter') {
-        this.diag = { ...this.diag, rms: msg.rms, capturing: msg.capturing };
+        this.diag.rms = msg.rms;
+        this.diag.capturing = msg.capturing;
         this.onDiag(this.diag);
       } else if (msg.type === 'chunk') {
         const meta: PendingChunkMeta = {

@@ -43,7 +43,7 @@ export const useProjectStore = defineStore('project', () => {
 
   const projectId = computed(() => snapshot.value?.project.id || '');
   const durationSec = computed(() => {
-    if (mediaDurationSec.value > 0) return Math.max(10, mediaDurationSec.value);
+    if (mediaDurationSec.value > 0) return Math.max(0.1, mediaDurationSec.value);
     return Math.max(10, (snapshot.value?.project.duration_ms || 75000) / 1000);
   });
   const activeSubtitleStyle = computed<SubtitleStyle | null>(() => {
@@ -164,22 +164,51 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  const peaksInFlight = new Set<string>();
+
   async function loadAllPeaks(): Promise<void> {
-    if (!snapshot.value) return;
-    const pid = snapshot.value.project.id;
-    for (const tr of snapshot.value.audio_tracks) {
-      if (!tr.peaks_rel_path || peaksCache.value[tr.peaks_rel_path]) continue;
-      try {
-        const res = await fetch(peaksUrl(pid, tr.peaks_rel_path));
-        if (!res.ok) continue;
-        const buf = await res.arrayBuffer();
-        peaksCache.value = {
-          ...peaksCache.value,
-          [tr.peaks_rel_path]: markRaw(decodePeaksBinary(buf)),
-        };
-      } catch {
-        // Ignore single peak load error
+    const snap = snapshot.value;
+    if (!snap) return;
+    const pid = snap.project.id;
+
+    const pending: string[] = [];
+    const seen = new Set<string>();
+    for (const tr of snap.audio_tracks) {
+      const rel = tr.peaks_rel_path;
+      if (!rel || seen.has(rel) || peaksCache.value[rel]) continue;
+      const key = `${pid}::${rel}`;
+      if (peaksInFlight.has(key)) continue;
+      seen.add(rel);
+      peaksInFlight.add(key);
+      pending.push(rel);
+    }
+    if (!pending.length) return;
+
+    const loaded: Record<string, PeakFile> = {};
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(4, pending.length) }, async () => {
+      while (cursor < pending.length) {
+        const rel = pending[cursor++];
+        const key = `${pid}::${rel}`;
+        try {
+          const res = await fetch(peaksUrl(pid, rel));
+          if (!res.ok) continue;
+          const buf = await res.arrayBuffer();
+          loaded[rel] = markRaw(decodePeaksBinary(buf));
+        } catch {
+          // Ignore single peak load error
+        } finally {
+          peaksInFlight.delete(key);
+        }
       }
+    });
+
+    await Promise.all(workers);
+    if (Object.keys(loaded).length > 0 && snapshot.value?.project.id === pid) {
+      peaksCache.value = {
+        ...peaksCache.value,
+        ...loaded,
+      };
     }
   }
 

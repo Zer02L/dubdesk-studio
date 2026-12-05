@@ -6,7 +6,7 @@ HTTP REST, OpenAPI 3.1, media/audio streaming, SSRF-hardened proxy, and WebSocke
 
 ## Ownership
 
-- Owns `router.go` (`Dependencies`, `Server`, `NewServer`, `Handler`, `OpenAPIJSON`, `CloseMPVAll`), 12 route modules (`system.go`, `projects.go`, `casting.go`, `subtitles.go`, `media.go`, `audio.go`, `export.go`, `render.go`, `catalog.go`, `proxy.go`, `mpv.go`, `ai.go`), and `api_test.go`, `proxy_test.go`.
+- Owns `router.go` (`Dependencies`, `Server`, `NewServer`, `Handler`, `OpenAPIJSON`, `CloseMPVAll`), route and helper modules (`system.go`, `projects.go`, `project_dtos.go`, `project_snapshot.go`, `casting.go`, `subtitles.go`, `subtitle_styles.go`, `subtitles_io.go`, `cue_takes.go`, `media.go`, `audio.go`, `export.go`, `render.go`, `catalog.go`, `proxy.go`, `mpv.go`, `ai.go`), and `api_test.go`, `proxy_test.go`.
 
 ## Local Contracts
 

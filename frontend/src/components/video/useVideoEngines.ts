@@ -1,0 +1,266 @@
+import { onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref } from 'vue';
+import type HlsType from 'hls.js';
+import type JassubType from 'jassub';
+import { fontFileUrl } from '../../api/client';
+import type { useProjectStore } from '../../stores/project';
+import type { useToastStore } from '../../stores/toast';
+import type { useTransportStore } from '../../stores/transport';
+import { buildClientASS } from '../../utils/assClient';
+
+type ProjectStore = ReturnType<typeof useProjectStore>;
+type ToastStore = ReturnType<typeof useToastStore>;
+type TransportStore = ReturnType<typeof useTransportStore>;
+
+interface UseVideoEnginesOptions {
+  videoEl: Ref<HTMLVideoElement | null>;
+  resolvedPlaybackUrl: ComputedRef<string>;
+  projectStore: ProjectStore;
+  toastStore: ToastStore;
+  transport: TransportStore;
+  onBeforeAttach: () => void;
+  onStopVirtualClock: () => void;
+}
+
+/**
+ * Manages lazy-loaded hls.js attachment and JASSUB WebAssembly subtitle worker lifecycle
+ * with monotonic epoch guards and worker reuse via renderer.setTrack().
+ */
+export function useVideoEngines(opts: UseVideoEnginesOptions) {
+  const { videoEl, resolvedPlaybackUrl, projectStore, toastStore, transport, onBeforeAttach, onStopVirtualClock } = opts;
+
+  const jassubActive = ref(false);
+
+  let hlsInstance: HlsType | null = null;
+  let jassubInstance: JassubType | null = null;
+  let attachEpoch = 0;
+  let jassubEpoch = 0;
+  let jassubTimer: ReturnType<typeof setTimeout> | null = null;
+  let jassubVideoEl: HTMLVideoElement | null = null;
+  let jassubFontsKey = '';
+  let hlsModulePromise: Promise<typeof import('hls.js')['default']> | null = null;
+  let jassubModulePromise: Promise<typeof import('jassub')['default']> | null = null;
+
+  function loadHls(): Promise<typeof import('hls.js')['default']> {
+    if (!hlsModulePromise) {
+      hlsModulePromise = import('hls.js').then((m) => m.default);
+    }
+    return hlsModulePromise;
+  }
+
+  function loadJassub(): Promise<typeof import('jassub')['default']> {
+    if (!jassubModulePromise) {
+      jassubModulePromise = import('jassub').then((m) => m.default);
+    }
+    return jassubModulePromise;
+  }
+
+  async function attachSource(url: string, kind: string): Promise<void> {
+    const epoch = ++attachEpoch;
+    const v = videoEl.value;
+    if (!v) return;
+
+    onBeforeAttach();
+
+    if (hlsInstance) {
+      hlsInstance.destroy();
+      hlsInstance = null;
+    }
+
+    if (!url) {
+      v.removeAttribute('src');
+      v.load();
+      return;
+    }
+
+    onStopVirtualClock();
+    v.volume = transport.muted ? 0 : transport.volume;
+    v.muted = transport.muted;
+    v.playbackRate = transport.rate;
+    v.preservesPitch = true;
+
+    if (kind === 'hls' || url.toLowerCase().includes('.m3u8')) {
+      try {
+        const Hls = await loadHls();
+        if (epoch !== attachEpoch || videoEl.value !== v) return;
+        if (Hls.isSupported()) {
+          hlsInstance = new Hls({ enableWorker: true, lowLatencyMode: false });
+          hlsInstance.loadSource(url);
+          hlsInstance.attachMedia(v);
+          hlsInstance.on(Hls.Events.ERROR, (_ev, data) => {
+            if (!data.fatal) return;
+            const next = projectStore.tryNextCatalogVideoFallback();
+            if (next) {
+              toastStore.info(`Переключение на резервный поток: ${next.source_label}`);
+              return;
+            }
+            if (url.startsWith('https://')) {
+              toastStore.error('Ошибка HLS-потока. Проверьте другой источник или включите прокси.');
+            }
+          });
+        } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
+          v.src = url;
+        }
+      } catch {
+        if (epoch === attachEpoch && v.canPlayType('application/vnd.apple.mpegurl')) {
+          v.src = url;
+        }
+      }
+    } else {
+      v.src = url;
+    }
+  }
+
+  async function destroyJassub(): Promise<void> {
+    const inst = jassubInstance;
+    jassubInstance = null;
+    jassubVideoEl = null;
+    jassubFontsKey = '';
+    jassubActive.value = false;
+    if (inst) {
+      try {
+        await inst.destroy();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  async function syncJassub(): Promise<void> {
+    const epoch = ++jassubEpoch;
+    const v = videoEl.value;
+    const snap = projectStore.snapshot;
+    const style = projectStore.activeSubtitleStyle;
+    const canShow = Boolean(
+      v && snap && snap.cues.length && resolvedPlaybackUrl.value && transport.showSubtitles && style
+    );
+
+    if (!canShow || !v || !snap || !style) {
+      await destroyJassub();
+      return;
+    }
+
+    const fontsKey = `${snap.project.id}::${(snap.fonts || []).join('|')}`;
+    const assContent = buildClientASS(
+      snap.project.title_ru || snap.project.title_en,
+      snap.cues,
+      snap.characters,
+      style
+    );
+
+    // Reuse existing worker via renderer.setTrack() when video and font list match
+    if (
+      jassubInstance &&
+      !jassubInstance._destroyed &&
+      jassubVideoEl === v &&
+      jassubFontsKey === fontsKey
+    ) {
+      try {
+        await jassubInstance.ready;
+        if (epoch !== jassubEpoch || !jassubInstance || jassubInstance._destroyed) return;
+        await jassubInstance.renderer.setTrack(assContent);
+        if (epoch !== jassubEpoch) return;
+        jassubActive.value = true;
+        return;
+      } catch {
+        // Fall through to full worker recreation
+      }
+    }
+
+    await destroyJassub();
+    if (epoch !== jassubEpoch) return;
+
+    const fontUrls = (snap.fonts || []).map((f) => fontFileUrl(snap.project.id, f));
+    try {
+      const JASSUB = await loadJassub();
+      if (epoch !== jassubEpoch || videoEl.value !== v) return;
+
+      const inst = new JASSUB({
+        video: v,
+        subContent: assContent,
+        fonts: fontUrls,
+        libassMemoryLimit: 64,
+        libassGlyphLimit: 2000,
+      });
+
+      try {
+        await inst.ready;
+      } catch {
+        await inst.destroy().catch(() => {});
+        if (epoch === jassubEpoch) {
+          jassubActive.value = false;
+        }
+        return;
+      }
+
+      if (epoch !== jassubEpoch || videoEl.value !== v) {
+        await inst.destroy().catch(() => {});
+        return;
+      }
+
+      jassubInstance = inst;
+      jassubVideoEl = v;
+      jassubFontsKey = fontsKey;
+      jassubActive.value = true;
+    } catch {
+      if (epoch === jassubEpoch) {
+        jassubActive.value = false;
+      }
+    }
+  }
+
+  function scheduleJassubSync(immediate = false): void {
+    if (jassubTimer !== null) {
+      clearTimeout(jassubTimer);
+      jassubTimer = null;
+    }
+    if (immediate) {
+      void syncJassub();
+      return;
+    }
+    jassubTimer = setTimeout(() => {
+      jassubTimer = null;
+      void syncJassub();
+    }, 130);
+  }
+
+  watch([resolvedPlaybackUrl, () => projectStore.activeVideoKind], ([url, kind]) => {
+    void attachSource(url || '', kind || '');
+    scheduleJassubSync(true);
+  });
+
+  watch(
+    [
+      () => projectStore.snapshot?.cues,
+      () => projectStore.snapshot?.characters,
+      () => projectStore.activeSubtitleStyle,
+      () => projectStore.snapshot?.fonts,
+      () => transport.showSubtitles,
+    ],
+    (_next, prev) => {
+      const showChanged = Boolean(prev) && prev[4] !== transport.showSubtitles;
+      scheduleJassubSync(showChanged);
+    }
+  );
+
+  onMounted(() => {
+    if (resolvedPlaybackUrl.value) {
+      void attachSource(resolvedPlaybackUrl.value, projectStore.activeVideoKind);
+    }
+    scheduleJassubSync(true);
+  });
+
+  onBeforeUnmount(() => {
+    ++attachEpoch;
+    ++jassubEpoch;
+    if (jassubTimer !== null) {
+      clearTimeout(jassubTimer);
+      jassubTimer = null;
+    }
+    if (hlsInstance) hlsInstance.destroy();
+    void destroyJassub();
+  });
+
+  return {
+    jassubActive,
+  };
+}

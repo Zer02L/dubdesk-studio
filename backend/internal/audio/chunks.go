@@ -276,6 +276,7 @@ func (d *DiskChunkStore) finalizeActor(ctx context.Context, projectFolder, sessS
 	}
 
 	pb := NewPeakBuilder(uint32(sampleRate))
+	var rawPCMBuf []byte
 	var floatBuf []float32
 	var pcm16Buf []byte
 	var monoBuf []float32
@@ -306,17 +307,14 @@ func (d *DiskChunkStore) finalizeActor(ctx context.Context, projectFolder, sessS
 			}
 
 			pcmPath := filepath.Join(actorDir, fmt.Sprintf("%08d.pcm", c.SeqNo))
-			rawPCM, err := os.ReadFile(pcmPath)
+			rawPCMBuf, err = readFileInto(pcmPath, rawPCMBuf)
 			if err != nil {
 				return 0, err
 			}
-			floats, p16 := Float32LEBytesToPCM16Into(rawPCM, floatBuf, pcm16Buf)
-			floatBuf = floats
-			pcm16Buf = p16
 
 			if channels > 1 {
-				// Downmix interleaved multi-channel to mono.
-				frames := len(floats) / channels
+				// Downmix interleaved multi-channel Float32 directly to mono without extra PCM16 pass.
+				frames := len(rawPCMBuf) / (4 * channels)
 				if cap(monoBuf) < frames {
 					monoBuf = make([]float32, frames)
 				} else {
@@ -329,8 +327,16 @@ func (d *DiskChunkStore) finalizeActor(ctx context.Context, projectFolder, sessS
 				}
 				for i := range frames {
 					var sum float32
+					base := i * channels * 4
 					for ch := range channels {
-						sum += floats[i*channels+ch]
+						off := base + ch*4
+						v := math.Float32frombits(binary.LittleEndian.Uint32(rawPCMBuf[off : off+4]))
+						if v > 1 {
+							v = 1
+						} else if v < -1 {
+							v = -1
+						}
+						sum += v
 					}
 					m := sum / float32(channels)
 					monoBuf[i] = m
@@ -343,6 +349,9 @@ func (d *DiskChunkStore) finalizeActor(ctx context.Context, projectFolder, sessS
 				total += frames
 				cursor += int64(frames)
 			} else {
+				floats, p16 := Float32LEBytesToPCM16Into(rawPCMBuf, floatBuf, pcm16Buf)
+				floatBuf = floats
+				pcm16Buf = p16
 				if _, err := w.Write(p16); err != nil {
 					return 0, err
 				}
@@ -465,6 +474,32 @@ func (d *DiskChunkStore) resampleTo48k(ctx context.Context, ffmpegPath, wavPath 
 		return err
 	}
 	return os.Rename(tmpOut, wavPath)
+}
+
+func readFileInto(filePath string, buf []byte) ([]byte, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return buf, err
+	}
+	defer func() { _ = f.Close() }()
+
+	st, err := f.Stat()
+	if err != nil {
+		return buf, err
+	}
+	size := int(st.Size())
+	if size <= 0 {
+		return buf[:0], nil
+	}
+	if cap(buf) < size {
+		buf = make([]byte, size)
+	} else {
+		buf = buf[:size]
+	}
+	if _, err := io.ReadFull(f, buf); err != nil {
+		return buf, err
+	}
+	return buf, nil
 }
 
 func sanitizeSegment(s string) string {

@@ -253,6 +253,56 @@ func TestFinalizeSessionMultipleActorsParallel(t *testing.T) {
 	}
 }
 
+func TestChunkStoreStereoDownmix(t *testing.T) {
+	ctx := context.Background()
+	pfs, err := store.NewProjectFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pfs.EnsureLayout("demo_stereo"); err != nil {
+		t.Fatal(err)
+	}
+	cs := NewDiskChunkStore(pfs, "")
+
+	const frames = 2400
+	pcm := make([]byte, frames*2*4)
+	for i := range frames {
+		l := float32(0.8)
+		r := float32(-0.2)
+		if i%2 == 1 {
+			l = 1.5 // clamped to 1.0 before downmix -> (1.0 + 0.0)/2 = 0.5
+			r = 0.0
+		}
+		binary.LittleEndian.PutUint32(pcm[i*8:i*8+4], math.Float32bits(l))
+		binary.LittleEndian.PutUint32(pcm[i*8+4:i*8+8], math.Float32bits(r))
+	}
+
+	key := ChunkKey{ProjectFolder: "demo_stereo", SessionID: "s1", ActorID: "actor-1", SeqNo: 0}
+	meta := ChunkMeta{SampleRate: 48000, Channels: 2, ExactSampleOffset: 0, MediaPositionAtChunkMs: 100}
+	if err := cs.PutChunk(ctx, key, meta, bytes.NewReader(pcm)); err != nil {
+		t.Fatal(err)
+	}
+
+	stems, err := cs.FinalizeSession(ctx, "demo_stereo", "s1")
+	if err != nil || len(stems) != 1 {
+		t.Fatalf("FinalizeSession failed: stems=%d err=%v", len(stems), err)
+	}
+	wavFull, err := pfs.Resolve("demo_stereo", stems[0].WAVRelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	floats, sr, err := ReadWAVMonoFloat32(wavFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sr != 48000 || len(floats) != frames {
+		t.Fatalf("unexpected mono wav: sr=%d len=%d", sr, len(floats))
+	}
+	if math.Abs(float64(floats[0])-0.3) > 0.001 || math.Abs(float64(floats[1])-0.5) > 0.001 {
+		t.Fatalf("unexpected downmix values: got=(%f, %f) want=(0.3, 0.5)", floats[0], floats[1])
+	}
+}
+
 func BenchmarkComputePeaksStreaming(b *testing.B) {
 	// 24 minutes mono @ 48 kHz = 69,120,000 samples streamed in 2-second chunks (96,000 samples).
 	const totalSamples = 24 * 60 * 48000
@@ -302,5 +352,47 @@ func BenchmarkEncodeDecodePeaks(b *testing.B) {
 			b.Fatal(err)
 		}
 		_ = encoded
+	}
+}
+
+func BenchmarkFinalizeSession(b *testing.B) {
+	ctx := context.Background()
+	pfs, err := store.NewProjectFS(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := pfs.EnsureLayout("bench_1"); err != nil {
+		b.Fatal(err)
+	}
+	cs := NewDiskChunkStore(pfs, "")
+
+	const chunkSamples = 2 * 48000
+	pcm := make([]byte, chunkSamples*4)
+	for i := range chunkSamples {
+		v := float32(math.Sin(float64(i) * 0.05))
+		binary.LittleEndian.PutUint32(pcm[i*4:i*4+4], math.Float32bits(v))
+	}
+
+	for seq := range int64(60) {
+		key := ChunkKey{ProjectFolder: "bench_1", SessionID: "s1", ActorID: "actor-1", SeqNo: seq}
+		meta := ChunkMeta{
+			SampleRate:             48000,
+			Channels:               1,
+			ExactSampleOffset:      seq * chunkSamples,
+			MediaPositionAtChunkMs: seq * 2000,
+			SampleCount:            chunkSamples,
+		}
+		if err := cs.PutChunk(ctx, key, meta, bytes.NewReader(pcm)); err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		stems, err := cs.FinalizeSession(ctx, "bench_1", "s1")
+		if err != nil || len(stems) != 1 {
+			b.Fatalf("FinalizeSession failed: stems=%d err=%v", len(stems), err)
+		}
 	}
 }

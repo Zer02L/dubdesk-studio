@@ -157,3 +157,53 @@ func TestSlowClientDoesNotBlockRoom(t *testing.T) {
 		t.Fatal("expected slow client to be dropped on full channel")
 	}
 }
+
+func TestBufferingWhilePausedDoesNotFreezeRoom(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	hub := NewHub(ctx)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hub.ServeWS(w, r, "proj-buf")
+	}))
+	defer srv.Close()
+
+	host := dialTestClient(t, ctx, srv.URL, "?name=Director&role=host")
+	defer func() { _ = host.CloseNow() }()
+	actor := dialTestClient(t, ctx, srv.URL, "?name=Spike&role=actor&actorId=actor-1")
+	defer func() { _ = actor.CloseNow() }()
+
+	// Consume initial anchor_state
+	_ = readEnvelopeOfType(t, ctx, host, "anchor_state")
+	_ = readEnvelopeOfType(t, ctx, actor, "anchor_state")
+
+	// 1. Buffering while paused must NOT move room into waiting_for
+	sendEnvelope(t, ctx, actor, "buffering", BufferingPayload{Buffering: true})
+	// Duplicate buffering:false / buffering:false must not break subsequent buffering cycles
+	sendEnvelope(t, ctx, actor, "buffering", BufferingPayload{Buffering: false})
+	sendEnvelope(t, ctx, actor, "buffering", BufferingPayload{Buffering: false})
+
+	// 2. Host sends Play -> actor buffers -> waiting_for -> actor clears -> playing
+	pos := 1.0
+	sendEnvelope(t, ctx, host, "transport_cmd", TransportCmdPayload{Action: "play", MediaSec: &pos})
+	env := readEnvelopeOfType(t, ctx, host, "anchor_state")
+	var anchor AnchorState
+	_ = json.Unmarshal(env.Payload, &anchor)
+	if anchor.State != "playing" {
+		t.Fatalf("expected playing state (paused buffering must not freeze room), got %+v", anchor)
+	}
+
+	sendEnvelope(t, ctx, actor, "buffering", BufferingPayload{Buffering: true})
+	waitEnv := readEnvelopeOfType(t, ctx, host, "anchor_state")
+	_ = json.Unmarshal(waitEnv.Payload, &anchor)
+	if anchor.State != "waiting_for" || len(anchor.WaitingFor) != 1 {
+		t.Fatalf("expected waiting_for state, got %+v", anchor)
+	}
+
+	sendEnvelope(t, ctx, actor, "buffering", BufferingPayload{Buffering: false})
+	resumedEnv := readEnvelopeOfType(t, ctx, host, "anchor_state")
+	_ = json.Unmarshal(resumedEnv.Payload, &anchor)
+	if anchor.State != "playing" {
+		t.Fatalf("expected resumed playing state, got %+v", anchor)
+	}
+}

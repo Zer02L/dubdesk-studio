@@ -183,4 +183,60 @@ describe('Timeline virtualization windowing', () => {
     expect(isReactive(peak)).toBe(false);
     expect(isReactive(peak.levels)).toBe(false);
   });
+
+  it('loads peaks with bounded concurrency (cap 4) and deduplicates concurrent loadAllPeaks calls', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const projectStore = useProjectStore();
+    const snap = makeSnapshot([]);
+    snap.audio_tracks = Array.from({ length: 6 }, (_, i) => ({
+      id: `tr-${i}`,
+      project_id: 'p1',
+      actor_id: '',
+      source: 'upload',
+      name: `Stem ${i}`,
+      wav_rel_path: `stems/tr${i}.wav`,
+      opus_rel_path: '',
+      peaks_rel_path: `peaks/tr${i}.peaks`,
+      start_ms: 0,
+      offset_ms: 0,
+      volume: 1,
+      muted: false,
+      solo: false,
+      color_hex: '#14B8A6',
+      duration_ms: 1000,
+      created_at: 1000,
+    }));
+    projectStore.applySnapshot(snap);
+
+    let active = 0;
+    let maxActive = 0;
+    let totalCalls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => {
+        totalCalls += 1;
+        active += 1;
+        if (active > maxActive) maxActive = active;
+        await Promise.resolve();
+        active -= 1;
+        return {
+          ok: true,
+          arrayBuffer: async () => makePeaksBuffer(),
+        };
+      })
+    );
+
+    await Promise.all([projectStore.loadAllPeaks(), projectStore.loadAllPeaks()]);
+
+    expect(totalCalls).toBe(6);
+    expect(maxActive).toBeGreaterThan(1);
+    expect(maxActive).toBeLessThanOrEqual(4);
+    for (let i = 0; i < 6; i += 1) {
+      const peak = projectStore.peaksCache[`peaks/tr${i}.peaks`];
+      expect(peak).toBeDefined();
+      expect(isReactive(peak)).toBe(false);
+    }
+  });
 });

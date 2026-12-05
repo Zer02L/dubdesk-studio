@@ -7,7 +7,7 @@ Root of the Vue 3 TypeScript application: shell bootstrap, global hotkeys, typed
 ## Ownership
 
 - Owns `main.ts` and `App.vue`.
-- Directly owns `api/` (`client.ts`, generated `schema.d.ts`), `styles/main.css`, `sync/roomClient.ts`, `utils/` (`studioConstants.ts`, `assClient.ts`, `timelineMath.ts`), `assets/images/` (3 WebP storyboard frames), and `__tests__/` (`catalogToStudio.test.ts`, `chunkBuffer.test.ts`, `peaks.test.ts`, `sync.test.ts`, `timeline.test.ts`).
+- Directly owns `api/` (`client.ts`, generated `schema.d.ts`), `styles/main.css`, `sync/roomClient.ts`, `utils/` (`studioConstants.ts`, `assClient.ts`, `timelineMath.ts`), `assets/images/` (3 WebP storyboard frames), and `__tests__/` (`catalogToStudio.test.ts`, `chunkBuffer.test.ts`, `fullscreenTimeline.test.ts`, `peaks.test.ts`, `playback.test.ts`, `sync.test.ts`, `timeline.test.ts`).
 - Delegates `audio/`, `stores/`, and `components/` to child `AGENTS.md`.
 
 ## Local Contracts
@@ -16,8 +16,8 @@ Root of the Vue 3 TypeScript application: shell bootstrap, global hotkeys, typed
 - **API client (`api/client.ts`)**: `openapi-fetch` same-origin client (`baseUrl: ''`), 28 exported DTO aliases, 9 Go nil-slice normalizers (`NonNullArrays<T>` coercing `null` arrays to `[]`), 7 URL builders (`proxiedImageUrl`, `proxiedMediaUrl`, `audioStreamUrl`, `peaksUrl`, `fontFileUrl`, `exportDownloadUrl`, `subtitleExportUrl`), and 5 binary/multipart uploaders (`uploadChunkBinary`, `uploadSubtitlesMultipart`, `uploadMediaMultipart`, `uploadAudioTrackMultipart`, `uploadCueTakeMultipart`).
 - **Sync client (`sync/roomClient.ts`)**: monotonic `performance.timeOrigin + performance.now()` clock; 5-ping NTP burst (45ms spacing) on open and every 30s (`selectBestClockSample` min-RTT); pre-roll hold (`computeExpectedMediaSec`); 3-zone drift controller (`evaluateDriftCorrection`: `<60ms` [hysteresis `<25ms`] noop, `<=350ms` rate nudge `±3..5%`, `>350ms` hard seek + `rttMs/2000`); Syncplay SHA-256 fingerprint (`first 64KB + last 64KB + size`).
 - **Styling (`styles/main.css`)**: Tailwind v4 `@theme` dark tokens (`canvas #0D0F13`, `surface #14171D`, `amber #F59E0B`, `record #DC2626`, `ready #16A34A`, `teal #14B8A6`), `.font-mono-tabular`, `.studio-slider`, and `prefers-reduced-motion: reduce`.
-- **Utils**: `studioConstants.ts` (palette, 7 fonts, gender/status meta, 3 WebP storyboard frames), `assClient.ts` (`buildClientASS` 1920×1080 ASS for JASSUB), `timelineMath.ts` (`filterVisibleCues`, `buildPrefixMaxEnd`, `findActiveCue` O(log N)).
-- **Tests (`__tests__/`)**: 5 Vitest files (15 tests) verifying chunk persistence and O(K) reads, DDPK peaks decoding, NTP/drift sync math, timeline virtualization/`VideoScrubber` canvas/`markRaw` peaks, and Catalog -> Studio transfer race cancellation.
+- **Utils**: `studioConstants.ts` (palette, 7 fonts, gender/status meta, timecode formatters including `formatCentisecondsTimecode`, 3 WebP storyboard frames), `assClient.ts` (`buildClientASS` 1920×1080 ASS for JASSUB), `timelineMath.ts` (`filterVisibleCues`, `buildPrefixMaxEnd`, `findActiveCue` O(log N)).
+- **Tests (`__tests__/`)**: 7 Vitest files (26 tests) verifying chunk persistence and O(K) reads, DDPK peaks decoding, NTP/drift sync math, `VideoMonitor` playback/room sync/EOF handling, fullscreen multi-lane hover timeline, timeline virtualization/`VideoScrubber` canvas/`markRaw` peaks, and Catalog -> Studio transfer race cancellation.
 
 ## Work Guidance
 

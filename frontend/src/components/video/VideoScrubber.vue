@@ -4,18 +4,25 @@ import type { CharacterDTO, CueDTO } from '../../api/client';
 import { formatFullTimecode } from '../../utils/studioConstants';
 import { buildPrefixMaxEnd, filterVisibleCues, findActiveCue } from '../../utils/timelineMath';
 
-const props = defineProps<{
-  currentTimeSec: number;
-  durationSec: number;
-  cues: CueDTO[];
-  characters: CharacterDTO[];
-  selectedCueId: string | null;
-  loopCueId: string | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    currentTimeSec: number;
+    durationSec: number;
+    cues: CueDTO[];
+    characters: CharacterDTO[];
+    selectedCueId: string | null;
+    loopCueId: string | null;
+    suppressTooltip?: boolean;
+  }>(),
+  {
+    suppressTooltip: false,
+  }
+);
 
 const emit = defineEmits<{
   (e: 'seek', sec: number): void;
   (e: 'select-cue', cue: CueDTO): void;
+  (e: 'hover-change', sec: number | null): void;
 }>();
 
 const trackEl = ref<HTMLElement | null>(null);
@@ -56,7 +63,7 @@ const charColorMap = computed(() => {
   return m;
 });
 
-const safeDuration = computed(() => Math.max(1, props.durationSec || 60));
+const safeDuration = computed(() => Math.max(0.1, props.durationSec || 60));
 
 const progressRatio = computed(() =>
   Math.max(0, Math.min(1, props.currentTimeSec / safeDuration.value))
@@ -222,6 +229,7 @@ function onPointerMove(e: PointerEvent): void {
   const { sec, pct } = pointerToSec(e);
   hoverSec.value = sec;
   hoverPct.value = pct;
+  emit('hover-change', sec);
   if (isDragging.value) {
     emit('seek', sec);
   }
@@ -252,7 +260,7 @@ function onPointerUp(e: PointerEvent): void {
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
-      @pointerleave="hoverSec = null"
+      @pointerleave="hoverSec = null; emit('hover-change', null)"
     >
       <!-- Base rail -->
       <div class="relative h-2 w-full overflow-hidden rounded-full bg-hairline group-hover:h-2.5 transition-all">
@@ -292,7 +300,7 @@ function onPointerUp(e: PointerEvent): void {
 
       <!-- Hover tooltip -->
       <div
-        v-if="hoverSec !== null"
+        v-if="hoverSec !== null && !suppressTooltip"
         class="pointer-events-none absolute bottom-full left-0 z-30 mb-1 will-change-transform"
         :style="{ transform: `translate3d(${hoverTranslatePx}px, 0, 0)` }"
       >

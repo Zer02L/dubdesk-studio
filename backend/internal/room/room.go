@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/coder/websocket"
@@ -179,9 +180,16 @@ func (r *Room) handleInbound(ev inboundEvent) {
 		if err := json.Unmarshal(ev.env.Payload, &b); err != nil {
 			return
 		}
+		changed := false
 		ev.client.updateParticipant(func(pt *Participant) {
-			pt.Buffering = b.Buffering
+			if pt.Buffering != b.Buffering {
+				pt.Buffering = b.Buffering
+				changed = true
+			}
 		})
+		if !changed {
+			return
+		}
 		r.recomputeBufferingState()
 		r.broadcastPresence()
 
@@ -249,6 +257,7 @@ func (r *Room) applyTransportCmd(cmd TransportCmdPayload) {
 		r.anchor.AnchorMediaSec = pos
 		r.anchor.AnchorServerUtcMs = nowMs
 		r.anchor.WaitingFor = nil
+		r.resumeState = ""
 
 	case "pause":
 		pos := curPos
@@ -259,6 +268,7 @@ func (r *Room) applyTransportCmd(cmd TransportCmdPayload) {
 		r.anchor.AnchorMediaSec = pos
 		r.anchor.AnchorServerUtcMs = nowMs
 		r.anchor.WaitingFor = nil
+		r.resumeState = ""
 
 	case "seek":
 		if cmd.MediaSec == nil {
@@ -321,7 +331,11 @@ func (r *Room) recomputeBufferingState() {
 			r.anchor.AnchorMediaSec = r.expectedMediaSecAt(nowMs)
 			r.anchor.AnchorServerUtcMs = nowMs
 		} else if r.anchor.State != "waiting_for" {
-			r.resumeState = r.anchor.State
+			return
+		}
+		slices.Sort(waiting)
+		if r.anchor.State == "waiting_for" && slices.Equal(r.anchor.WaitingFor, waiting) {
+			return
 		}
 		r.anchor.State = "waiting_for"
 		r.anchor.WaitingFor = waiting

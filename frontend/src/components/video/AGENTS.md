@@ -2,26 +2,29 @@
 
 ## Purpose
 
-Player chrome, single-canvas cue timeline scrubber, DOM subtitle fallback overlay, transport bar, volume control, and shortcut popover mounted by `VideoMonitor.vue`.
+Player chrome, stage overlays, single-canvas cue timeline scrubber, fullscreen hover multi-lane timeline overlay, DOM subtitle fallback overlay, transport bar, volume control, shortcut popover, and playback/engine/sync composables mounted by `VideoMonitor.vue`.
 
 ## Ownership
 
-- Owns `MonitorHeaderBar.vue`, `SubtitleOverlay.vue`, `VideoScrubber.vue`, `TransportBar.vue`, `VerticalVolumeControl.vue`, `HotkeysPopover.vue`.
+- Owns `MonitorHeaderBar.vue`, `VideoStageOverlays.vue`, `SubtitleOverlay.vue`, `VideoScrubber.vue`, `FullscreenTimelineOverlay.vue`, `TransportBar.vue`, `VerticalVolumeControl.vue`, `HotkeysPopover.vue`, and composables `useVideoEngines.ts`, `useRoomPlaybackSync.ts`, `useVideoTransport.ts`, `useFullscreenTimeline.ts`.
 
 ## Local Contracts
 
 - `MonitorHeaderBar.vue`: exports `EditorLayoutPreset` (`'montage' | 'balanced' | 'watch'`) shared with `VideoMonitor.vue` and `EditorWorkspace.vue`; owns online video source dropdown (`/api/catalog/videos`), audio track switcher, and URL/file/Syncplay/mpv/subtitle/Rythmo toggles.
-- `VideoScrubber.vue`: renders all cue markers onto a single `<canvas>` (zero per-cue DOM `<button>` elements — enforced by `timeline.test.ts`), caches track `DOMRect` via `ResizeObserver`, performs O(log N) hover cue lookup, and animates progress/knob/tooltip with GPU-composited `scaleX`/`translate3d` (`will-change-transform`).
+- `VideoStageOverlays.vue`: renders the 5 stage overlays (storyboard fallback, autoplay unlock prompt, catalog loading, upload status, drag-drop target) as fragment children of the theater stage.
+- `useVideoEngines.ts`, `useRoomPlaybackSync.ts`, `useVideoTransport.ts`, `useFullscreenTimeline.ts`: isolate `hls.js`/JASSUB lifecycle (`attachEpoch`/`jassubEpoch`), NTP anchor/drift-correction/Ready-Barrier hooks, playback/seek/rate/EOF/storyboard clock/mpv control, and fullscreen scrubber hover state while preserving `VideoMonitor.vue` DOM nesting required by `playback.test.ts` and `fullscreenTimeline.test.ts`.
+- `VideoScrubber.vue`: renders all cue markers onto a single `<canvas>` (zero per-cue DOM `<button>` elements — enforced by `timeline.test.ts`), caches track `DOMRect` via `ResizeObserver`, performs O(log N) hover cue lookup, supports `suppressTooltip` and emits `hover-change` for fullscreen overlay sync, and animates progress/knob/tooltip with GPU-composited `scaleX`/`translate3d` (`will-change-transform`).
+- `FullscreenTimelineOverlay.vue`: exports `FullscreenTimelineMode` (`'actors' | 'characters'`); mounts above `VideoScrubber` on scrubber hover in fullscreen mode (`Таймлайн актёров (N)` default, toggleable to `Таймлайн персонажей (N)`), renders all lanes onto one `<canvas>` with floating lane pills, GPU-composited playhead/hover lines, centisecond timecode badge (`formatCentisecondsTimecode`), and O(log N) lane cue lookup.
 - `SubtitleOverlay.vue`: fallback DOM subtitle overlay used when JASSUB is unavailable or in storyboard mode; mirrors `SubtitleStyle` fields including `textColorFromActor` and `shadowColorFromActor`.
 - `TransportBar.vue`, `VerticalVolumeControl.vue`, `HotkeysPopover.vue`: playback/seek/rate (`0.5x..2x`)/fullscreen controls, vertical hover volume slider, and player shortcut reference matching `App.vue` bindings.
 
 ## Work Guidance
 
-- Never render per-cue DOM nodes inside `VideoScrubber.vue`; keep `SubtitleOverlay.vue` style rendering aligned with `SubtitleStyle` and `frontend/src/utils/assClient.ts`.
+- Never render per-cue DOM nodes inside `VideoScrubber.vue` or `FullscreenTimelineOverlay.vue`; keep `SubtitleOverlay.vue` style rendering aligned with `SubtitleStyle` and `frontend/src/utils/assClient.ts`.
 
 ## Verification
 
-- `cd frontend && pnpm exec vitest run src/__tests__/timeline.test.ts`
+- `cd frontend && pnpm exec vitest run src/__tests__/timeline.test.ts src/__tests__/fullscreenTimeline.test.ts`
 - `cd frontend && pnpm run typecheck`
 
 ## Child DOX Index

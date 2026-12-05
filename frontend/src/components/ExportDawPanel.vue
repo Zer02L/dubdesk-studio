@@ -25,6 +25,7 @@ const toastStore = useToastStore();
 const renderFormat = ref<'mkv' | 'mp4'>('mkv');
 const burnSubtitles = ref(true);
 const renderBusy = ref(false);
+const importBusy = ref(false);
 const importNote = ref('');
 const aiJob = ref<AIJobStatus | null>(null);
 const aiError = ref('');
@@ -60,20 +61,47 @@ async function cancelRender(jobId: string): Promise<void> {
 async function handleImportExternalAudio(e: Event): Promise<void> {
   const input = e.target as HTMLInputElement;
   const files = Array.from(input.files || []);
-  if (!files.length || !projectStore.projectId) return;
-  importNote.value = `Импорт ${files.length} дорожек...`;
+  const projectId = projectStore.projectId;
+  if (!files.length || !projectId || importBusy.value) return;
+
+  importBusy.value = true;
+  let completed = 0;
+  const failed: string[] = [];
+  importNote.value = `Импорт 0 / ${files.length} дорожек...`;
+
   try {
-    for (const f of files) {
-      await uploadAudioTrackMultipart(projectStore.projectId, f, { source: 'import' });
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(2, files.length) }, async () => {
+      while (cursor < files.length) {
+        const f = files[cursor++];
+        try {
+          await uploadAudioTrackMultipart(projectId, f, { source: 'import' });
+          completed += 1;
+          importNote.value = `Импорт ${completed} / ${files.length} дорожек...`;
+        } catch (err) {
+          failed.push(err instanceof Error ? err.message : `Ошибка импорта ${f.name}`);
+        }
+      }
+    });
+
+    await Promise.all(workers);
+
+    if (completed > 0) {
+      await projectStore.openProject(projectId);
     }
-    await projectStore.openProject(projectStore.projectId);
-    importNote.value = `Импортировано дорожек: ${files.length}`;
-    toastStore.success(importNote.value);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Ошибка импорта аудио';
-    importNote.value = msg;
-    toastStore.error(msg);
+
+    if (failed.length === 0) {
+      importNote.value = `Импортировано дорожек: ${completed}`;
+      toastStore.success(importNote.value);
+    } else if (completed > 0) {
+      importNote.value = `Импортировано: ${completed} из ${files.length} (ошибок: ${failed.length})`;
+      toastStore.error(importNote.value);
+    } else {
+      importNote.value = failed[0] || 'Ошибка импорта аудио';
+      toastStore.error(importNote.value);
+    }
   } finally {
+    importBusy.value = false;
     input.value = '';
   }
 }
@@ -161,10 +189,13 @@ async function dispatchAI(kind: 'demucs' | 'whisperx' | 'denoise'): Promise<void
             <FolderSync class="h-4 w-4 shrink-0 text-teal" />
             <span>Мультитрек-импорт &amp; reaper_watch/</span>
           </div>
-          <label class="inline-flex cursor-pointer items-center gap-1 rounded border border-border-strong bg-elevated px-2.5 py-1 font-medium text-ink hover:bg-hover">
+          <label
+            class="inline-flex items-center gap-1 rounded border border-border-strong bg-elevated px-2.5 py-1 font-medium text-ink"
+            :class="importBusy ? 'cursor-wait opacity-50' : 'cursor-pointer hover:bg-hover'"
+          >
             <Upload class="h-3.5 w-3.5 shrink-0 text-amber" />
             <span>Импорт WAV/OGG</span>
-            <input type="file" multiple accept="audio/*" class="sr-only" @change="handleImportExternalAudio" />
+            <input type="file" multiple accept="audio/*" :disabled="importBusy" class="sr-only" @change="handleImportExternalAudio" />
           </label>
         </div>
         <p class="text-[11px] text-ink-muted">

@@ -167,7 +167,7 @@ function handleGlobalKeyDown(e: KeyboardEvent): void {
   switch (e.code) {
     case 'Space':
       e.preventDefault();
-      transport.requestTogglePlay();
+      if (!e.repeat) transport.requestTogglePlay();
       break;
     case 'KeyJ':
       e.preventDefault();
@@ -252,6 +252,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleGlobalKeyDown);
+  roomStore.client.disconnect();
 });
 </script>
 

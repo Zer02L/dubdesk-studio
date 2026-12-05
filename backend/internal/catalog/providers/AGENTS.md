@@ -6,7 +6,7 @@ Concrete external catalog adapters, stream scrapers/decoders, media/subtitle cla
 
 ## Ownership
 
-- Owns all 21 files under `backend/internal/catalog/providers/`: shared HTTP/manifest/classifier utilities (`http.go`, `manifest_provider.go`, `media_classifier.go`), 6 core providers (`shikimori.go`, `anilibria.go`, `yummyanime_catalog.go`, `jikan.go`, `cinemeta.go`, `opensubtitles.go`), 6 stream scrapers (`kodik.go`, `anisubtv.go`, `internet_archive.go`, `joysites.go`, `rutube.go`, `yummyanime_video.go`), 5 cross-provider services (`video_discovery.go`, `audio_discovery.go`, `subtitle_providers.go`, `characters.go`, `details_enrichment.go`), and `providers_test.go`.
+- Owns all 25 files under `backend/internal/catalog/providers/`: shared HTTP/manifest/classifier utilities (`http.go`, `manifest_provider.go`, `media_classifier.go`), 6 core providers (`shikimori.go`, `anilibria.go`, `yummyanime_catalog.go`, `jikan.go`, `cinemeta.go`, `opensubtitles.go`), 6 stream scrapers (`kodik.go`, `anisubtv.go`, `internet_archive.go`, `joysites.go`, `rutube.go`, `yummyanime_video.go`), 5 cross-provider services split by concern (`video_discovery.go`, `audio_discovery.go`, `subtitle_providers.go` + `subtitle_download.go` + `subtitle_sources.go`, `characters.go` + `characters_anidb.go` + `characters_anilist.go`, `details_enrichment.go`), and `providers_test.go`.
 
 ## Local Contracts
 

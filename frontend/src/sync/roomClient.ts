@@ -167,6 +167,16 @@ export class RoomClient {
   }
 
   connect(projectId: string, params: { name: string; role: 'host' | 'actor' | 'viewer'; actorId?: string }): void {
+    if (
+      this.ws &&
+      this.projectId === projectId &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      if (this.ws.readyState === WebSocket.OPEN) {
+        this.join(params.name, params.role, params.actorId);
+      }
+      return;
+    }
     this.disconnect();
     this.projectId = projectId;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';

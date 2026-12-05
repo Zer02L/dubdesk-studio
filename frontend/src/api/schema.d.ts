@@ -855,6 +855,8 @@ export interface components {
             /** Format: int64 */
             duration_ms?: number;
             kind?: string;
+            label?: string;
+            proxy_required?: boolean;
             url: string;
         };
         AudioTrackDTO: {

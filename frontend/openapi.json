@@ -230,6 +230,12 @@
           "kind": {
             "type": "string"
           },
+          "label": {
+            "type": "string"
+          },
+          "proxy_required": {
+            "type": "boolean"
+          },
           "url": {
             "minLength": 1,
             "type": "string"

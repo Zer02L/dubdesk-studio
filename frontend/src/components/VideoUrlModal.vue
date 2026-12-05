@@ -41,7 +41,12 @@ function applyUrl(): void {
     return;
   }
   const kind = raw.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
-  projectStore.setOnlineVideoSource(raw, kind, kind === 'hls' ? 'HLS по URL' : 'MP4 по URL', useProxy.value);
+  void projectStore.persistOnlineVideoSource(
+    raw,
+    kind,
+    kind === 'hls' ? 'HLS по URL' : 'MP4 по URL',
+    useProxy.value
+  );
   toastStore.success('Видеопоток подключён к монитору');
   emit('close');
 }

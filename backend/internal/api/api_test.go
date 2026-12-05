@@ -437,3 +437,81 @@ func TestEndToEndAPIWorkflow(t *testing.T) {
 		t.Fatalf("expected empty takes after delete, status=%d cue=%+v", delTakeRes.StatusCode, cueAfterDel)
 	}
 }
+
+func TestAttachOnlineMediaMetadataPersistence(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	createPayload := map[string]any{
+		"title_ru": "Тестовое аниме",
+		"title_en": "Test Anime",
+	}
+	createBytes, _ := json.Marshal(createPayload)
+	cRes, err := http.Post(ts.URL+"/api/projects", "application/json", bytes.NewReader(createBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var createdSnap api.ProjectSnapshotDTO
+	if err := json.NewDecoder(cRes.Body).Decode(&createdSnap); err != nil {
+		t.Fatal(err)
+	}
+	_ = cRes.Body.Close()
+	if cRes.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 creating project, got %d", cRes.StatusCode)
+	}
+	pid := createdSnap.Project.ID
+
+	attachPayload := map[string]any{
+		"url":            "https://example.com/episode1.mp4",
+		"kind":           "mp4",
+		"label":          "AniSub.tv · E01 (1080p)",
+		"proxy_required": true,
+		"duration_ms":    1440000,
+	}
+	attachBytes, _ := json.Marshal(attachPayload)
+	aRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/media/attach-url", "application/json", bytes.NewReader(attachBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asset api.MediaAssetDTO
+	if err := json.NewDecoder(aRes.Body).Decode(&asset); err != nil {
+		t.Fatal(err)
+	}
+	_ = aRes.Body.Close()
+	if aRes.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 attaching online media, got %d", aRes.StatusCode)
+	}
+
+	var meta map[string]any
+	if err := json.Unmarshal([]byte(asset.CodecInfoJSON), &meta); err != nil {
+		t.Fatalf("expected valid codec_info_json, got %q: %v", asset.CodecInfoJSON, err)
+	}
+	if meta["label"] != "AniSub.tv · E01 (1080p)" {
+		t.Fatalf("expected persisted label, got %v", meta["label"])
+	}
+	if meta["proxy_required"] != true {
+		t.Fatalf("expected persisted proxy_required=true, got %v", meta["proxy_required"])
+	}
+
+	gRes, err := http.Get(ts.URL + "/api/projects/" + pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap api.ProjectSnapshotDTO
+	if err := json.NewDecoder(gRes.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	_ = gRes.Body.Close()
+	if gRes.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 fetching snapshot, got %d", gRes.StatusCode)
+	}
+	if len(snap.MediaAssets) == 0 || snap.MediaAssets[0].ID != asset.ID {
+		t.Fatalf("expected attached asset first in media_assets, got %+v", snap.MediaAssets)
+	}
+	if snap.Project.DurationMs != 1440000 {
+		t.Fatalf("expected project duration updated to 1440000, got %d", snap.Project.DurationMs)
+	}
+}

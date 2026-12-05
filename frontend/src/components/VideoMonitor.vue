@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import Hls from 'hls.js';
 import JASSUB from 'jassub';
-import { Upload, AlertTriangle } from '@lucide/vue';
+import { AlertTriangle, Loader2, Upload } from '@lucide/vue';
 import { apiClient, fontFileUrl, proxiedMediaUrl, uploadMediaMultipart, type CueDTO } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useRoomStore } from '../stores/room';
@@ -162,7 +162,13 @@ function attachSource(url: string, kind: string): void {
       hlsInstance.loadSource(url);
       hlsInstance.attachMedia(v);
       hlsInstance.on(Hls.Events.ERROR, (_ev, data) => {
-        if (data.fatal && url.startsWith('https://')) {
+        if (!data.fatal) return;
+        const next = projectStore.tryNextCatalogVideoFallback();
+        if (next) {
+          toastStore.info(`Переключение на резервный поток: ${next.source_label}`);
+          return;
+        }
+        if (url.startsWith('https://')) {
           toastStore.error('Ошибка HLS-потока. Проверьте другой источник или включите прокси.');
         }
       });
@@ -212,6 +218,28 @@ async function initOrReloadJassub(): Promise<void> {
   } catch {
     jassubActive.value = false;
   }
+}
+
+function handleLoadedMetadata(): void {
+  const v = videoEl.value;
+  if (v && Number.isFinite(v.duration) && v.duration > 1) {
+    projectStore.mediaDurationSec = v.duration;
+  }
+  handleTimeUpdate();
+}
+
+function handleVideoError(): void {
+  if (!resolvedPlaybackUrl.value || projectStore.activeVideoKind === 'hls') return;
+  const next = projectStore.tryNextCatalogVideoFallback();
+  if (next) {
+    toastStore.info(`Переключение на резервный поток: ${next.source_label}`);
+    return;
+  }
+  if (!projectStore.activeVideoProxyRequired && projectStore.activeVideoUrl.startsWith('https://')) {
+    projectStore.activeVideoProxyRequired = true;
+    return;
+  }
+  toastStore.error('Не удалось воспроизвести видеопоток. Выберите другой источник в «Онлайн-потоки».');
 }
 
 function handleTimeUpdate(): void {
@@ -618,14 +646,17 @@ onBeforeUnmount(() => {
         ref="videoEl"
         class="h-full w-full cursor-pointer object-contain"
         playsinline
-        crossorigin="anonymous"
+        preload="auto"
+        :crossorigin="resolvedPlaybackUrl.startsWith('/') || projectStore.activeVideoKind === 'hls' ? 'anonymous' : undefined"
         @click="togglePlay"
         @timeupdate="handleTimeUpdate"
         @play="handlePlayState(true)"
         @pause="handlePlayState(false)"
         @waiting="handleWaiting"
         @canplay="handleCanPlay"
-        @loadedmetadata="handleTimeUpdate"
+        @loadedmetadata="handleLoadedMetadata"
+        @durationchange="handleLoadedMetadata"
+        @error="handleVideoError"
       />
 
       <!-- Crisp 3-frame Storyboard fallback when no video stream is loaded -->
@@ -646,7 +677,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div
-          v-if="!uploadStatus"
+          v-if="!uploadStatus && !projectStore.catalogLoading"
           class="pointer-events-auto relative z-10 flex flex-col items-center gap-2 rounded-xl border border-border-strong/70 bg-surface/85 px-5 py-3 text-center shadow-2xl backdrop-blur-xs"
           @click.stop
         >
@@ -694,6 +725,16 @@ onBeforeUnmount(() => {
           <AlertTriangle class="h-4 w-4" />
           Нажмите, чтобы синхронизировать звук и видео с комнатой
         </button>
+      </div>
+
+      <div
+        v-if="projectStore.catalogLoading"
+        class="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/80 p-4 text-center backdrop-blur-xs"
+      >
+        <Loader2 class="h-6 w-6 animate-spin text-amber" />
+        <p class="text-xs font-semibold text-ink">
+          {{ projectStore.catalogLoadingStatus || 'Загрузка видео из каталога...' }}
+        </p>
       </div>
 
       <div

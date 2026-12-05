@@ -24,9 +24,11 @@ func (s *Server) registerMediaRoutes() {
 	type AttachURLIn struct {
 		ProjectID string `path:"id"`
 		Body      struct {
-			URL        string `json:"url" minLength:"1"`
-			Kind       string `json:"kind,omitempty"` // "hls" | "mp4"
-			DurationMs int64  `json:"duration_ms,omitempty"`
+			URL           string `json:"url" minLength:"1"`
+			Kind          string `json:"kind,omitempty"` // "hls" | "mp4"
+			Label         string `json:"label,omitempty"`
+			ProxyRequired bool   `json:"proxy_required,omitempty"`
+			DurationMs    int64  `json:"duration_ms,omitempty"`
 		}
 	}
 	type AssetOut struct {
@@ -44,8 +46,10 @@ func (s *Server) registerMediaRoutes() {
 			return nil, humaNotFound("project not found")
 		}
 		metaJSON, _ := json.Marshal(map[string]any{
-			"url":  in.Body.URL,
-			"kind": in.Body.Kind,
+			"url":            in.Body.URL,
+			"kind":           in.Body.Kind,
+			"label":          in.Body.Label,
+			"proxy_required": in.Body.ProxyRequired,
 		})
 		durMs := in.Body.DurationMs
 		if durMs <= 0 {

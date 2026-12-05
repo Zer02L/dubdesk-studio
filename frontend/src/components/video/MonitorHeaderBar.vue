@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   Captions,
   CaptionsOff,
@@ -63,6 +63,22 @@ const loadingOnline = ref(false);
 const originalOnly = ref(true);
 const onlineSources = ref<OnlineVideoSource[]>([]);
 const menuRootEl = ref<HTMLElement | null>(null);
+const displayedSources = computed(() =>
+  onlineSources.value.length > 0 ? onlineSources.value : projectStore.catalogVideoSources
+);
+
+watch(
+  () => [
+    projectStore.projectId,
+    projectStore.snapshot?.episode?.mal_id,
+    projectStore.snapshot?.episode?.anilibria_id,
+    projectStore.snapshot?.episode?.season,
+    projectStore.snapshot?.episode?.episode_num,
+  ],
+  () => {
+    onlineSources.value = [];
+  }
+);
 
 const sourceBadge = computed(() => {
   if (projectStore.activeVideoKind === 'syncplay') {
@@ -111,17 +127,18 @@ async function fetchOnlineVideos(): Promise<void> {
 
 function toggleOnlineMenu(): void {
   onlineMenuOpen.value = !onlineMenuOpen.value;
-  if (onlineMenuOpen.value && onlineSources.value.length === 0) {
+  if (onlineMenuOpen.value && displayedSources.value.length === 0) {
     void fetchOnlineVideos();
   }
 }
 
 function chooseOnlineSource(src: OnlineVideoSource): void {
-  projectStore.setOnlineVideoSource(
+  void projectStore.persistOnlineVideoSource(
     src.stream_url,
     src.stream_type === 'hls' ? 'hls' : 'mp4',
     `${src.source_label} · ${src.quality || src.stream_type.toUpperCase()}`,
-    src.proxy_required
+    src.proxy_required,
+    src.duration_sec ? src.duration_sec * 1000 : undefined
   );
   onlineMenuOpen.value = false;
   toastStore.success(`Загружен поток: ${src.source_label}`);
@@ -213,15 +230,20 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
             <Loader2 class="h-4 w-4 animate-spin text-amber" />
             <span>Поиск на AniSub, IA, Kodik, Joy, Rutube...</span>
           </div>
-          <div v-else-if="onlineSources.length === 0" class="py-5 text-center text-xs text-ink-muted">
+          <div v-else-if="displayedSources.length === 0" class="py-5 text-center text-xs text-ink-muted">
             Потоки не найдены. Попробуйте снять фильтр «Только оригинал» или вставьте URL вручную.
           </div>
           <div v-else class="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
             <button
-              v-for="src in onlineSources"
+              v-for="src in displayedSources"
               :key="src.id"
               type="button"
-              class="w-full rounded border border-hairline bg-elevated p-2 text-left transition-colors hover:border-amber/60 hover:bg-hover"
+              class="w-full rounded border p-2 text-left transition-colors"
+              :class="
+                src.stream_url === projectStore.activeVideoUrl
+                  ? 'border-amber bg-amber/10'
+                  : 'border-hairline bg-elevated hover:border-amber/60 hover:bg-hover'
+              "
               @click="chooseOnlineSource(src)"
             >
               <div class="flex items-center justify-between gap-2">

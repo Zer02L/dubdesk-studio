@@ -22,6 +22,7 @@ import {
   type ProviderStatus,
   type SubtitleTrack,
 } from '../../api/client';
+import { useCatalogStore } from '../../stores/catalog';
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
 import { GENDER_META, STUDIO_PALETTE } from '../../utils/studioConstants';
@@ -37,6 +38,7 @@ const emit = defineEmits<{
   (e: 'applied-to-studio'): void;
 }>();
 
+const catalogStore = useCatalogStore();
 const projectStore = useProjectStore();
 const toastStore = useToastStore();
 
@@ -53,7 +55,7 @@ const subsLoading = ref(false);
 const subtitles = ref<SubtitleTrack[]>([]);
 const subStatuses = ref<ProviderStatus[]>([]);
 const importingSub = ref(false);
-const applyingAll = ref(false);
+const applyingAll = computed(() => projectStore.catalogLoading);
 
 const item = computed(() => props.details?.item || null);
 const episodes = computed(() => props.details?.episodes || []);
@@ -136,32 +138,38 @@ async function loadSubtitles(): Promise<void> {
 
 function selectEpisode(epNum: number): void {
   selectedEpisode.value = epNum;
-  videos.value = [];
-  subtitles.value = [];
-  if (tab.value === 'videos') void loadVideos();
-  if (tab.value === 'subtitles') void loadSubtitles();
+  if (!item.value) return;
+  emit('applied-to-studio');
+  void catalogStore.openItemInStudio(item.value, {
+    season: selectedSeason.value,
+    episodeNum: epNum,
+    existingDetails: props.details,
+    originalOnly: originalOnly.value,
+  });
 }
 
 function loadVideoIntoMonitor(src: OnlineVideoSource): void {
-  projectStore.setOnlineVideoSource(
-    src.stream_url,
-    src.stream_type === 'hls' ? 'hls' : 'mp4',
-    `${src.source_label} · E${String(selectedEpisode.value).padStart(2, '0')} (${src.quality || src.stream_type.toUpperCase()})`,
-    src.proxy_required
-  );
-  toastStore.success(`Видео загружено в монитор (${src.source_label})`);
+  if (!item.value) return;
   emit('applied-to-studio');
+  void catalogStore.openItemInStudio(item.value, {
+    season: selectedSeason.value,
+    episodeNum: selectedEpisode.value,
+    existingDetails: props.details,
+    preferredVideo: src,
+    knownSources: videos.value,
+    skipContentSync: true,
+  });
 }
 
 function loadAniLibriaEpisodeDirect(hlsUrl: string, epNum: number): void {
-  projectStore.setOnlineVideoSource(
-    hlsUrl,
-    'hls',
-    `AniLibria HLS · E${String(epNum).padStart(2, '0')}`,
-    false
-  );
-  toastStore.success(`AniLibria серия ${epNum} загружена в монитор`);
+  if (!item.value) return;
   emit('applied-to-studio');
+  void catalogStore.openItemInStudio(item.value, {
+    season: selectedSeason.value,
+    episodeNum: epNum,
+    existingDetails: props.details,
+    directHlsUrl: hlsUrl,
+  });
 }
 
 async function importSingleSubtitle(url: string, asSecondary = false): Promise<void> {
@@ -228,71 +236,15 @@ async function importCharactersToCast(): Promise<void> {
   }
 }
 
-async function applyFullEpisodeToProject(): Promise<void> {
-  if (!item.value || applyingAll.value) return;
-  applyingAll.value = true;
-  try {
-    const epObj = episodes.value.find((e) => e.number === selectedEpisode.value);
-    await projectStore.updateProjectMeta({
-      title_ru: item.value.title_ru || item.value.title_en,
-      title_en: item.value.title_en,
-      duration_ms: epObj?.duration_sec ? epObj.duration_sec * 1000 : undefined,
-      mal_id: item.value.mal_id || undefined,
-      imdb_id: item.value.imdb_id || undefined,
-      anilibria_id: item.value.anilibria_id || undefined,
-      anidb_id: item.value.anidb_id || undefined,
-      season: selectedSeason.value,
-      episode_num: selectedEpisode.value,
-      episode_title: epObj?.title || `Серия ${selectedEpisode.value}`,
-      poster_url: item.value.poster || undefined,
-    });
-
-    if (characters.value.length > 0) {
-      await importCharactersToCast();
-    }
-
-    // Try auto-importing best RU/EN subtitles silently
-    try {
-      await projectStore.importBestSubtitles({
-        title: item.value.title_en || item.value.title_ru,
-        title_en: item.value.title_en,
-        title_ru: item.value.title_ru,
-        imdb_id: item.value.imdb_id,
-        mal_id: item.value.mal_id,
-        anilibria_id: item.value.anilibria_id,
-        season: selectedSeason.value,
-        episode: selectedEpisode.value,
-      });
-    } catch {
-      // Optional if no external subs found for rare episodes
-    }
-
-    // Load original video if discovered or AniLibria HLS fallback
-    if (videos.value.length === 0) {
-      await loadVideos();
-    }
-    if (videos.value.length > 0) {
-      const best = videos.value[0];
-      projectStore.setOnlineVideoSource(
-        best.stream_url,
-        best.stream_type === 'hls' ? 'hls' : 'mp4',
-        `${best.source_label} · E${String(selectedEpisode.value).padStart(2, '0')}`,
-        best.proxy_required
-      );
-    } else if (epObj?.hls_url) {
-      projectStore.setOnlineVideoSource(
-        epObj.hls_url,
-        'hls',
-        `AniLibria HLS · E${String(selectedEpisode.value).padStart(2, '0')}`,
-        false
-      );
-    }
-
-    toastStore.success(`Серия ${selectedEpisode.value} «${item.value.title_ru || item.value.title_en}» подключена!`);
-    emit('applied-to-studio');
-  } finally {
-    applyingAll.value = false;
-  }
+function applyFullEpisodeToProject(): void {
+  if (!item.value) return;
+  emit('applied-to-studio');
+  void catalogStore.openItemInStudio(item.value, {
+    season: selectedSeason.value,
+    episodeNum: selectedEpisode.value,
+    existingDetails: props.details,
+    originalOnly: originalOnly.value,
+  });
 }
 </script>
 

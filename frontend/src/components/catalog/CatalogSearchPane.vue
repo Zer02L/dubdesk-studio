@@ -24,6 +24,7 @@ const emit = defineEmits<{
   (e: 'update:mediaType', val: 'all' | 'anime' | 'series' | 'movie'): void;
   (e: 'search'): void;
   (e: 'select', item: CatalogItem): void;
+  (e: 'inspect', item: CatalogItem): void;
 }>();
 
 const typeTabs: Array<{ id: 'all' | 'anime' | 'series' | 'movie'; label: string }> = [
@@ -107,17 +108,21 @@ function markImgBroken(id: string): void {
         <span>Опрос Shikimori, AniLibria, Jikan, YummyAnime, Cinemeta...</span>
       </div>
 
-      <button
+      <div
         v-for="item in props.items"
         :key="item.id"
-        type="button"
-        class="flex w-full gap-2.5 rounded-lg border p-2 text-left transition-colors"
+        role="button"
+        tabindex="0"
+        title="Открыть в плеере студии"
+        class="flex w-full cursor-pointer gap-2.5 rounded-lg border p-2 text-left transition-colors"
         :class="
           props.selectedId === item.id
             ? 'border-amber bg-amber/10'
             : 'border-hairline bg-elevated/70 hover:border-border-strong hover:bg-hover/60'
         "
         @click="emit('select', item)"
+        @keydown.enter.prevent="emit('select', item)"
+        @keydown.space.prevent="emit('select', item)"
       >
         <div class="flex h-16 w-11 shrink-0 items-center justify-center overflow-hidden rounded bg-canvas">
           <img
@@ -150,9 +155,17 @@ function markImgBroken(id: string): void {
             <span v-if="item.year">{{ item.year }}</span>
             <span v-if="item.episodes_count">{{ item.episodes_count }} эп.</span>
             <span v-if="item.anilibria_id" class="rounded bg-teal/15 px-1 text-teal">HLS</span>
+            <button
+              type="button"
+              title="Выбрать серию, поток или субтитры"
+              class="ml-auto rounded border border-hairline bg-surface px-1.5 py-0.5 text-[10px] text-ink-muted hover:border-amber/60 hover:text-amber"
+              @click.stop="emit('inspect', item)"
+            >
+              Серии
+            </button>
           </div>
         </div>
-      </button>
+      </div>
 
       <div v-if="!props.loading && props.items.length === 0" class="py-12 text-center text-ink-muted">
         Введите название аниме, сериала или фильма для поиска онлайн.

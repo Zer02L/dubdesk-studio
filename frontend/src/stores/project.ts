@@ -11,6 +11,7 @@ import {
   type AudioTrackDTO,
   type CharacterDTO,
   type CueDTO,
+  type OnlineVideoSource,
   type ProjectDTO,
   type ProjectSnapshotDTO,
   type SubtitleStyle,
@@ -34,9 +35,17 @@ export const useProjectStore = defineStore('project', () => {
   const activeVideoProxyRequired = ref<boolean>(false);
   const localSyncplayFileName = ref('');
   const localSyncplayFingerprint = ref('');
+  const mediaDurationSec = ref(0);
+  const catalogLoading = ref(false);
+  const catalogLoadingStatus = ref('');
+  const catalogVideoSources = ref<OnlineVideoSource[]>([]);
+  const catalogVideoCursor = ref(0);
 
   const projectId = computed(() => snapshot.value?.project.id || '');
-  const durationSec = computed(() => Math.max(10, (snapshot.value?.project.duration_ms || 75000) / 1000));
+  const durationSec = computed(() => {
+    if (mediaDurationSec.value > 0) return Math.max(10, mediaDurationSec.value);
+    return Math.max(10, (snapshot.value?.project.duration_ms || 75000) / 1000);
+  });
   const activeSubtitleStyle = computed<SubtitleStyle | null>(() => {
     const styles = snapshot.value?.subtitle_styles || [];
     const active = styles.find((s) => s.is_active) || styles[0];
@@ -132,6 +141,7 @@ export const useProjectStore = defineStore('project', () => {
         workload.value = null;
         activeVideoUrl.value = '';
         activeVideoKind.value = '';
+        mediaDurationSec.value = 0;
         selectedCueId.value = null;
       }
     }
@@ -174,22 +184,39 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   function resolveDefaultVideoSource(): void {
+    mediaDurationSec.value = 0;
     if (!snapshot.value) return;
     const assets = snapshot.value.media_assets || [];
-    const online = assets.find((a) => a.kind === 'online_stream');
-    if (online) {
-      activeVideoUrl.value = online.rel_path;
-      activeVideoKind.value = online.rel_path.includes('.m3u8') ? 'hls' : 'mp4';
-      activeVideoLabel.value = 'Онлайн-поток';
-      activeVideoProxyRequired.value = false;
+    const latest = assets.find((a) => a.kind === 'online_stream' || a.kind === 'original_video');
+    if (latest?.kind === 'online_stream') {
+      let parsed: { kind?: string; label?: string; proxy_required?: boolean } = {};
+      if (latest.codec_info_json) {
+        try {
+          parsed = JSON.parse(latest.codec_info_json) as {
+            kind?: string;
+            label?: string;
+            proxy_required?: boolean;
+          };
+        } catch {
+          parsed = {};
+        }
+      }
+      activeVideoUrl.value = latest.rel_path;
+      activeVideoKind.value =
+        parsed.kind === 'hls' || parsed.kind === 'mp4'
+          ? parsed.kind
+          : latest.rel_path.toLowerCase().includes('.m3u8')
+            ? 'hls'
+            : 'mp4';
+      activeVideoLabel.value = parsed.label || 'Онлайн-поток';
+      activeVideoProxyRequired.value = Boolean(parsed.proxy_required);
       return;
     }
-    const localVideo = assets.find((a) => a.kind === 'original_video');
-    if (localVideo) {
+    if (latest?.kind === 'original_video') {
       // Check if an HLS playlist is already active or fall back to Range asset streaming
-      activeVideoUrl.value = `/api/projects/${encodeURIComponent(snapshot.value.project.id)}/media/assets/${encodeURIComponent(localVideo.id)}/stream`;
+      activeVideoUrl.value = `/api/projects/${encodeURIComponent(snapshot.value.project.id)}/media/assets/${encodeURIComponent(latest.id)}/stream`;
       activeVideoKind.value = 'mp4';
-      activeVideoLabel.value = localVideo.rel_path.split('/').pop() || 'Локальное видео';
+      activeVideoLabel.value = latest.rel_path.split('/').pop() || 'Локальное видео';
       activeVideoProxyRequired.value = false;
       return;
     }
@@ -205,6 +232,7 @@ export const useProjectStore = defineStore('project', () => {
     label = '',
     proxyRequired = false
   ): void {
+    mediaDurationSec.value = 0;
     activeVideoUrl.value = url;
     if (kind) {
       activeVideoKind.value = kind;
@@ -215,6 +243,67 @@ export const useProjectStore = defineStore('project', () => {
     }
     activeVideoLabel.value = label;
     activeVideoProxyRequired.value = proxyRequired;
+  }
+
+  async function persistOnlineVideoSource(
+    url: string,
+    kind: 'hls' | 'mp4' | 'syncplay' | '' = '',
+    label = '',
+    proxyRequired = false,
+    durationMs?: number
+  ): Promise<void> {
+    setOnlineVideoSource(url, kind, label, proxyRequired);
+    const pid = projectId.value;
+    if (!pid || !url || (!url.startsWith('https://') && !url.startsWith('http://'))) {
+      return;
+    }
+    try {
+      const resolvedKind =
+        activeVideoKind.value === 'hls' || activeVideoKind.value === 'mp4'
+          ? activeVideoKind.value
+          : undefined;
+      const { data } = await apiClient.POST('/api/projects/{id}/media/attach-url', {
+        params: { path: { id: pid } },
+        body: {
+          url,
+          kind: resolvedKind,
+          label: label || undefined,
+          proxy_required: proxyRequired,
+          duration_ms: durationMs && durationMs > 0 ? Math.round(durationMs) : undefined,
+        },
+      });
+      if (data && snapshot.value?.project.id === pid) {
+        snapshot.value = {
+          ...snapshot.value,
+          media_assets: [data, ...snapshot.value.media_assets.filter((a) => a.id !== data.id)],
+        };
+      }
+    } catch {
+      // Non-fatal persistence failure: video still plays in-memory
+    }
+  }
+
+  function setCatalogVideoSources(sources: OnlineVideoSource[], activeIndex = 0): void {
+    catalogVideoSources.value = sources;
+    catalogVideoCursor.value = activeIndex;
+  }
+
+  function tryNextCatalogVideoFallback(): OnlineVideoSource | null {
+    for (let i = catalogVideoCursor.value + 1; i < catalogVideoSources.value.length; i++) {
+      const cand = catalogVideoSources.value[i];
+      if (cand?.stream_url && cand.stream_url !== activeVideoUrl.value) {
+        catalogVideoCursor.value = i;
+        void persistOnlineVideoSource(
+          cand.stream_url,
+          cand.stream_type === 'hls' ? 'hls' : 'mp4',
+          `${cand.source_label} (${cand.quality || cand.stream_type.toUpperCase()})`,
+          cand.proxy_required,
+          cand.duration_sec ? cand.duration_sec * 1000 : undefined
+        );
+        return cand;
+      }
+    }
+    return null;
   }
 
   async function startHlsStream(audioTrackIndex = 0, startSec = 0, lowBitrate720p = false): Promise<void> {
@@ -491,6 +580,11 @@ export const useProjectStore = defineStore('project', () => {
     activeVideoProxyRequired,
     localSyncplayFileName,
     localSyncplayFingerprint,
+    mediaDurationSec,
+    catalogLoading,
+    catalogLoadingStatus,
+    catalogVideoSources,
+    catalogVideoCursor,
     projectId,
     durationSec,
     activeSubtitleStyle,
@@ -505,6 +599,9 @@ export const useProjectStore = defineStore('project', () => {
     loadAllPeaks,
     resolveDefaultVideoSource,
     setOnlineVideoSource,
+    persistOnlineVideoSource,
+    setCatalogVideoSources,
+    tryNextCatalogVideoFallback,
     startHlsStream,
     updateCue,
     updateTrack,

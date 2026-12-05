@@ -68,6 +68,33 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 		}, nil
 	}
 
+	if cleanQuery == "" && reValidIMDbID.MatchString(q.IMDbID) {
+		var cast []catalog.CharacterSearchResult
+		if q.Type == "series" || (q.Type != "movie" && q.Episode > 0) {
+			cast, _ = FetchTVmazeEpisodeCast(ctx, cs.Client, q.IMDbID, max(1, q.Season), max(1, q.Episode))
+		}
+		if len(cast) == 0 {
+			if wdChars, err := FetchWikidataCastByIMDb(ctx, cs.Client, q.IMDbID); err == nil && len(wdChars) > 0 {
+				for _, ch := range wdChars {
+					cast = append(cast, catalog.CharacterSearchResult{
+						ID:         ch.ID,
+						Name:       ch.Name,
+						Role:       ch.Role,
+						Gender:     ch.Gender,
+						Avatar:     ch.Avatar,
+						Source:     "Wikidata",
+						AnimeTitle: mappedTitle,
+						Aliases:    ch.Aliases,
+					})
+				}
+			}
+		}
+		return &catalog.CharacterSearchResponse{
+			Characters: cast,
+			Source:     "imdb-cast",
+		}, nil
+	}
+
 	if len([]rune(cleanQuery)) < 2 {
 		return &catalog.CharacterSearchResponse{
 			Characters: []catalog.CharacterSearchResult{},

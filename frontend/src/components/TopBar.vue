@@ -52,18 +52,22 @@ const projectBusy = ref(false);
 const conflictCount = computed(() => projectStore.workload?.all_conflicts.length || 0);
 const cueCount = computed(() => projectStore.snapshot?.cues.length || 0);
 const charCount = computed(() => projectStore.snapshot?.characters.length || 0);
+const assignedCharCount = computed(
+  () => (projectStore.snapshot?.characters || []).filter((c) => Boolean(c.actor_id)).length
+);
 const participantCount = computed(() => roomStore.participants.length);
 const episodeBadge = computed(() => {
   const ep = projectStore.snapshot?.episode;
   if (!ep) return '';
+  if (ep.media_type === 'movie' || (!ep.episode_num && !ep.season)) return 'Фильм';
   return `S${String(ep.season || 1).padStart(2, '0')}E${String(ep.episode_num || 1).padStart(2, '0')}`;
 });
 
-const tabs: Array<{ id: StudioTab; label: string; icon: typeof Film }> = [
-  { id: 'studio', label: 'Студия', icon: Film },
-  { id: 'catalog', label: 'Каталог', icon: Search },
-  { id: 'casting', label: 'Роли', icon: Users },
-  { id: 'room', label: 'Комната', icon: Radio },
+const tabs: Array<{ id: StudioTab; label: string; icon: typeof Film; step?: string; dividerBefore?: boolean }> = [
+  { id: 'catalog', label: 'Каталог', icon: Search, step: '1' },
+  { id: 'casting', label: 'Роли', icon: Users, step: '2' },
+  { id: 'studio', label: 'Плеер', icon: Film, step: '3' },
+  { id: 'room', label: 'Комната', icon: Radio, dividerBefore: true },
   { id: 'export', label: 'DAW', icon: Clapperboard },
 ];
 
@@ -147,7 +151,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
 </script>
 
 <template>
-  <header class="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-[#111318] px-3 select-none">
+  <header class="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-canvas px-3 select-none">
     <!-- Left Zone: Brand + Project Switcher + Episode Badge -->
     <div class="flex min-w-0 items-center gap-2">
       <div class="flex items-center gap-1.5 pr-1">
@@ -179,6 +183,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
 
       <button
         type="button"
+        aria-label="Создать или удалить проект"
         title="Создать / удалить проект"
         class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-amber/60 hover:text-amber transition-colors"
         @click="projectMenuOpen = !projectMenuOpen; confirmDelete = false"
@@ -187,43 +192,55 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
       </button>
     </div>
 
-    <!-- Center Zone: DubStudio Underline Navigation Tabs -->
+    <!-- Center Zone: 3-Step Workflow + Collaboration Tabs -->
     <nav class="flex h-full items-stretch gap-1 overflow-x-auto">
-      <button
-        v-for="tab in tabs"
-        :key="tab.id"
-        type="button"
-        class="relative flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-xs font-semibold transition-colors sm:px-3"
-        :class="
-          activeTab === tab.id
-            ? 'border-amber text-amber'
-            : 'border-transparent text-ink-muted hover:text-ink'
-        "
-        @click="emit('update:activeTab', tab.id)"
-      >
-        <component :is="tab.icon" class="h-3.5 w-3.5" />
-        <span>{{ tab.label }}</span>
+      <template v-for="tab in tabs" :key="tab.id">
+        <span
+          v-if="tab.dividerBefore"
+          aria-hidden="true"
+          class="my-2.5 mx-1 w-px shrink-0 bg-hairline"
+        />
+        <button
+          type="button"
+          class="relative flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-xs font-semibold transition-colors sm:px-3"
+          :class="
+            activeTab === tab.id
+              ? 'border-amber text-amber'
+              : 'border-transparent text-ink-muted hover:text-ink'
+          "
+          @click="emit('update:activeTab', tab.id)"
+        >
+          <span
+            v-if="tab.step"
+            class="hidden h-4 w-4 items-center justify-center rounded-full font-mono-tabular text-[10px] font-bold sm:inline-flex"
+            :class="activeTab === tab.id ? 'bg-amber text-canvas' : 'bg-elevated text-ink-muted'"
+          >
+            {{ tab.step }}
+          </span>
+          <component :is="tab.icon" v-else class="h-3.5 w-3.5" />
+          <span>{{ tab.label }}</span>
 
-        <span
-          v-if="tab.id === 'studio' && cueCount > 0"
-          class="hidden rounded bg-elevated px-1 py-0.2 font-mono-tabular text-[9px] text-ink-muted lg:inline"
-        >
-          {{ cueCount }}
-        </span>
-        <span
-          v-else-if="tab.id === 'casting'"
-          class="hidden items-center gap-1 rounded bg-elevated px-1 py-0.2 font-mono-tabular text-[9px] lg:inline-flex"
-          :class="conflictCount > 0 ? 'text-record' : 'text-ink-muted'"
-        >
-          {{ charCount }}
-        </span>
-        <span
-          v-else-if="tab.id === 'room' && participantCount > 0"
-          class="rounded bg-teal/20 px-1 py-0.2 font-mono-tabular text-[9px] text-teal"
-        >
-          {{ participantCount }}
-        </span>
-      </button>
+          <span
+            v-if="tab.id === 'studio' && cueCount > 0"
+            class="hidden rounded bg-elevated px-1 py-0.2 font-mono-tabular text-[9px] text-ink-muted lg:inline"
+          >
+            {{ cueCount }}
+          </span>
+          <span
+            v-else-if="tab.id === 'casting' && charCount > 0"
+            class="hidden items-center gap-1 rounded bg-elevated px-1 py-0.2 font-mono-tabular text-[9px] lg:inline-flex"
+            :class="conflictCount > 0 ? 'text-record' : assignedCharCount === charCount ? 'text-ready' : 'text-amber'"
+          >
+            {{ assignedCharCount }}/{{ charCount }}
+          </span>
+          <span
+            v-else-if="tab.id === 'room' && participantCount > 0"
+            class="rounded bg-teal/20 px-1 py-0.2 font-mono-tabular text-[9px] text-teal"
+          >
+            {{ participantCount }}
+          </span>
+        </button>
+      </template>
     </nav>
 
     <!-- Right Zone: Tools & Amber Export CTA -->
@@ -250,6 +267,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
 
       <button
         type="button"
+        aria-label="Скопировать LAN-приглашение для актёров"
         title="Скопировать LAN-приглашение для актёров"
         class="hidden rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-teal/60 hover:text-teal md:block"
         @click="copyLanInvite"
@@ -259,6 +277,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
 
       <button
         type="button"
+        aria-label="Сеть, FFmpeg и диагностика системы"
         title="Сеть, FFmpeg и диагностика системы"
         class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink"
         @click="emit('open-system', 'network')"
@@ -271,6 +290,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
 
       <button
         type="button"
+        aria-label="Справка по горячим клавишам"
         title="Справка по горячим клавишам (?)"
         class="hidden rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink sm:block"
         @click="emit('open-hotkeys')"
@@ -295,7 +315,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
     >
       <div class="mb-2.5 flex items-center justify-between border-b border-hairline pb-2">
         <span class="font-display font-bold text-ink">Управление проектами</span>
-        <button type="button" class="text-ink-muted hover:text-ink" @click="projectMenuOpen = false">
+        <button type="button" aria-label="Закрыть панель проектов" class="text-ink-muted hover:text-ink" @click="projectMenuOpen = false">
           <X class="h-4 w-4" />
         </button>
       </div>

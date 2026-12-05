@@ -15,6 +15,7 @@ import {
   type ProjectDTO,
   type ProjectSnapshotDTO,
   type SubtitleStyle,
+  type SubtitleStyleRecordDTO,
   type WorkloadReport,
 } from '../api/client';
 import { decodePeaksBinary, type PeakFile } from '../audio/peaks';
@@ -40,6 +41,7 @@ export const useProjectStore = defineStore('project', () => {
   const catalogLoadingStatus = ref('');
   const catalogVideoSources = ref<OnlineVideoSource[]>([]);
   const catalogVideoCursor = ref(0);
+  const previewSubtitleStyle = ref<SubtitleStyle | null>(null);
 
   const projectId = computed(() => snapshot.value?.project.id || '');
   const durationSec = computed(() => {
@@ -47,17 +49,48 @@ export const useProjectStore = defineStore('project', () => {
     return Math.max(10, (snapshot.value?.project.duration_ms || 75000) / 1000);
   });
   const activeSubtitleStyle = computed<SubtitleStyle | null>(() => {
+    if (previewSubtitleStyle.value) return previewSubtitleStyle.value;
     const styles = snapshot.value?.subtitle_styles || [];
     const active = styles.find((s) => s.is_active) || styles[0];
     return active?.style || null;
   });
+
+  function setPreviewSubtitleStyle(style: SubtitleStyle | null): void {
+    previewSubtitleStyle.value = style ? { ...style } : null;
+  }
+
+  function updateSubtitleStyleLocal(updated: SubtitleStyleRecordDTO): void {
+    if (!snapshot.value) return;
+    snapshot.value = {
+      ...snapshot.value,
+      subtitle_styles: snapshot.value.subtitle_styles.map((s) =>
+        s.id === updated.id ? updated : s
+      ),
+    };
+  }
+
+  function activateSubtitleStyleLocal(styleId: string): void {
+    if (!snapshot.value) return;
+    previewSubtitleStyle.value = null;
+    snapshot.value = {
+      ...snapshot.value,
+      subtitle_styles: snapshot.value.subtitle_styles.map((s) => ({
+        ...s,
+        is_active: s.id === styleId,
+      })),
+    };
+  }
 
   async function fetchProjectsList(): Promise<void> {
     const { data } = await apiClient.GET('/api/projects');
     projectsList.value = data?.projects || [];
   }
 
-  async function openProject(id: string): Promise<void> {
+  async function openProject(id: string, opts?: { preserveVideo?: boolean }): Promise<void> {
+    const isSameProject = snapshot.value?.project.id === id;
+    if (!isSameProject) {
+      previewSubtitleStyle.value = null;
+    }
     loading.value = true;
     error.value = '';
     try {
@@ -71,12 +104,19 @@ export const useProjectStore = defineStore('project', () => {
       applySnapshot(normalizeSnapshot(data));
       await refreshWorkload();
       void loadAllPeaks();
-      resolveDefaultVideoSource();
+      if (!isSameProject || (!opts?.preserveVideo && !activeVideoUrl.value)) {
+        resolveDefaultVideoSource();
+      }
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Ошибка загрузки';
     } finally {
       loading.value = false;
     }
+  }
+
+  async function refreshProjectSnapshot(): Promise<void> {
+    if (!projectId.value) return;
+    await openProject(projectId.value, { preserveVideo: true });
   }
 
   async function ensureInitialProject(): Promise<void> {
@@ -383,6 +423,7 @@ export const useProjectStore = defineStore('project', () => {
     episode_num?: number;
     episode_title?: string;
     poster_url?: string;
+    media_type?: 'anime' | 'series' | 'movie';
   }): Promise<void> {
     if (!projectId.value) return;
     const { data } = await apiClient.PATCH('/api/projects/{id}', {
@@ -405,12 +446,13 @@ export const useProjectStore = defineStore('project', () => {
       note?: string;
       avatar_url?: string;
       aliases?: string[];
-    }>
+    }>,
+    replace = false
   ): Promise<CharacterDTO[]> {
     if (!projectId.value || characters.length === 0) return [];
     const { data, error: apiErr } = await apiClient.POST('/api/projects/{id}/characters/batch', {
       params: { path: { id: projectId.value } },
-      body: { characters },
+      body: { characters, replace },
     });
     if (apiErr || !data) {
       throw new Error('Не удалось импортировать персонажей');
@@ -547,6 +589,7 @@ export const useProjectStore = defineStore('project', () => {
     title_en?: string;
     title_ru?: string;
     imdb_id?: string;
+    type?: string;
     mal_id?: number;
     anilibria_id?: number;
     season?: number;
@@ -619,6 +662,7 @@ export const useProjectStore = defineStore('project', () => {
     activeSubtitleStyle,
     fetchProjectsList,
     openProject,
+    refreshProjectSnapshot,
     ensureInitialProject,
     createDemoProject,
     createNewProject,
@@ -632,6 +676,9 @@ export const useProjectStore = defineStore('project', () => {
     setCatalogVideoSources,
     tryNextCatalogVideoFallback,
     startHlsStream,
+    setPreviewSubtitleStyle,
+    updateSubtitleStyleLocal,
+    activateSubtitleStyleLocal,
     updateCue,
     updateTrack,
     updateProjectMeta,

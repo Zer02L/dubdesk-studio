@@ -21,9 +21,9 @@ const ExportModal = defineAsyncComponent(() => import('./components/ExportModal.
 const SystemModal = defineAsyncComponent(() => import('./components/SystemModal.vue'));
 const HotkeysModal = defineAsyncComponent(() => import('./components/HotkeysModal.vue'));
 
-const validTabs: StudioTab[] = ['studio', 'catalog', 'casting', 'room', 'export'];
+const validTabs: StudioTab[] = ['catalog', 'casting', 'studio', 'room', 'export'];
 
-const activeTab = ref<StudioTab>('studio');
+const activeTab = ref<StudioTab>('catalog');
 const videoUrlModalOpen = ref(false);
 const onlineAudioModalOpen = ref(false);
 const exportModalOpen = ref(false);
@@ -137,9 +137,9 @@ function handleGlobalKeyDown(e: KeyboardEvent): void {
 
   if (e.altKey) {
     const tabMap: Record<string, StudioTab> = {
-      Digit1: 'studio',
-      Digit2: 'catalog',
-      Digit3: 'casting',
+      Digit1: 'catalog',
+      Digit2: 'casting',
+      Digit3: 'studio',
       Digit4: 'room',
       Digit5: 'export',
     };
@@ -343,11 +343,15 @@ onBeforeUnmount(() => {
 
         <CatalogView
           v-else-if="activeTab === 'catalog'"
+          @go-to-casting="activeTab = 'casting'"
           @applied-to-studio="activeTab = 'studio'"
         />
 
         <CastingPanel
           v-else-if="activeTab === 'casting'"
+          @go-to-player="activeTab = 'studio'"
+          @go-to-room="activeTab = 'room'"
+          @back-to-catalog="activeTab = 'catalog'"
           @jump-to-time="
             (sec) => {
               transport.requestSeek(sec);

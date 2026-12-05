@@ -98,6 +98,7 @@ type Episode struct {
 	EpisodeTitle string `json:"episode_title"`
 	PosterUrl    string `json:"poster_url"`
 	AnidbID      int64  `json:"anidb_id"`
+	MediaType    string `json:"media_type"`
 }
 
 type MediaAsset struct {

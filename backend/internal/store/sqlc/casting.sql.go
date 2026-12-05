@@ -126,6 +126,15 @@ func (q *Queries) DeleteCharacter(ctx context.Context, id string) error {
 	return err
 }
 
+const deleteCharactersByProject = `-- name: DeleteCharactersByProject :exec
+DELETE FROM characters WHERE project_id = ?
+`
+
+func (q *Queries) DeleteCharactersByProject(ctx context.Context, projectID string) error {
+	_, err := q.db.ExecContext(ctx, deleteCharactersByProject, projectID)
+	return err
+}
+
 const getActor = `-- name: GetActor :one
 SELECT id, project_id, name, voice_type, color_hex, device_latency_ms, discord_user_id, gender FROM actors WHERE id = ? LIMIT 1
 `

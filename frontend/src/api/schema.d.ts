@@ -98,7 +98,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Search online characters across AniDB, AniList, and Shikimori */
+        /** Search online characters across AniDB, AniList, Shikimori, TVmaze, and Wikidata */
         get: operations["search-catalog-characters"];
         put?: never;
         post?: never;
@@ -935,6 +935,7 @@ export interface components {
              */
             readonly $schema?: string;
             characters: components["schemas"]["BatchCharItem"][] | null;
+            replace?: boolean;
         };
         BatchCreateCharsOutBody: {
             /**
@@ -973,6 +974,8 @@ export interface components {
             hls_url?: string;
             /** Format: int64 */
             number: number;
+            /** Format: int64 */
+            season?: number;
             title: string;
         };
         CatalogItem: {
@@ -1246,6 +1249,7 @@ export interface components {
             imdb_id: string;
             /** Format: int64 */
             mal_id: number;
+            media_type?: string;
             poster_url: string;
             project_id: string;
             /** Format: int64 */
@@ -1675,6 +1679,7 @@ export interface components {
             title?: string;
             title_en?: string;
             title_ru?: string;
+            type?: string;
         };
         SubtitleStyle: {
             /** Format: double */
@@ -1849,6 +1854,7 @@ export interface components {
             imdb_id?: string;
             /** Format: int64 */
             mal_id?: number;
+            media_type?: string;
             poster_url?: string;
             /** Format: int64 */
             season?: number;
@@ -2147,6 +2153,10 @@ export interface operations {
                 q?: string;
                 mal_id?: number;
                 anidb_id?: number;
+                imdb_id?: string;
+                season?: number;
+                episode?: number;
+                type?: string;
                 title?: string;
                 source?: string;
             };
@@ -2248,6 +2258,7 @@ export interface operations {
                 title_en?: string;
                 title_ru?: string;
                 imdb_id?: string;
+                type?: string;
                 mal_id?: number;
                 anilibria_id?: number;
                 season?: number;

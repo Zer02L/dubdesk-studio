@@ -15,7 +15,7 @@ import (
 
 var (
 	reNSFWBlock = regexp.MustCompile(`(?i)\b(?:hentai|porn|nsfw|xxx|futa|sweetie\s*fox|jav|ecchi|uncensored|18\+|nude|sex|rule34|boobs)\b`)
-	reNonEpClip = regexp.MustCompile(`(?i)\b(?:trailer|pv|amv|ost|soundtrack|opening|ending|op\s*\d*|ed\s*\d*|review|reaction|teaser|shorts|tiktok|edit|podcast|music\s*video|cover|parody|abridged|recap|explained|mad|gameplay|game\s*play|video\s*game|playthrough|walkthrough|let'?s\s*play|compilation|colossal\s*cut|pre-?release|bgm|yay[ıi]n\s*tekrar[ıi]|tv\s*drama|j-?drama|dorama|live\s*action|the\s*stage|stage\s*play|musical|watch\s*party|youtube)\b`)
+	reNonEpClip = regexp.MustCompile(`(?i)\b(?:trailer|pv|amv|ost|soundtrack|opening|ending|op\s*\d*|ed\s*\d*|review|reaction|teaser|shorts|tiktok|edit|podcast|music\s*video|cover|parody|abridged|recap|explained|mad|gameplay|game\s*play|video\s*game|playthrough|walkthrough|let'?s\s*play|compilation|colossal\s*cut|pre-?release|bgm|yay[ıi]n\s*tekrar[ıi]|tv\s*drama|j-?drama|dorama|live\s*action|the\s*stage|stage\s*play|musical|watch\s*party|youtube|theme|1\s*hour|10\s*hours|namaste|tutorial|course|lesson|interview|making\s*of|behind\s*the\s*scenes|audiobook|full\s*ost|score)\b`)
 
 	reEraiTag      = regexp.MustCompile(`(?i)erai[-\s]?raws?`)
 	reRawMarker    = regexp.MustCompile(`(?i)\b(?:raw|raws|ohys[-\s]?raws|leopard[-\s]?raws|nc[-\s]?raws|varyg|no\s*subs?|without\s*subs?|clean\s*video|bdrip|blu-?ray)\b|без\s*субтитр`)
@@ -24,7 +24,7 @@ var (
 	reRusSub          = regexp.MustCompile(`(?i)\b(?:rus\s*sub|ru\s*sub|sub\s*rus?|russian\s*sub)\b|rus\s*суб|рус\.?\s*суб|русские\s*субтитр|субтитры\s*рус|с\s*русскими\s*субтитр|суб\s*рус`)
 	reEngSub          = regexp.MustCompile(`(?i)\b(?:eng\s*sub|en\s*sub|english\s*sub|sub\s*eng|subbed|subsplease|erai[-\s]?raws|horriblesubs|crunchyroll|fansub|subtitles?)\b|(?:[\[(_\-\s]sub[\])_\-\s.]|\bsub$)`)
 	reOtherLangSub    = regexp.MustCompile(`(?i)\b(?:viet\s*sub|vietsub|sub\s*indo|subindo|legendado|sub\s*esp|sub\s*español|sub\s*espanol|sub\s*fr|vostfr|ger\s*sub|sub\s*ita|arab\s*sub|türkçe|turkish|bölüm|tập|tap\s*\d+)\b`)
-	reForeignDubMarker = regexp.MustCompile(`(?i)(?:[.\-_ \[(](?:cast|lat|latino|castellano|spa|esp|por|ptbr|pt-br|dublado|dubbed|dub|vf|vff|fr|ger|deu|ita|hin|hindi|tamil|telugu|bengali|rus|ru|anilibria|anidub|shiza|studioband|eng\s*dub|english\s*dub|español|espanol|portugues|português)[.\-_ \])]|(?:^|\b)(?:dublado|dubbed|latino|castellano|español|hindi\s*dub|tamil\s*dub|english\s*dub|rus\s*dub|anilibria|anidub)(?:\b|$)|озвучк|дубляж|анилибри|анимаунт)`)
+	reForeignDubMarker = regexp.MustCompile(`(?i)(?:[.\-_ \[(](?:cast|lat|latino|castellano|spa|esp|por|ptbr|pt-br|dublado|dubbed|dub|vf|vff|fr|ger|deu|ita|hin|hindi|tamil|telugu|bengali|rus|ru|anilibria|anidub|shiza|studioband|eng\s*dub|english\s*dub|español|espanol|portugues|português|gratis|completa|subtitulada|lostfilm|novafilm|alexfilm|jaskier)[.\-_ \])]|(?:^|\b)(?:dublado|dubbed|latino|castellano|español|hindi\s*dub|tamil\s*dub|english\s*dub|rus\s*dub|anilibria|anidub|online\s*gratis|lostfilm|novafilm|alexfilm|jaskier)(?:\b|$)|кубик\s*в\s*кубе|озвучк|дубляж|анилибри|анимаунт)`)
 	reDualAudio       = regexp.MustCompile(`(?i)\bdual[-\s]?audio\b`)
 
 	reWrongSeasonS1A = regexp.MustCompile(`(?i)\b(?:s|t|season|temporada|sezon|phan|phần|part)\s*0?[2-9]\b`)
@@ -390,9 +390,33 @@ type RankedVideoCandidate struct {
 	Rank   int
 }
 
-// DedupeAndSortVideoSources deduplicates by StreamURL and orders best tier/score first.
+func videoSourcePriority(src catalog.OnlineVideoSource) int {
+	if src.IsOriginalAudio {
+		switch strings.ToLower(src.SubtitleMode) {
+		case "", "none":
+			return 0
+		case "ru":
+			return 1
+		case "en":
+			return 2
+		default:
+			return 2
+		}
+	}
+	if src.HasRussianDub {
+		return 3
+	}
+	return 4
+}
+
+// DedupeAndSortVideoSources deduplicates by StreamURL and orders original+no-subtitles first.
 func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVideoSource {
 	sort.SliceStable(items, func(i, j int) bool {
+		pi := videoSourcePriority(items[i].Source)
+		pj := videoSourcePriority(items[j].Source)
+		if pi != pj {
+			return pi < pj
+		}
 		if items[i].Rank != items[j].Rank {
 			return items[i].Rank < items[j].Rank
 		}

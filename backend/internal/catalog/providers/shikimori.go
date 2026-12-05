@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -137,16 +138,23 @@ func (s *Shikimori) Details(ctx context.Context, externalID string) (*catalog.Ca
 				avatar = s.BaseURL + r.Character.Image.Original
 			}
 		}
-		name := r.Character.Name
-		if r.Character.Russian != "" {
-			name = r.Character.Russian
+		name := strings.TrimSpace(r.Character.Russian)
+		if name == "" {
+			name = strings.TrimSpace(r.Character.Name)
 		}
 		chars = append(chars, catalog.CatalogCharacter{
-			ID:     fmt.Sprintf("shiki-char-%d", r.Character.ID),
-			Name:   name,
-			Role:   roleName,
-			Avatar: avatar,
+			ID:      fmt.Sprintf("shiki-char-%d", r.Character.ID),
+			Name:    name,
+			Role:    roleName,
+			Aliases: buildCharacterAliases(r.Character.Name, r.Character.Russian),
+			Avatar:  avatar,
 		})
+	}
+	sort.SliceStable(chars, func(i, j int) bool {
+		return chars[i].Role == "Main" && chars[j].Role != "Main"
+	})
+	if len(chars) > 28 {
+		chars = chars[:28]
 	}
 
 	eps := make([]catalog.CatalogEpisode, 0, info.Episodes)

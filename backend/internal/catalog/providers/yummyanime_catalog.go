@@ -93,9 +93,6 @@ func (y *YummyAnimeCatalog) Search(ctx context.Context, q catalog.SearchQuery) (
 			titleEn = titleRu
 		}
 		itemID := fmt.Sprintf("yummyanime:%d", a.AnimeID)
-		if malID > 0 {
-			itemID = fmt.Sprintf("mal:%d", malID)
-		}
 		items = append(items, catalog.CatalogItem{
 			ID:       itemID,
 			Provider: y.Name(),
@@ -114,8 +111,10 @@ func (y *YummyAnimeCatalog) Search(ctx context.Context, q catalog.SearchQuery) (
 }
 
 func (y *YummyAnimeCatalog) Details(ctx context.Context, externalID string) (*catalog.CatalogDetails, error) {
+	if strings.HasPrefix(externalID, "mal:") {
+		return nil, fmt.Errorf("yummyanime: cannot lookup directly by mal id %s", externalID)
+	}
 	idStr := strings.TrimPrefix(externalID, "yummyanime:")
-	idStr = strings.TrimPrefix(idStr, "mal:")
 	if strings.TrimSpace(idStr) == "" {
 		return nil, catalog.ErrNotSupported
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"io"
@@ -8,9 +9,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
 
 func TestHandleProxyMediaStreamSkipsHeadHopAndChecksRedirects(t *testing.T) {
 	var mu sync.Mutex
@@ -106,5 +114,81 @@ func TestHandleProxyMediaStreamSkipsHeadHopAndChecksRedirects(t *testing.T) {
 	_ = badRes.Body.Close()
 	if badRes.StatusCode != http.StatusBadGateway {
 		t.Fatalf("expected disallowed redirect to fail with 502, got %d", badRes.StatusCode)
+	}
+}
+
+func TestHandleProxyMediaHLSRewriteAndSSRF(t *testing.T) {
+	srv := NewServer(Dependencies{Version: "test"})
+	srv.mediaStreamClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/hls/master.m3u8":
+				playlist := strings.Join([]string{
+					"#EXTM3U",
+					`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Japanese",URI="audio/ja.m3u8"`,
+					`#EXT-X-KEY:METHOD=AES-128,URI="key.bin"`,
+					"#EXTINF:4.0,",
+					"seg001.ts",
+				}, "\n")
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/vnd.apple.mpegurl"}},
+					Body:       io.NopCloser(bytes.NewBufferString(playlist)),
+					Request:    r,
+				}, nil
+			case "/hls/evil.m3u8":
+				playlist := "#EXTM3U\n#EXTINF:4.0,\nhttps://evil.example.com/seg.ts\n"
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/vnd.apple.mpegurl"}},
+					Body:       io.NopCloser(bytes.NewBufferString(playlist)),
+					Request:    r,
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("not found")),
+					Request:    r,
+				}, nil
+			}
+		}),
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Valid playlist rewrites relative segment, EXT-X-KEY URI, and EXT-X-MEDIA URI via /api/proxy/media.
+	res, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://archive.org/hls/master.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodyBytes, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for rewritten playlist, got %d (%s)", res.StatusCode, string(bodyBytes))
+	}
+	if ct := res.Header.Get("Content-Type"); !strings.Contains(ct, "mpegurl") {
+		t.Fatalf("expected mpegurl Content-Type, got %q", ct)
+	}
+	bodyStr := string(bodyBytes)
+	wantSeg := "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://archive.org/hls/seg001.ts")
+	wantKey := `URI="/api/proxy/media?mode=stream&url=` + url.QueryEscape("https://archive.org/hls/key.bin") + `"`
+	wantAud := `URI="/api/proxy/media?mode=stream&url=` + url.QueryEscape("https://archive.org/hls/audio/ja.m3u8") + `"`
+	for _, want := range []string{wantSeg, wantKey, wantAud} {
+		if !strings.Contains(bodyStr, want) {
+			t.Fatalf("rewritten playlist missing %q:\n%s", want, bodyStr)
+		}
+	}
+
+	// 2. Playlist referencing an unallowed host is rejected by SSRF allowlist with 502.
+	badRes, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://archive.org/hls/evil.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badRes.Body.Close()
+	if badRes.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 when playlist links to disallowed host, got %d", badRes.StatusCode)
 	}
 }

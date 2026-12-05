@@ -66,6 +66,10 @@ async function runSearch(loadCastFromTitle = false): Promise<void> {
           q: loadCastFromTitle ? '' : query.value.trim(),
           mal_id: ep?.mal_id || undefined,
           anidb_id: ep?.anidb_id || undefined,
+          imdb_id: ep?.imdb_id || undefined,
+          season: ep?.season || undefined,
+          episode: ep?.episode_num || undefined,
+          type: ep?.media_type || undefined,
           title: projectStore.snapshot?.project.title_en || projectStore.snapshot?.project.title_ru || '',
         },
       },
@@ -127,15 +131,15 @@ async function importSelected(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="open" class="space-y-2.5 rounded-lg border border-amber/35 bg-[#10131A] p-3 text-xs">
+  <div v-if="open" class="space-y-2.5 rounded-lg border border-amber/35 bg-canvas p-3 text-xs">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-1.5 font-display font-semibold text-ink">
         <UserPlus class="h-3.5 w-3.5 text-amber" />
-        <span>Импорт персонажей (AniList · AniDB · Shikimori)</span>
+        <span>Импорт персонажей (AniList · AniDB · TVmaze · Wikidata)</span>
       </div>
       <div class="flex items-center gap-1.5">
         <button
-          v-if="currentEpisode?.mal_id || currentEpisode?.anidb_id"
+          v-if="currentEpisode?.mal_id || currentEpisode?.anidb_id || currentEpisode?.imdb_id"
           type="button"
           :disabled="loading"
           class="rounded border border-teal/40 bg-teal/15 px-2 py-0.5 text-[11px] font-medium text-teal hover:bg-teal/25"
@@ -206,6 +210,8 @@ async function importSelected(): Promise<void> {
             v-if="ch.avatar"
             :src="proxiedImageUrl(ch.avatar)"
             :alt="ch.name"
+            loading="lazy"
+            decoding="async"
             class="h-8 w-8 shrink-0 rounded object-cover"
           />
 

@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { apiClient, type CatalogItem, type OnlineVideoSource, type ProjectSnapshotDTO } from '../api/client';
+import { apiClient, type CatalogItem, type OnlineVideoSource, type ProjectSnapshotDTO, type SubtitleStyle } from '../api/client';
 import { useCatalogStore } from '../stores/catalog';
 import { useProjectStore } from '../stores/project';
 import { useRoomStore } from '../stores/room';
 import { useTransportStore } from '../stores/transport';
+import { buildClientASS } from '../utils/assClient';
+import {
+  normalizeSubtitleBgMode,
+  normalizeSubtitleBottomOffset,
+  normalizeSubtitleFontFamily,
+} from '../utils/studioConstants';
 
 function makeSnapshot(overrides: Partial<ProjectSnapshotDTO> = {}): ProjectSnapshotDTO {
   return {
@@ -403,5 +409,202 @@ describe('Catalog -> Studio player immediate transfer', () => {
     expect(projectStore.activeVideoKind).toBe('hls');
     expect(projectStore.activeVideoProxyRequired).toBe(false);
     expect(projectStore.tryNextCatalogVideoFallback()).toBeNull();
+  });
+
+  it('sends replace=true only when switching to a different title', async () => {
+    const projectStore = useProjectStore();
+    const catalogStore = useCatalogStore();
+
+    const sameTitleSnap = makeSnapshot({
+      project: {
+        id: 'proj-test',
+        slug: 'frieren',
+        folder_name: 'frieren_1234',
+        title_ru: 'Провожающая в последний путь Фрирен',
+        title_en: "Frieren: Beyond Journey's End",
+        fps_num: 24000,
+        fps_den: 1001,
+        duration_ms: 1440000,
+        created_at: 1000,
+        updated_at: 1000,
+      },
+      episode: {
+        id: 'ep-1',
+        project_id: 'proj-test',
+        mal_id: 52991,
+        anilibria_id: 0,
+        anidb_id: 0,
+        imdb_id: '',
+        media_type: 'anime',
+        season: 1,
+        episode_num: 1,
+        episode_title: 'Episode 1',
+        poster_url: '',
+      },
+    });
+    projectStore.applySnapshot(sameTitleSnap);
+
+    const replaceFlags: boolean[] = [];
+    vi.spyOn(apiClient, 'GET').mockImplementation((async (url: string) => {
+      if (url === '/api/catalog/details') {
+        return {
+          data: {
+            item: makeItem(),
+            characters: [{ id: 'ch-1', name: 'Frieren', role: 'Main', gender: 'female', aliases: [] }],
+            episodes: [{ number: 2, title: 'Ep 2', duration_sec: 1440 }],
+          },
+        };
+      }
+      if (url === '/api/catalog/videos') {
+        return { data: { sources: [makeSource()], statuses: [] } };
+      }
+      if (url === '/api/catalog/characters/search') {
+        return { data: { characters: [] } };
+      }
+      return { data: sameTitleSnap };
+    }) as unknown as typeof apiClient.GET);
+
+    vi.spyOn(apiClient, 'PATCH').mockResolvedValue({ data: sameTitleSnap } as never);
+    vi.spyOn(apiClient, 'POST').mockImplementation((async (url: string, opts?: { body?: { replace?: boolean } }) => {
+      if (url === '/api/projects/{id}/characters/batch') {
+        replaceFlags.push(Boolean(opts?.body?.replace));
+        return { data: { characters: [] } };
+      }
+      if (url === '/api/projects/{id}/media/attach-url') {
+        return {
+          data: {
+            id: 'm1',
+            project_id: 'proj-test',
+            kind: 'online_stream',
+            rel_path: 'https://anisub.watchflix.tech/ep1.mp4',
+            codec_info_json: '{}',
+            audio_track_index: 0,
+            duration_ms: 1440000,
+            sample_rate: 48000,
+            created_at: 2000,
+          },
+        };
+      }
+      return { error: { detail: 'no subs' } };
+    }) as unknown as typeof apiClient.POST);
+
+    // Same title (MAL ID 52991) -> replace: false
+    await catalogStore.openItemInStudio(makeItem(), { episodeNum: 2 });
+    // Different title (MAL ID 1) -> replace: true
+    await catalogStore.openItemInStudio(
+      makeItem({ id: 'shikimori:1', mal_id: 1, title_en: 'Cowboy Bebop', title_ru: 'Ковбой Бибоп' }),
+      { episodeNum: 1 }
+    );
+
+    expect(replaceFlags).toEqual([false, true]);
+  });
+
+  it('supports live previewSubtitleStyle override, style normalization, and actor color ASS export', () => {
+    const projectStore = useProjectStore();
+    projectStore.applySnapshot(makeSnapshot());
+
+    const baseStyle: SubtitleStyle = {
+      fontFamily: 'Manrope',
+      fontSize: 28,
+      fontWeight: 700,
+      textColor: '#FFFFFF',
+      letterSpacing: 0,
+      lineHeight: 1.25,
+      outlineEnabled: true,
+      outlineColor: '#000000',
+      outlineWidth: 2,
+      shadowEnabled: true,
+      shadowColor: '#000000',
+      shadowOpacity: 0.75,
+      shadowOffsetX: 0,
+      shadowOffsetY: 2,
+      shadowBlur: 4,
+      bgMode: 'none',
+      bgColor: '#000000',
+      bgOpacity: 0.65,
+      bgPaddingX: 12,
+      bgPaddingY: 6,
+      bgRadius: 6,
+      bgBlur: 0,
+      bottomOffset: 8,
+      maxWidthPercent: 86,
+      textAlign: 'center',
+      showSpeakerName: false,
+      speakerColorFromTrack: true,
+      textColorFromActor: false,
+      shadowColorFromActor: false,
+      showSecondaryLang: false,
+    };
+
+    projectStore.setPreviewSubtitleStyle({
+      ...baseStyle,
+      fontSize: 36,
+      bgMode: 'box',
+    });
+
+    expect(projectStore.activeSubtitleStyle?.fontSize).toBe(36);
+    expect(projectStore.snapshot?.subtitle_styles).toEqual([]);
+
+    expect(normalizeSubtitleBgMode('pill')).toBe('per-line');
+    expect(normalizeSubtitleBgMode('bar')).toBe('box');
+    expect(normalizeSubtitleFontFamily('Noto Sans')).toBe('Manrope');
+    expect(normalizeSubtitleBottomOffset(48)).toBe(12);
+    expect(normalizeSubtitleBottomOffset(15)).toBe(15);
+
+    const ass = buildClientASS(
+      'Demo',
+      [
+        {
+          id: 'cue-1',
+          project_id: 'proj-test',
+          character_id: 'ch-1',
+          start_ms: 1000,
+          end_ms: 3500,
+          text: 'Привет!',
+          secondary_text: 'Hello!',
+          status: 'pending',
+          active_take_id: '',
+          review_note: '',
+          sort_order: 0,
+          takes: [],
+        },
+      ],
+      [
+        {
+          id: 'ch-1',
+          project_id: 'proj-test',
+          actor_id: 'act-1',
+          name: 'Frieren',
+          role: 'Main',
+          gender: 'female',
+          color_hex: '#10B981',
+          note: '',
+          muted: false,
+          solo: false,
+          avatar_url: '',
+          aliases: [],
+        },
+      ],
+      {
+        ...baseStyle,
+        textColorFromActor: true,
+        showSecondaryLang: true,
+      },
+      [
+        {
+          id: 'act-1',
+          project_id: 'proj-test',
+          name: 'Актёр 1',
+          voice_type: 'Сопрано',
+          gender: 'female',
+          color_hex: '#FF0088',
+          device_latency_ms: 0,
+          discord_user_id: '',
+        },
+      ]
+    );
+
+    expect(ass).toContain('{\\c&H8800FF&}Привет!');
+    expect(ass).toContain('\\N{\\fs41\\c&HDDDDDD&}Hello!');
   });
 });

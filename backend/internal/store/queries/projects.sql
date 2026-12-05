@@ -24,8 +24,8 @@ SELECT * FROM episodes WHERE project_id = ? LIMIT 1;
 
 -- name: UpsertEpisode :one
 INSERT INTO episodes (
-    id, project_id, mal_id, imdb_id, anilibria_id, anidb_id, season, episode_num, episode_title, poster_url
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    id, project_id, mal_id, imdb_id, anilibria_id, anidb_id, season, episode_num, episode_title, poster_url, media_type
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(project_id) DO UPDATE SET
     mal_id = excluded.mal_id,
     imdb_id = excluded.imdb_id,
@@ -34,5 +34,6 @@ ON CONFLICT(project_id) DO UPDATE SET
     season = excluded.season,
     episode_num = excluded.episode_num,
     episode_title = excluded.episode_title,
-    poster_url = excluded.poster_url
+    poster_url = excluded.poster_url,
+    media_type = excluded.media_type
 RETURNING *;

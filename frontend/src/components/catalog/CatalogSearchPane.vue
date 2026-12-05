@@ -23,7 +23,6 @@ const emit = defineEmits<{
   (e: 'update:query', val: string): void;
   (e: 'update:mediaType', val: 'all' | 'anime' | 'series' | 'movie'): void;
   (e: 'search'): void;
-  (e: 'select', item: CatalogItem): void;
   (e: 'inspect', item: CatalogItem): void;
 }>();
 
@@ -33,6 +32,12 @@ const typeTabs: Array<{ id: 'all' | 'anime' | 'series' | 'movie'; label: string 
   { id: 'series', label: 'Сериалы' },
   { id: 'movie', label: 'Фильмы' },
 ];
+
+const typeBadgeMeta: Record<string, { label: string; cls: string }> = {
+  anime: { label: 'Аниме', cls: 'bg-amber/15 text-amber' },
+  series: { label: 'Сериал', cls: 'bg-teal/15 text-teal' },
+  movie: { label: 'Фильм', cls: 'bg-cobalt/15 text-cobalt' },
+};
 
 const brokenImages = ref<Set<string>>(new Set());
 
@@ -45,14 +50,15 @@ function markImgBroken(id: string): void {
 
 <template>
   <aside class="flex h-full min-h-0 flex-col border-r border-hairline bg-surface text-xs">
-    <div class="shrink-0 space-y-2 border-b border-hairline bg-[#111318] p-3">
+    <div class="shrink-0 space-y-2 border-b border-hairline bg-canvas p-3">
       <form class="flex gap-1.5" @submit.prevent="emit('search')">
         <div class="relative flex-1">
           <Search class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
           <input
             :value="props.query"
             type="text"
-            placeholder="Название (Cowboy Bebop, Фрирен...)"
+            aria-label="Поиск аниме, сериалов и фильмов"
+            placeholder="Аниме, сериал или фильм..."
             class="w-full rounded border border-hairline bg-elevated py-1.5 pr-2 pl-8 text-xs text-ink placeholder:text-ink-subtle"
             @input="emit('update:query', ($event.target as HTMLInputElement).value)"
           />
@@ -105,30 +111,29 @@ function markImgBroken(id: string): void {
     <div class="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
       <div v-if="props.loading && props.items.length === 0" class="flex items-center justify-center gap-2 py-12 text-ink-muted">
         <Loader2 class="h-4 w-4 animate-spin text-amber" />
-        <span>Опрос Shikimori, AniLibria, Jikan, YummyAnime, Cinemeta...</span>
+        <span>Поиск по Shikimori, AniLibria, Jikan, YummyAnime, Cinemeta...</span>
       </div>
 
-      <div
+      <button
         v-for="item in props.items"
         :key="item.id"
-        role="button"
-        tabindex="0"
-        title="Открыть в плеере студии"
+        type="button"
+        title="Открыть серии, потоки и персонажей"
         class="flex w-full cursor-pointer gap-2.5 rounded-lg border p-2 text-left transition-colors"
         :class="
           props.selectedId === item.id
             ? 'border-amber bg-amber/10'
             : 'border-hairline bg-elevated/70 hover:border-border-strong hover:bg-hover/60'
         "
-        @click="emit('select', item)"
-        @keydown.enter.prevent="emit('select', item)"
-        @keydown.space.prevent="emit('select', item)"
+        @click="emit('inspect', item)"
       >
         <div class="flex h-16 w-11 shrink-0 items-center justify-center overflow-hidden rounded bg-canvas">
           <img
             v-if="item.poster && !brokenImages.has(item.id)"
             :src="proxiedImageUrl(item.poster)"
-            :alt="item.title_en"
+            :alt="item.title_ru || item.title_en"
+            loading="lazy"
+            decoding="async"
             class="h-full w-full object-cover"
             @error="markImgBroken(item.id)"
           />
@@ -151,21 +156,18 @@ function markImgBroken(id: string): void {
           <p class="line-clamp-1 text-[11px] text-ink-muted">{{ item.title_en }}</p>
 
           <div class="mt-1.5 flex flex-wrap items-center gap-1 text-[9px] text-ink-subtle">
-            <span class="rounded bg-surface px-1 py-0.2 uppercase">{{ item.provider }}</span>
-            <span v-if="item.year">{{ item.year }}</span>
-            <span v-if="item.episodes_count">{{ item.episodes_count }} эп.</span>
-            <span v-if="item.anilibria_id" class="rounded bg-teal/15 px-1 text-teal">HLS</span>
-            <button
-              type="button"
-              title="Выбрать серию, поток или субтитры"
-              class="ml-auto rounded border border-hairline bg-surface px-1.5 py-0.5 text-[10px] text-ink-muted hover:border-amber/60 hover:text-amber"
-              @click.stop="emit('inspect', item)"
+            <span
+              class="rounded px-1 py-0.2 font-semibold"
+              :class="(typeBadgeMeta[item.type] || typeBadgeMeta.anime).cls"
             >
-              Серии
-            </button>
+              {{ (typeBadgeMeta[item.type] || typeBadgeMeta.anime).label }}
+            </span>
+            <span v-if="item.year" class="font-mono-tabular">{{ item.year }}</span>
+            <span v-if="item.episodes_count" class="font-mono-tabular">{{ item.episodes_count }} эп.</span>
+            <span v-if="item.anilibria_id" class="rounded bg-teal/15 px-1 text-teal">HLS</span>
           </div>
         </div>
-      </div>
+      </button>
 
       <div v-if="!props.loading && props.items.length === 0" class="py-12 text-center text-ink-muted">
         Введите название аниме, сериала или фильма для поиска онлайн.

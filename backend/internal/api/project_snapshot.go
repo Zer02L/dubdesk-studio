@@ -29,6 +29,7 @@ func (s *Server) loadProjectSnapshot(ctx context.Context, projectID string) (*Pr
 			EpisodeNum:   ep.EpisodeNum,
 			EpisodeTitle: ep.EpisodeTitle,
 			PosterURL:    ep.PosterUrl,
+			MediaType:    ep.MediaType,
 		}
 	}
 

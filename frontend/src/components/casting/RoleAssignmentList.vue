@@ -36,6 +36,7 @@ const showAddForm = ref(false);
 const showOnlineSearch = ref(false);
 const balancing = ref(false);
 const classifying = ref(false);
+const charFilter = ref<'all' | 'episode' | 'unassigned'>('all');
 
 const characters = computed(() => projectStore.snapshot?.characters || []);
 const actors = computed(() => projectStore.snapshot?.actors || []);
@@ -48,13 +49,41 @@ const cueCountByChar = computed(() => {
   return m;
 });
 
+const inEpisodeCount = computed(
+  () => characters.value.filter((ch) => (cueCountByChar.value.get(ch.id) || 0) > 0).length
+);
+const unassignedCharsCount = computed(
+  () => characters.value.filter((ch) => !ch.actor_id).length
+);
+
+const filteredCharacters = computed(() => {
+  const roleWeight = (role?: string) => (role === 'Main' ? 0 : role === 'Supporting' ? 1 : 2);
+  const sorted = [...characters.value].sort((a, b) => {
+    const aCues = cueCountByChar.value.get(a.id) || 0;
+    const bCues = cueCountByChar.value.get(b.id) || 0;
+    if ((aCues > 0) !== (bCues > 0)) return bCues > 0 ? 1 : -1;
+    if (aCues !== bCues) return bCues - aCues;
+    const rw = roleWeight(a.role) - roleWeight(b.role);
+    if (rw !== 0) return rw;
+    return a.name.localeCompare(b.name, 'ru');
+  });
+
+  if (charFilter.value === 'episode') {
+    return sorted.filter((ch) => (cueCountByChar.value.get(ch.id) || 0) > 0);
+  }
+  if (charFilter.value === 'unassigned') {
+    return sorted.filter((ch) => !ch.actor_id);
+  }
+  return sorted;
+});
+
 async function assignActor(charId: string, actorId: string): Promise<void> {
   if (!projectStore.projectId) return;
   await apiClient.PATCH('/api/characters/{charId}', {
     params: { path: { charId } },
     body: { actor_id: actorId },
   });
-  await projectStore.openProject(projectStore.projectId);
+  await projectStore.refreshProjectSnapshot();
 }
 
 async function setCharGender(charId: string, gender: string): Promise<void> {
@@ -63,7 +92,7 @@ async function setCharGender(charId: string, gender: string): Promise<void> {
     params: { path: { charId } },
     body: { gender },
   });
-  await projectStore.openProject(projectStore.projectId);
+  await projectStore.refreshProjectSnapshot();
 }
 
 async function toggleCharMute(charId: string, muted: boolean): Promise<void> {
@@ -72,7 +101,7 @@ async function toggleCharMute(charId: string, muted: boolean): Promise<void> {
     params: { path: { charId } },
     body: { muted },
   });
-  await projectStore.openProject(projectStore.projectId);
+  await projectStore.refreshProjectSnapshot();
 }
 
 async function createCharacter(): Promise<void> {
@@ -92,7 +121,7 @@ async function createCharacter(): Promise<void> {
   charName.value = '';
   charNote.value = '';
   showAddForm.value = false;
-  await projectStore.openProject(projectStore.projectId);
+  await projectStore.refreshProjectSnapshot();
   toastStore.success(`Персонаж «${name}» добавлен`);
 }
 
@@ -101,7 +130,7 @@ async function deleteCharacter(charId: string): Promise<void> {
   await apiClient.DELETE('/api/characters/{charId}', {
     params: { path: { charId } },
   });
-  await projectStore.openProject(projectStore.projectId);
+  await projectStore.refreshProjectSnapshot();
 }
 
 async function runAutoClassifyGenders(): Promise<void> {
@@ -129,7 +158,7 @@ async function runAutoBalance(reassignAll: boolean): Promise<void> {
     });
     if (data) {
       projectStore.workload = normalizeWorkload(data.workload);
-      await projectStore.openProject(projectStore.projectId);
+      await projectStore.refreshProjectSnapshot();
       toastStore.success(
         `Умный автоподбор: конфл. ${(data.workload.all_conflicts || []).length} (учитывает пол и паузы)`
       );
@@ -209,6 +238,43 @@ async function runAutoBalance(reassignAll: boolean): Promise<void> {
       @imported="showOnlineSearch = false"
     />
 
+    <!-- Hint banner if no actors exist yet -->
+    <div
+      v-if="actors.length === 0"
+      class="flex items-center gap-2 rounded-md border border-amber/35 bg-amber/10 px-2.5 py-2 text-[11px] text-amber"
+    >
+      <UserPlus class="h-3.5 w-3.5 shrink-0" />
+      <span>Добавьте хотя бы одного актёра справа, чтобы распределить роли вручную или через автоподбор.</span>
+    </div>
+
+    <!-- Filter pills -->
+    <div v-if="characters.length > 0" class="flex flex-wrap items-center gap-1 text-[10px]">
+      <button
+        type="button"
+        class="rounded border px-2 py-0.5 font-medium transition-colors"
+        :class="charFilter === 'all' ? 'border-amber/50 bg-amber/15 text-amber' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+        @click="charFilter = 'all'"
+      >
+        Все ({{ characters.length }})
+      </button>
+      <button
+        type="button"
+        class="rounded border px-2 py-0.5 font-medium transition-colors"
+        :class="charFilter === 'episode' ? 'border-amber/50 bg-amber/15 text-amber' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+        @click="charFilter = 'episode'"
+      >
+        В этой серии ({{ inEpisodeCount }})
+      </button>
+      <button
+        type="button"
+        class="rounded border px-2 py-0.5 font-medium transition-colors"
+        :class="charFilter === 'unassigned' ? 'border-amber/50 bg-amber/15 text-amber' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+        @click="charFilter = 'unassigned'"
+      >
+        Без актёра ({{ unassignedCharsCount }})
+      </button>
+    </div>
+
     <!-- Quick create role form -->
     <form
       v-if="showAddForm"
@@ -244,7 +310,7 @@ async function runAutoBalance(reassignAll: boolean): Promise<void> {
     <!-- Characters list -->
     <div class="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
       <div
-        v-for="ch in characters"
+        v-for="ch in filteredCharacters"
         :key="ch.id"
         class="flex flex-wrap items-center gap-2 rounded-md border border-hairline bg-elevated/80 px-2.5 py-2 transition-colors hover:border-border-strong"
       >
@@ -256,6 +322,8 @@ async function runAutoBalance(reassignAll: boolean): Promise<void> {
             v-if="ch.avatar_url"
             :src="proxiedImageUrl(ch.avatar_url)"
             :alt="ch.name"
+            loading="lazy"
+            decoding="async"
             class="h-full w-full object-cover"
           />
           <span v-else class="text-[10px] font-bold text-ink-muted">{{ ch.name.slice(0, 2).toUpperCase() }}</span>
@@ -304,16 +372,18 @@ async function runAutoBalance(reassignAll: boolean): Promise<void> {
         <button
           type="button"
           :title="ch.muted ? 'Включить реплики персонажа' : 'Приглушить персонажа'"
+          :aria-label="ch.muted ? `Включить реплики ${ch.name}` : `Приглушить ${ch.name}`"
           class="rounded border border-hairline bg-canvas p-1 text-ink-muted hover:text-ink"
           @click="toggleCharMute(ch.id, !ch.muted)"
         >
-          <VolumeX v-if="ch.muted" class="h-3.5 w-3.5 text-rose-400" />
+          <VolumeX v-if="ch.muted" class="h-3.5 w-3.5 text-record" />
           <Volume2 v-else class="h-3.5 w-3.5" />
         </button>
 
         <button
           type="button"
           title="Удалить персонажа"
+          :aria-label="`Удалить персонажа ${ch.name}`"
           class="rounded border border-hairline bg-canvas p-1 text-ink-subtle hover:border-record/50 hover:text-record"
           @click="deleteCharacter(ch.id)"
         >
@@ -321,8 +391,13 @@ async function runAutoBalance(reassignAll: boolean): Promise<void> {
         </button>
       </div>
 
-      <div v-if="characters.length === 0" class="rounded-lg border border-dashed border-hairline p-6 text-center text-ink-muted">
-        Список ролей пуст. Импортируйте субтитры или найдите персонажей через базу AniDB / AniList.
+      <div v-if="filteredCharacters.length === 0" class="rounded-lg border border-dashed border-hairline p-6 text-center text-ink-muted">
+        <template v-if="characters.length === 0">
+          Список ролей пуст. Выберите серию в каталоге, импортируйте субтитры или найдите персонажей через AniDB / AniList.
+        </template>
+        <template v-else>
+          Нет персонажей по выбранному фильтру.
+        </template>
       </div>
     </div>
   </div>

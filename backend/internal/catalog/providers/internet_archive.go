@@ -52,8 +52,8 @@ func flattenDocLang(v any) string {
 	}
 }
 
-// SearchInternetArchiveEpisodes searches archive.org for clean RAW, softsub MKV, and MP4 anime/series episodes.
-func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffprobePath string, coreTerms []string, cleanJa string, season, episode int, isAnime bool) []RankedVideoCandidate {
+// SearchInternetArchiveEpisodes searches archive.org for clean RAW, softsub MKV, and MP4 anime/series/movie sources.
+func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffprobePath string, coreTerms []string, cleanJa string, season, episode int, isAnime, isMovie bool) []RankedVideoCandidate {
 	if len(coreTerms) == 0 && len([]rune(cleanJa)) < 2 {
 		return nil
 	}
@@ -67,21 +67,25 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 
 	var iaQueries []string
 	if titleExpr != "" {
-		iaQueries = append(iaQueries, fmt.Sprintf(
-			`mediatype:movies %s AND (%s) AND (title:"%s" OR title:"%d" OR title:"E%s" OR title:"S0%dE%s" OR title:"Episode %d")`,
-			noYT, titleExpr, padded, episode, padded, season, padded, episode,
-		))
-		if isAnime {
-			iaQueries = append(iaQueries, fmt.Sprintf(
-				`mediatype:movies %s AND (%s) AND (raw OR raws OR "ohys-raws" OR "leopard-raws" OR "nc-raws" OR subsplease OR "erai-raws" OR toonshub OR judas OR ember OR asw OR bdrip OR "web-dl" OR mkv OR "no sub" OR "dual audio" OR 1080p)`,
-				noYT, titleExpr,
-			))
-			iaQueries = append(iaQueries, fmt.Sprintf(
-				`mediatype:movies %s AND (%s) AND ("rus sub" OR "ru sub" OR "рус суб" OR "eng sub" OR sub OR subbed OR language:jpn)`,
-				noYT, titleExpr,
-			))
-		} else {
+		if isMovie {
 			iaQueries = append(iaQueries, fmt.Sprintf(`mediatype:movies %s AND (%s)`, noYT, titleExpr))
+		} else {
+			iaQueries = append(iaQueries, fmt.Sprintf(
+				`mediatype:movies %s AND (%s) AND (title:"%s" OR title:"%d" OR title:"E%s" OR title:"S0%dE%s" OR title:"Episode %d")`,
+				noYT, titleExpr, padded, episode, padded, season, padded, episode,
+			))
+			if isAnime {
+				iaQueries = append(iaQueries, fmt.Sprintf(
+					`mediatype:movies %s AND (%s) AND (raw OR raws OR "ohys-raws" OR "leopard-raws" OR "nc-raws" OR subsplease OR "erai-raws" OR toonshub OR judas OR ember OR asw OR bdrip OR "web-dl" OR mkv OR "no sub" OR "dual audio" OR 1080p)`,
+					noYT, titleExpr,
+				))
+				iaQueries = append(iaQueries, fmt.Sprintf(
+					`mediatype:movies %s AND (%s) AND ("rus sub" OR "ru sub" OR "рус суб" OR "eng sub" OR sub OR subbed OR language:jpn)`,
+					noYT, titleExpr,
+				))
+			} else {
+				iaQueries = append(iaQueries, fmt.Sprintf(`mediatype:movies %s AND (%s)`, noYT, titleExpr))
+			}
 		}
 	}
 	if isAnime && len([]rune(cleanJa)) >= 2 {
@@ -139,7 +143,7 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 		if !isPack && reOtherLangSub.MatchString(docTitle) {
 			continue
 		}
-		if isAnime && !isPack && HasForeignDubMarker(docTitle) {
+		if !isPack && HasForeignDubMarker(docTitle) {
 			continue
 		}
 		matchesJa := cleanJa != "" && strings.Contains(doc.Title, cleanJa)
@@ -155,13 +159,21 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 				maxSim = max(maxSim, catalog.ComputeTitleSimilarity(t, candTitle))
 			}
 		}
-		if maxSim < 0.35 {
+		minSim := 0.35
+		if isMovie {
+			minSim = 0.55
+		}
+		if maxSim < minSim {
 			continue
 		}
 		subPreview := ClassifyVideoSubtitles(nil, "", docTitle, isPack, false)
+		docEpScore := ScoreEpisodeFilename(docTitle, episode)
+		if isMovie {
+			docEpScore = 85
+		}
 		filtered = append(filtered, rankedDoc{
 			doc:        doc,
-			docEpScore: ScoreEpisodeFilename(docTitle, episode),
+			docEpScore: docEpScore,
 			subTier:    subPreview.TierRank,
 		})
 	}
@@ -248,7 +260,7 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 			if !isMkv && reOtherLangSub.MatchString(f.Name) {
 				continue
 			}
-			if isAnime && !isMkv && HasForeignDubMarker(f.Name) {
+			if !isMkv && HasForeignDubMarker(f.Name) {
 				continue
 			}
 			playable = append(playable, f)
@@ -268,16 +280,23 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 			_, hasMkvSibling := mkvStems[stem]
 			isCleanDeriv := !isMkv && (strings.HasSuffix(lower, ".ia.mp4") || strings.HasSuffix(lower, ".mp4")) && hasMkvSibling
 
-			fileEpScore := ScoreEpisodeFilename(f.Name, episode)
-			strippedLower := reHashTag.ReplaceAllString(lower, " ")
-			strippedLower = reTechTokens.ReplaceAllString(strippedLower, " ")
-			hasOtherEpNum := fileEpScore == 0 && reOtherEpGuess.MatchString(strippedLower)
 			durF, _ := strconv.ParseFloat(f.Length, 64)
+			sz, _ := strconv.ParseInt(f.Size, 10, 64)
 			effScore := 0
-			if fileEpScore >= 70 {
-				effScore = fileEpScore
-			} else if !hasOtherEpNum && mf.docEpScore >= 80 && len(playable) <= 4 && (durF == 0 || durF >= 600) {
-				effScore = 75
+			if isMovie {
+				if durF >= 2400 || (durF == 0 && sz >= 150_000_000) {
+					effScore = 85
+				}
+			} else {
+				fileEpScore := ScoreEpisodeFilename(f.Name, episode)
+				strippedLower := reHashTag.ReplaceAllString(lower, " ")
+				strippedLower = reTechTokens.ReplaceAllString(strippedLower, " ")
+				hasOtherEpNum := fileEpScore == 0 && reOtherEpGuess.MatchString(strippedLower)
+				if fileEpScore >= 70 {
+					effScore = fileEpScore
+				} else if !hasOtherEpNum && mf.docEpScore >= 80 && len(playable) <= 4 && (durF == 0 || durF >= 600) {
+					effScore = 75
+				}
 			}
 			if effScore < 70 {
 				continue

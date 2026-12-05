@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
   Check,
   Plus,
@@ -10,7 +10,12 @@ import {
 import { apiClient, normalizeSnapshot, uploadSubtitlesMultipart, type SubtitleStyle } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
-import { SUBTITLE_FONTS } from '../utils/studioConstants';
+import {
+  SUBTITLE_FONTS,
+  normalizeSubtitleBgMode,
+  normalizeSubtitleBottomOffset,
+  normalizeSubtitleFontFamily,
+} from '../utils/studioConstants';
 
 interface ProbeSubStream {
   index: number;
@@ -48,19 +53,75 @@ const embeddedSubStreams = computed<ProbeSubStream[]>(() => {
 });
 
 const draft = ref<SubtitleStyle | null>(null);
+let syncingFromRecord = false;
+let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function normalizeDraftStyle(src: SubtitleStyle): SubtitleStyle {
+  return {
+    ...src,
+    fontFamily: normalizeSubtitleFontFamily(src.fontFamily),
+    bgMode: normalizeSubtitleBgMode(src.bgMode),
+    bottomOffset: normalizeSubtitleBottomOffset(src.bottomOffset),
+    textColorFromActor: Boolean(src.textColorFromActor),
+    shadowColorFromActor: Boolean(src.shadowColorFromActor),
+    outlineEnabled: src.outlineEnabled !== false,
+    shadowEnabled: src.shadowEnabled !== false,
+    speakerColorFromTrack: src.speakerColorFromTrack !== false,
+  };
+}
 
 watch(
   activeRecord,
   (rec) => {
-    if (rec) {
-      draft.value = {
-        ...rec.style,
-        textColorFromActor: Boolean(rec.style.textColorFromActor),
-        shadowColorFromActor: Boolean(rec.style.shadowColorFromActor),
-      };
-    }
+    if (!rec) return;
+    syncingFromRecord = true;
+    draft.value = normalizeDraftStyle(rec.style);
+    queueMicrotask(() => {
+      syncingFromRecord = false;
+    });
   },
   { immediate: true }
+);
+
+async function persistDraftStyle(showToast: boolean): Promise<void> {
+  if (!activeRecord.value || !draft.value || !projectStore.projectId) return;
+  savingStyle.value = true;
+  try {
+    const { data, error } = await apiClient.PATCH('/api/subtitle-styles/{styleId}', {
+      params: { path: { styleId: activeRecord.value.id } },
+      body: {
+        name: activeRecord.value.name,
+        style: draft.value,
+      },
+    });
+    if (error || !data) {
+      if (showToast) toastStore.error('Не удалось сохранить стиль субтитров');
+      return;
+    }
+    projectStore.updateSubtitleStyleLocal(data);
+    projectStore.setPreviewSubtitleStyle(null);
+    if (showToast) {
+      toastStore.success('Стиль субтитров сохранён');
+    }
+  } finally {
+    savingStyle.value = false;
+  }
+}
+
+watch(
+  draft,
+  (val) => {
+    if (syncingFromRecord || !val) return;
+    projectStore.setPreviewSubtitleStyle(val);
+    if (autoSaveTimer !== null) {
+      clearTimeout(autoSaveTimer);
+    }
+    autoSaveTimer = setTimeout(() => {
+      autoSaveTimer = null;
+      void persistDraftStyle(false);
+    }, 500);
+  },
+  { deep: true }
 );
 
 async function importSubtitleFile(file: File): Promise<void> {
@@ -110,28 +171,22 @@ async function extractMkvSubtitles(streamIndex: number): Promise<void> {
 
 async function activatePreset(styleId: string): Promise<void> {
   if (!projectStore.projectId) return;
+  if (autoSaveTimer !== null) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
   await apiClient.PUT('/api/projects/{id}/subtitle-styles/{styleId}/activate', {
     params: { path: { id: projectStore.projectId, styleId } },
   });
-  await projectStore.openProject(projectStore.projectId);
+  projectStore.activateSubtitleStyleLocal(styleId);
 }
 
 async function saveStyle(): Promise<void> {
-  if (!activeRecord.value || !draft.value || !projectStore.projectId) return;
-  savingStyle.value = true;
-  try {
-    await apiClient.PATCH('/api/subtitle-styles/{styleId}', {
-      params: { path: { styleId: activeRecord.value.id } },
-      body: {
-        name: activeRecord.value.name,
-        style: draft.value,
-      },
-    });
-    await projectStore.openProject(projectStore.projectId);
-    toastStore.success('Стиль субтитров применён в монитор и экспорт');
-  } finally {
-    savingStyle.value = false;
+  if (autoSaveTimer !== null) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
   }
+  await persistDraftStyle(true);
 }
 
 async function saveAsCustomPreset(): Promise<void> {
@@ -148,7 +203,8 @@ async function saveAsCustomPreset(): Promise<void> {
       },
     });
     newPresetName.value = '';
-    await projectStore.openProject(projectStore.projectId);
+    projectStore.setPreviewSubtitleStyle(null);
+    await projectStore.refreshProjectSnapshot();
     toastStore.success(`Пресет «${name}» сохранён`);
   } finally {
     creatingPreset.value = false;
@@ -158,14 +214,20 @@ async function saveAsCustomPreset(): Promise<void> {
 async function removePreset(styleId: string): Promise<void> {
   try {
     await projectStore.deleteSubtitleStyle(styleId);
-    if (projectStore.projectId) {
-      await projectStore.openProject(projectStore.projectId);
-    }
+    await projectStore.refreshProjectSnapshot();
     toastStore.info('Пресет удалён');
   } catch (err) {
     toastStore.error(err instanceof Error ? err.message : 'Нельзя удалить пресет');
   }
 }
+
+onBeforeUnmount(() => {
+  if (autoSaveTimer !== null) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+    void persistDraftStyle(false);
+  }
+});
 </script>
 
 <template>
@@ -228,7 +290,10 @@ async function removePreset(styleId: string): Promise<void> {
 
     <!-- Style Presets -->
     <div class="space-y-1.5">
-      <div class="text-[11px] font-medium text-ink-muted">Пресеты стиля титров</div>
+      <div class="flex items-center justify-between text-[11px] font-medium text-ink-muted">
+        <span>Пресеты стиля титров</span>
+        <span class="text-[10px] text-teal">Живой предпросмотр</span>
+      </div>
       <div class="grid grid-cols-2 gap-1.5">
         <div
           v-for="st in projectStore.snapshot?.subtitle_styles || []"
@@ -247,6 +312,7 @@ async function removePreset(styleId: string): Promise<void> {
           <button
             v-if="!st.is_builtin"
             type="button"
+            aria-label="Удалить пресет"
             title="Удалить пресет"
             class="ml-1 text-ink-subtle hover:text-record"
             @click="removePreset(st.id)"
@@ -263,6 +329,7 @@ async function removePreset(styleId: string): Promise<void> {
         <label class="mb-1 block text-[11px] text-ink-muted">Шрифт титров</label>
         <select
           v-model="draft.fontFamily"
+          aria-label="Шрифт титров"
           class="w-full rounded border border-hairline bg-elevated px-2 py-1.5 text-xs text-ink"
         >
           <option v-for="f in SUBTITLE_FONTS" :key="f.id" :value="f.id">{{ f.label }}</option>
@@ -271,12 +338,12 @@ async function removePreset(styleId: string): Promise<void> {
 
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="mb-1 block text-[11px] text-ink-muted">Размер ({{ draft.fontSize }} px)</label>
+          <label class="mb-1 block font-mono-tabular text-[11px] text-ink-muted">Размер ({{ draft.fontSize }} px)</label>
           <input
             v-model.number="draft.fontSize"
             type="range"
-            min="18"
-            max="84"
+            min="16"
+            max="64"
             class="studio-slider w-full"
           />
         </div>
@@ -284,9 +351,11 @@ async function removePreset(styleId: string): Promise<void> {
           <label class="mb-1 block text-[11px] text-ink-muted">Жирность</label>
           <select
             v-model.number="draft.fontWeight"
+            aria-label="Жирность"
             class="w-full rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink"
           >
             <option :value="400">Обычный (400)</option>
+            <option :value="500">Средний (500)</option>
             <option :value="600">Полужирный (600)</option>
             <option :value="700">Жирный (700)</option>
             <option :value="800">Сверхжирный (800)</option>
@@ -294,12 +363,13 @@ async function removePreset(styleId: string): Promise<void> {
         </div>
       </div>
 
-      <!-- Colors + TextColorFromActor / ShadowColorFromActor -->
-      <div class="grid grid-cols-3 gap-2">
+      <!-- Colors -->
+      <div class="grid grid-cols-4 gap-1.5">
         <div>
           <span class="mb-1 block text-[10px] text-ink-muted">Текст</span>
           <input
             v-model="draft.textColor"
+            aria-label="Цвет текста"
             type="color"
             class="h-7 w-full cursor-pointer rounded border border-hairline bg-canvas p-0.5"
           />
@@ -308,6 +378,7 @@ async function removePreset(styleId: string): Promise<void> {
           <span class="mb-1 block text-[10px] text-ink-muted">Обводка</span>
           <input
             v-model="draft.outlineColor"
+            aria-label="Цвет обводки"
             type="color"
             class="h-7 w-full cursor-pointer rounded border border-hairline bg-canvas p-0.5"
           />
@@ -316,13 +387,23 @@ async function removePreset(styleId: string): Promise<void> {
           <span class="mb-1 block text-[10px] text-ink-muted">Тень</span>
           <input
             v-model="draft.shadowColor"
+            aria-label="Цвет тени"
+            type="color"
+            class="h-7 w-full cursor-pointer rounded border border-hairline bg-canvas p-0.5"
+          />
+        </div>
+        <div>
+          <span class="mb-1 block text-[10px] text-ink-muted">Фон</span>
+          <input
+            v-model="draft.bgColor"
+            aria-label="Цвет фона"
             type="color"
             class="h-7 w-full cursor-pointer rounded border border-hairline bg-canvas p-0.5"
           />
         </div>
       </div>
 
-      <div class="space-y-1.5 rounded border border-hairline bg-[#111318] p-2">
+      <div class="space-y-1.5 rounded border border-hairline bg-canvas p-2">
         <label class="flex cursor-pointer items-center justify-between text-[11px] text-ink">
           <span>Цвет текста от актёра / роли</span>
           <input v-model="draft.textColorFromActor" type="checkbox" class="accent-amber" />
@@ -336,42 +417,62 @@ async function removePreset(styleId: string): Promise<void> {
           <input v-model="draft.showSpeakerName" type="checkbox" class="accent-amber" />
         </label>
         <label class="flex cursor-pointer items-center justify-between text-[11px] text-ink">
-          <span>Показывать 2-й язык</span>
+          <span>Цвет имени от персонажа</span>
+          <input v-model="draft.speakerColorFromTrack" type="checkbox" class="accent-amber" />
+        </label>
+        <label class="flex cursor-pointer items-center justify-between text-[11px] text-ink">
+          <span>Показывать 2-й язык (оригинал)</span>
           <input v-model="draft.showSecondaryLang" type="checkbox" class="accent-amber" />
         </label>
+        <div class="grid grid-cols-2 gap-2 border-t border-hairline/70 pt-1.5">
+          <label class="flex cursor-pointer items-center justify-between text-[11px] text-ink">
+            <span>Обводка</span>
+            <input v-model="draft.outlineEnabled" type="checkbox" class="accent-amber" />
+          </label>
+          <label class="flex cursor-pointer items-center justify-between text-[11px] text-ink">
+            <span>Тень</span>
+            <input v-model="draft.shadowEnabled" type="checkbox" class="accent-amber" />
+          </label>
+        </div>
       </div>
 
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="mb-1 block text-[10px] text-ink-muted">Обводка: {{ draft.outlineWidth }}</label>
+          <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted">Толщина обводки: {{ draft.outlineWidth }}</label>
           <input v-model.number="draft.outlineWidth" type="range" min="0" max="6" step="0.5" class="studio-slider w-full" />
         </div>
         <div>
-          <label class="mb-1 block text-[10px] text-ink-muted">Смещение тени Y: {{ draft.shadowOffsetY }}</label>
+          <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted">Смещение тени Y: {{ draft.shadowOffsetY }}</label>
           <input v-model.number="draft.shadowOffsetY" type="range" min="0" max="8" step="0.5" class="studio-slider w-full" />
         </div>
       </div>
 
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="mb-1 block text-[10px] text-ink-muted">Отступ снизу: {{ draft.bottomOffset }}px</label>
-          <input v-model.number="draft.bottomOffset" type="range" min="10" max="160" step="2" class="studio-slider w-full" />
+          <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted">Отступ снизу: {{ draft.bottomOffset }}%</label>
+          <input v-model.number="draft.bottomOffset" type="range" min="2" max="35" step="1" class="studio-slider w-full" />
         </div>
         <div>
-          <label class="mb-1 block text-[10px] text-ink-muted">
-            Фон: {{ draft.bgMode !== 'none' ? `${Math.round(draft.bgOpacity * 100)}%` : 'выкл' }}
-          </label>
-          <div class="flex items-center gap-1.5">
-            <select
-              v-model="draft.bgMode"
-              class="rounded border border-hairline bg-elevated px-1 py-0.5 text-[10px] text-ink"
-            >
-              <option value="pill">Pill</option>
-              <option value="bar">Bar</option>
-              <option value="none">Выкл</option>
-            </select>
-            <input v-model.number="draft.bgOpacity" type="range" min="0" max="1" step="0.05" class="studio-slider flex-1" />
-          </div>
+          <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted">Ширина блока: {{ draft.maxWidthPercent }}%</label>
+          <input v-model.number="draft.maxWidthPercent" type="range" min="45" max="100" step="1" class="studio-slider w-full" />
+        </div>
+      </div>
+
+      <div>
+        <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted">
+          Подложка: {{ draft.bgMode !== 'none' ? `${Math.round(draft.bgOpacity * 100)}%` : 'выкл' }}
+        </label>
+        <div class="flex items-center gap-1.5">
+          <select
+            v-model="draft.bgMode"
+            aria-label="Режим подложки"
+            class="rounded border border-hairline bg-elevated px-2 py-1 text-[10px] text-ink"
+          >
+            <option value="none">Выкл</option>
+            <option value="per-line">Подложка строк</option>
+            <option value="box">Сплошная плашка</option>
+          </select>
+          <input v-model.number="draft.bgOpacity" type="range" min="0" max="1" step="0.05" class="studio-slider flex-1" />
         </div>
       </div>
 
@@ -402,7 +503,7 @@ async function removePreset(styleId: string): Promise<void> {
         class="w-full rounded bg-amber py-1.5 text-xs font-bold text-canvas hover:bg-amber/90 disabled:opacity-50"
         @click="saveStyle"
       >
-        {{ savingStyle ? 'Применение...' : 'Применить стиль' }}
+        {{ savingStyle ? 'Сохранение...' : 'Сохранить стиль' }}
       </button>
 
       <!-- Save as custom preset -->

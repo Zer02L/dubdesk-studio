@@ -582,3 +582,100 @@ func TestMediaUploadStreaming(t *testing.T) {
 		t.Fatalf("streamed upload mismatch: status=%d len=%d (want %d)", streamRes.StatusCode, len(gotBytes), len(payload))
 	}
 }
+
+func TestBatchCharactersReplaceAndAliasSpeakerBinding(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Create project.
+	cRes, err := http.Post(ts.URL+"/api/projects", "application/json", strings.NewReader(`{"title_ru":"Ковбой Бибоп","title_en":"Cowboy Bebop"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap api.ProjectSnapshotDTO
+	if err := json.NewDecoder(cRes.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	_ = cRes.Body.Close()
+	pid := snap.Project.ID
+
+	// 2. Add actor and initial character.
+	actRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/actors", "application/json", strings.NewReader(`{"name":"Актёр 1","gender":"male"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var act api.ActorDTO
+	_ = json.NewDecoder(actRes.Body).Decode(&act)
+	_ = actRes.Body.Close()
+	if act.ID == "" {
+		t.Fatal("expected created actor ID")
+	}
+
+	oldCharRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/characters", "application/json", strings.NewReader(`{"name":"Old Char"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = oldCharRes.Body.Close()
+
+	// 3. Batch create with replace=true must delete Old Char while keeping actors and inferring gender.
+	batchBody := `{"replace":true,"characters":[{"name":"Спайк Шпигель","role":"Main","aliases":["Spike Spiegel"],"note":"Bounty hunter (he)"}]}`
+	batchRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/characters/batch", "application/json", strings.NewReader(batchBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var batchOut struct {
+		Characters []api.CharacterDTO `json:"characters"`
+	}
+	if err := json.NewDecoder(batchRes.Body).Decode(&batchOut); err != nil {
+		t.Fatal(err)
+	}
+	_ = batchRes.Body.Close()
+	if batchRes.StatusCode != http.StatusOK || len(batchOut.Characters) != 1 {
+		t.Fatalf("expected 1 replaced character, status=%d out=%+v", batchRes.StatusCode, batchOut)
+	}
+	spike := batchOut.Characters[0]
+	if spike.Name != "Спайк Шпигель" || spike.Gender != "male" {
+		t.Fatalf("expected Спайк Шпигель with inferred gender=male, got %+v", spike)
+	}
+
+	// Verify actors preserved & Old Char removed in snapshot.
+	snapRes, err := http.Get(ts.URL + "/api/projects/" + pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updated api.ProjectSnapshotDTO
+	_ = json.NewDecoder(snapRes.Body).Decode(&updated)
+	_ = snapRes.Body.Close()
+	if len(updated.Actors) != 1 || updated.Actors[0].ID != act.ID {
+		t.Fatalf("expected actor %s to be preserved, got %+v", act.ID, updated.Actors)
+	}
+	if len(updated.Characters) != 1 || updated.Characters[0].ID != spike.ID {
+		t.Fatalf("expected Old Char to be replaced by Spike, got %+v", updated.Characters)
+	}
+
+	// 4. Import SRT with both unambiguous first-name ("Spike:") and full alias ("Spike Spiegel:").
+	srtPayload := "1\n00:00:01,000 --> 00:00:03,000\nSpike: Поехали!\n\n2\n00:00:04,000 --> 00:00:06,000\nSpike Spiegel: Я дома.\n"
+	subRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/subtitles/import", "text/plain; charset=utf-8", strings.NewReader(srtPayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subOut struct {
+		Count    int                    `json:"count"`
+		Snapshot api.ProjectSnapshotDTO `json:"snapshot"`
+	}
+	if err := json.NewDecoder(subRes.Body).Decode(&subOut); err != nil {
+		t.Fatal(err)
+	}
+	_ = subRes.Body.Close()
+	if subRes.StatusCode != http.StatusOK || subOut.Count != 2 || len(subOut.Snapshot.Cues) != 2 {
+		t.Fatalf("expected 2 imported cues, status=%d out=%+v", subRes.StatusCode, subOut)
+	}
+	for i, cue := range subOut.Snapshot.Cues {
+		if cue.CharacterID != spike.ID {
+			t.Fatalf("cue[%d] character_id = %q, want %q (Spike Spiegel)", i, cue.CharacterID, spike.ID)
+		}
+	}
+}

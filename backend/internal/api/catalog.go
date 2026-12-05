@@ -67,6 +67,7 @@ func (s *Server) registerCatalogRoutes() {
 		TitleEn        string `query:"title_en"`
 		TitleRu        string `query:"title_ru"`
 		IMDbID         string `query:"imdb_id"`
+		Type           string `query:"type"`
 		MALID          int64  `query:"mal_id"`
 		AniLibriaID    int64  `query:"anilibria_id"`
 		Season         int    `query:"season"`
@@ -92,6 +93,7 @@ func (s *Server) registerCatalogRoutes() {
 			TitleEn:        in.TitleEn,
 			TitleRu:        in.TitleRu,
 			IMDbID:         in.IMDbID,
+			Type:           in.Type,
 			MALID:          in.MALID,
 			AniLibriaID:    in.AniLibriaID,
 			Season:         in.Season,
@@ -182,6 +184,10 @@ func (s *Server) registerCatalogRoutes() {
 		Query   string `query:"q"`
 		MALID   int64  `query:"mal_id"`
 		AniDBID int64  `query:"anidb_id"`
+		IMDbID  string `query:"imdb_id"`
+		Season  int    `query:"season"`
+		Episode int    `query:"episode"`
+		Type    string `query:"type"`
 		Title   string `query:"title"`
 		Source  string `query:"source"`
 	}
@@ -192,7 +198,7 @@ func (s *Server) registerCatalogRoutes() {
 		OperationID: "search-catalog-characters",
 		Method:      http.MethodGet,
 		Path:        "/api/catalog/characters/search",
-		Summary:     "Search online characters across AniDB, AniList, and Shikimori",
+		Summary:     "Search online characters across AniDB, AniList, Shikimori, TVmaze, and Wikidata",
 		Tags:        []string{"Catalog"},
 	}, func(ctx context.Context, in *CharSearchIn) (*CharSearchOut, error) {
 		if s.deps.Catalog == nil {
@@ -202,6 +208,10 @@ func (s *Server) registerCatalogRoutes() {
 			Query:   in.Query,
 			MALID:   in.MALID,
 			AniDBID: in.AniDBID,
+			IMDbID:  in.IMDbID,
+			Season:  in.Season,
+			Episode: in.Episode,
+			Type:    in.Type,
 			Title:   in.Title,
 			Source:  in.Source,
 		})

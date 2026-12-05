@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/casting"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store/sqlc"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/subtitles"
@@ -155,10 +156,35 @@ func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, 
 		if err := q.DeleteCuesByProject(ctx, proj.ID); err != nil {
 			return err
 		}
-		charByLowerName := make(map[string]sqlc.Character, len(existingChars))
+		charByKey := make(map[string]sqlc.Character, len(existingChars)*4)
+		firstNameCand := make(map[string]sqlc.Character)
+		firstNameAmbiguous := make(map[string]bool)
+		registerCharKeys := func(ch sqlc.Character, aliases []string) {
+			names := append([]string{ch.Name}, aliases...)
+			for _, raw := range names {
+				lower := strings.ToLower(strings.TrimSpace(raw))
+				if lower == "" {
+					continue
+				}
+				charByKey[lower] = ch
+				if norm := catalog.NormalizeCharNameKey(raw); norm != "" {
+					charByKey[norm] = ch
+				}
+				fields := strings.Fields(lower)
+				if len(fields) > 0 && len([]rune(fields[0])) >= 3 {
+					tok := fields[0]
+					if prev, ok := firstNameCand[tok]; ok && prev.ID != ch.ID {
+						firstNameAmbiguous[tok] = true
+					} else if !firstNameAmbiguous[tok] {
+						firstNameCand[tok] = ch
+					}
+				}
+			}
+		}
+
 		var mainPool []sqlc.Character
 		for _, ch := range existingChars {
-			charByLowerName[strings.ToLower(strings.TrimSpace(ch.Name))] = ch
+			registerCharKeys(ch, decodeAliasesJSON(ch.AliasesJson))
 			mainPool = append(mainPool, ch)
 		}
 
@@ -180,21 +206,29 @@ func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, 
 				if err != nil {
 					return err
 				}
-				charByLowerName[strings.ToLower(ch.Name)] = ch
+				registerCharKeys(ch, nil)
 				mainPool = append(mainPool, ch)
 			}
 		}
 
+		uniqueCharCount := len(mainPool)
 		autoIdx := 0
 		maxEndMs := proj.DurationMs
 		for i, c := range parsed.Cues {
 			var charID string
 			if c.Speaker != "" {
 				key := strings.ToLower(strings.TrimSpace(c.Speaker))
-				ch, ok := charByLowerName[key]
+				normKey := catalog.NormalizeCharNameKey(c.Speaker)
+				ch, ok := charByKey[key]
+				if !ok && normKey != "" {
+					ch, ok = charByKey[normKey]
+				}
+				if !ok && !firstNameAmbiguous[key] {
+					ch, ok = firstNameCand[key]
+				}
 				if !ok {
 					role := "Supporting"
-					if len(charByLowerName) < 4 {
+					if uniqueCharCount < 4 {
 						role = "Main"
 					}
 					ch, err = q.CreateCharacter(ctx, sqlc.CreateCharacterParams{
@@ -203,13 +237,14 @@ func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, 
 						Name:        c.Speaker,
 						Role:        role,
 						Gender:      casting.InferCharacterGender(casting.Character{Name: c.Speaker}, nil),
-						ColorHex:    studioPalette[len(charByLowerName)%len(studioPalette)],
+						ColorHex:    studioPalette[uniqueCharCount%len(studioPalette)],
 						AliasesJson: "[]",
 					})
 					if err != nil {
 						return err
 					}
-					charByLowerName[key] = ch
+					uniqueCharCount++
+					registerCharKeys(ch, nil)
 				}
 				charID = ch.ID
 			} else {

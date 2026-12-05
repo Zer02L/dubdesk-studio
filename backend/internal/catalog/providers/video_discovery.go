@@ -51,8 +51,9 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 	titleJa := ""
 	season := max(1, q.Season)
 	episode := max(1, q.Episode)
-	isAnime := q.Type == "anime" || q.MALID > 0 || q.AniLibriaID > 0 || titleEn != "" || titleRu != ""
 	isMovie := q.Type == "movie"
+	isSeries := q.Type == "series"
+	isAnime := q.Type == "anime" || q.MALID > 0 || q.AniLibriaID > 0 || (!isMovie && !isSeries && q.IMDbID == "")
 
 	cleanEn := strings.Join(strings.Fields(reTitleCleanPunct.ReplaceAllString(titleEn, " ")), " ")
 	shortEn := cleanEn
@@ -87,7 +88,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 	runs := make([]providerRun, 0, 8)
 
 	// 0. AniLibria direct HLS (reference RU dub + clean HLS streams)
-	if !q.OriginalOnly && (q.AniLibriaID > 0 || titleRu != "" || titleEn != "") {
+	if !q.OriginalOnly && isAnime && (q.AniLibriaID > 0 || titleRu != "" || titleEn != "") {
 		runs = append(runs, providerRun{
 			name: "anilibria",
 			fn: func(pctx context.Context) []RankedVideoCandidate {
@@ -153,7 +154,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 	}
 
 	// 1. AniSub.tv — Clean RAW H.264 / HLS + synced VTT
-	if isAnime || isMovie {
+	if isAnime {
 		runs = append(runs, providerRun{
 			name: "anisubtv",
 			fn: func(pctx context.Context) []RankedVideoCandidate {
@@ -198,7 +199,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 						Codec:           codec,
 						ExactMatch:      true,
 						IsOriginalAudio: true,
-						HasSubtitles:    subURL != "",
+						HasSubtitles:    false,
 						ProxyRequired:   true,
 					},
 				}}
@@ -211,7 +212,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 		runs = append(runs, providerRun{
 			name: "internet_archive",
 			fn: func(pctx context.Context) []RankedVideoCandidate {
-				return SearchInternetArchiveEpisodes(pctx, v.Client, v.FFprobePath, coreTerms, cleanJa, season, episode, isAnime)
+				return SearchInternetArchiveEpisodes(pctx, v.Client, v.FFprobePath, coreTerms, cleanJa, season, episode, isAnime, isMovie)
 			},
 		})
 	}
@@ -260,7 +261,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 								ExactMatch:      true,
 								IsOriginalAudio: true,
 								HasSubtitles:    true,
-								ProxyRequired:   item.Kind == "mp4",
+								ProxyRequired:   true,
 							},
 						})
 					}
@@ -282,7 +283,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 	}
 
 	// 6. YummyAnime.tv (Kodik)
-	if (isAnime || isMovie) && (titleRu != "" || titleEn != "") {
+	if isAnime && (titleRu != "" || titleEn != "") {
 		runs = append(runs, providerRun{
 			name: "yummyanime_tv",
 			fn: func(pctx context.Context) []RankedVideoCandidate {
@@ -293,7 +294,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 	}
 
 	// 7. Rutube HLS
-	if titleRu != "" || titleEn != "" {
+	if !isMovie && (titleRu != "" || titleEn != "") {
 		runs = append(runs, providerRun{
 			name: "rutube",
 			fn: func(pctx context.Context) []RankedVideoCandidate {
@@ -319,6 +320,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 							ExactMatch:      true,
 							IsOriginalAudio: true,
 							HasSubtitles:    rt.SubtitleMode != "none",
+							ProxyRequired:   true,
 							DurationSec:     rt.DurationSec,
 						},
 					})
@@ -383,6 +385,7 @@ func yummyListToCandidates(providerKey, sourceLabel, domainTag string, list []Yu
 				ExactMatch:      true,
 				IsOriginalAudio: true,
 				HasSubtitles:    item.SubtitleMode != "none",
+				ProxyRequired:   true,
 			},
 		})
 	}

@@ -41,6 +41,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: 'update:layoutPreset', val: EditorLayoutPreset): void;
   (e: 'open-video-url'): void;
+  (e: 'open-subtitle-styler'): void;
 }>();
 
 const projectStore = useProjectStore();
@@ -213,6 +214,7 @@ onBeforeUnmount(() => {
       @trigger-syncplay-local="syncplayInputEl?.click()"
       @toggle-mpv="videoTransport.toggleExternalMpv"
       @select-audio-stream="videoTransport.switchAudioTrack"
+      @open-subtitle-styler="emit('open-subtitle-styler')"
     />
 
     <!-- Video Theater Stage -->

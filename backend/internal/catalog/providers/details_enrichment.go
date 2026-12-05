@@ -53,6 +53,7 @@ func (d *DetailsEnrichmentService) EnrichDetails(ctx context.Context, providerNa
 
 	switch strings.ToLower(providerName) {
 	case "cinemeta":
+		d.enrichCinemeta(ctx, &out)
 		return &out, nil
 	case "anilibria":
 		d.enrichAniLibria(ctx, &out)
@@ -163,7 +164,14 @@ func (d *DetailsEnrichmentService) enrichMALAnime(ctx context.Context, det *cata
 	} else if len(alChars) > 0 {
 		for i := range det.Characters {
 			ch := &det.Characters[i]
-			if meta := MatchAniListMeta(ch.Name, alChars); meta != nil {
+			var meta *AniListCharacterMeta
+			for _, candidateName := range append([]string{ch.Name}, ch.Aliases...) {
+				if m := MatchAniListMeta(candidateName, alChars); m != nil {
+					meta = m
+					break
+				}
+			}
+			if meta != nil {
 				if ch.Gender == "" {
 					ch.Gender = meta.Gender
 				}
@@ -258,6 +266,26 @@ func (d *DetailsEnrichmentService) enrichAniLibria(ctx context.Context, det *cat
 		d.enrichMALAnime(ctx, det)
 	} else if det.Item.IMDbID == "" {
 		det.Item.IMDbID = ResolveIMDbIDByTitle(ctx, d.Client, d.CinemetaBaseURL, query, det.Item.Type)
+	}
+}
+
+func (d *DetailsEnrichmentService) enrichCinemeta(ctx context.Context, det *catalog.CatalogDetails) {
+	if det == nil || !reValidIMDbID.MatchString(det.Item.IMDbID) {
+		return
+	}
+	var resolved []catalog.CatalogCharacter
+	if det.Item.Type == "series" {
+		if chars, err := FetchTVmazeShowCast(ctx, d.Client, det.Item.IMDbID); err == nil && len(chars) > 0 {
+			resolved = chars
+		}
+	}
+	if len(resolved) == 0 {
+		if chars, err := FetchWikidataCastByIMDb(ctx, d.Client, det.Item.IMDbID); err == nil && len(chars) > 0 {
+			resolved = chars
+		}
+	}
+	if len(resolved) > 0 {
+		det.Characters = resolved
 	}
 }
 

@@ -13,8 +13,8 @@ Vue 3 UI views, studio timeline, video/subtitle/audio workspace panels, casting 
 ## Local Contracts
 
 - **Studio shell & timeline**:
-  - `TopBar.vue`: exports `StudioTab` (`studio|catalog|casting|room|export`), project switcher + two-click delete popover, tab badges, and LAN invite copy.
-  - `EditorWorkspace.vue`: exports `InspectorTab` (`style|roles|cue`), 3-column desktop layout + `EditorLayoutPreset` (`montage|balanced|watch`) + narrow-screen slide-over drawer + bottom `CanvasTimeline`.
+  - `TopBar.vue`: exports `StudioTab` (`catalog|casting|studio|room|export`) ordered around the 3-step flow (`1 Каталог`, `2 Роли` with `assigned/total` badge, `3 Плеер`, plus `Комната`, `DAW`), project switcher + two-click delete popover, `Фильм` badge for movies, and LAN invite copy.
+  - `EditorWorkspace.vue`: exports `InspectorTab` (`style|roles|cue`, defaulting to `'style'`), 3-column desktop layout + `EditorLayoutPreset` (`montage|balanced|watch`) + right slide-over `SubtitleStylerPanel` drawer in `balanced`/`watch` + narrow-screen slide-over drawer + bottom `CanvasTimeline`.
   - `CanvasTimeline.vue` + `timeline/`: DPR-aware Canvas 2D (`characters|actors|audio`), shallow watches only (no `{ deep: true }`), cached `DOMRect` via `ResizeObserver`, pointer capture for cue move/resize (min `150ms`) and scrub, `filterVisibleCues` virtualization, binary `.peaks` drawing, `Ctrl/Meta+Wheel` zoom (`8..180 px/s`).
   - `CueScriptPanel.vue`: virtualizes DOM when `filteredCues.length > 200` (`OVERSCAN = 8`, `contain: layout style`), O(log N) active cue highlight via `buildPrefixMaxEnd`/`findActiveCue`.
 - **Media & recording**:
@@ -22,9 +22,9 @@ Vue 3 UI views, studio timeline, video/subtitle/audio workspace panels, casting 
   - `ActorRoomView.vue`: autoplay unlock gate, Ready-Barrier recording controls, 10s 4-click clap latency calibration wizard (persists `dubdesk_latency_<actorId>` to `localStorage` + `PATCH /api/actors/{id}`), hosts `RythmoBand` (`140 px/s` scroll across `24%` hit line) and isolated `RmsMeterBar` (GPU `scaleX` leaf preventing 20.8 Hz parent re-renders).
   - `CueInspector.vue`: `Ctrl+Enter` saves cue text; single-cue `MediaRecorder` (`audio/webm;codecs=opus`) take recording + upload/audition.
 - **Domain sub-panels & modals**:
-  - `casting/`: `RoleAssignmentList.vue` (`compact` mode reused in `EditorWorkspace`), `ActorWorkloadPanel.vue` (`<0.8s` conflict jump emits `jump-to-time`), `AnidbCharacterSearchPanel.vue` (deduped batch import).
-  - `catalog/`: `CatalogSearchPane.vue` (provider badges, `Enter`/`Space` open), `EpisodeDetailsPane.vue` (4 sub-tabs: `episodes|videos|subtitles|characters`, delegates studio handoff to `catalogStore.openItemInStudio`).
-  - `SubtitleStylerPanel.vue`, `ExportDawPanel.vue` (imports multi-track external audio with bounded concurrency cap 2 and partial-failure reporting), `SystemModal.vue`, `HotkeysModal.vue`, `VideoUrlModal.vue`, `OnlineAudioModal.vue`, `ExportModal.vue`, `ToastHost.vue` (`aria-live="polite"`).
+  - `CastingPanel.vue` + `casting/`: Step-2 header with `episodePrep` video cleanliness chip, assigned role count, and primary CTA `Перейти в плеер и к озвучке →` (`go-to-player`) plus `go-to-room`/`back-to-catalog`. `RoleAssignmentList.vue` (`compact` mode reused in `EditorWorkspace`, `Все`/`В этой серии`/`Без актёра` filters, cue-count sort, zero-actor hint banner, `refreshProjectSnapshot()`), `ActorWorkloadPanel.vue` (auto-expands add-actor form when empty, `<0.8s` conflict jump emits `jump-to-time`, `refreshProjectSnapshot()`), `AnidbCharacterSearchPanel.vue` (deduped AniList/AniDB/TVmaze/Wikidata batch import).
+  - `CatalogView.vue` + `catalog/`: selecting an item inspects details/episodes; `CatalogSearchPane.vue` (provider badges, `Enter`/`Space` inspect), `EpisodeDetailsPane.vue` (season tabs, stream cleanliness filter `Только без вшитых субтитров`, direct `Распределить роли →` & `Сразу в плеер` CTAs, delegating handoff to `catalogStore.openItemInStudio`).
+  - `SubtitleStylerPanel.vue` (instant `previewSubtitleStyle` updates + 500ms debounced PATCH without video reload; normalized font/bgMode/bottomOffset), `ExportDawPanel.vue` (imports multi-track external audio with bounded concurrency cap 2 and partial-failure reporting), `SystemModal.vue`, `HotkeysModal.vue`, `VideoUrlModal.vue`, `OnlineAudioModal.vue`, `ExportModal.vue`, `ToastHost.vue` (`aria-live="polite"`).
 
 ## Work Guidance
 

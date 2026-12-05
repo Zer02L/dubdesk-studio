@@ -1,0 +1,33 @@
+# frontend
+
+## Purpose
+
+Vue 3 + TypeScript + Vite 8 + Tailwind CSS v4 frontend package, OpenAPI type generation boundary, and real-time AudioWorklet asset embedded into the Go binary.
+
+## Ownership
+
+- Owns `package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`, `pnpm-workspace.yaml`, generated `openapi.json`, and `public/worklets/double-ender-processor.js` (sole static worklet asset; no separate `public/AGENTS.md`).
+- Delegates application code to [src/AGENTS.md](src/AGENTS.md).
+
+## Local Contracts
+
+- **Build & dev (`vite.config.ts`, `package.json`)**: `vue()` + `@tailwindcss/vite` (Tailwind v4; no `tailwind.config.*`), ES workers, `optimizeDeps: { exclude: ['jassub'], include: ['jassub > throughput'] }`. Dev server (`127.0.0.1:5173`) sets `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless`, and proxies `/api`, `/ws`, and `/openapi.json` -> `127.0.0.1:8080`.
+- **OpenAPI workflow**: `openapi.json` is dumped from the Go backend (`mise run openapi`); `pnpm run gen:api` generates `src/api/schema.d.ts` (never hand-edit).
+- **HTML & fonts (`index.html`)**: `<html lang="ru" class="dark">`, loads Google Fonts (`JetBrains Mono`, `Manrope`, `Montserrat`, `Oswald`, `PT Serif`, `Plus Jakarta Sans`, `Rubik`), mounts `/src/main.ts` on `#app`.
+- **AudioWorklet (`public/worklets/double-ender-processor.js`)**: registers `'double-ender-processor'` capturing mono Float32 PCM in `chunkDurationSec` (default `2s`) chunks transferred zero-copy (`pcmBuffer` `ArrayBuffer`). Inbound messages: `start`, `stop` (flushes partial chunk + emits `{ type: 'stopped' }`). Outbound messages: `{ type: 'chunk', seqNo, sampleRate, channels: 1, sampleCount, exactSampleOffset, ctxTimeSec, isFinal, pcmBuffer }` and `{ type: 'meter', rms, capturing }` throttled every 18 render quanta (~20.8 Hz @ 48 kHz).
+- **Embedding**: `mise run build:frontend` / `./start.sh --build` copies `frontend/dist/.` into `backend/cmd/dubdesk/dist/`.
+
+## Work Guidance
+
+- Use `pnpm` (`pnpm-lock.yaml`, `--frozen-lockfile`).
+- Preserve `COOP`/`COEP` headers and `jassub` `optimizeDeps` exclusions so WASM/SharedArrayBuffer/AudioWorklet run reliably.
+
+## Verification
+
+- `cd frontend && pnpm run typecheck` (`vue-tsc --noEmit`)
+- `cd frontend && pnpm run test` (`vitest run`, `happy-dom`, 5 suites / 15 tests)
+- `cd frontend && pnpm run build`
+
+## Child DOX Index
+
+- [src/AGENTS.md](src/AGENTS.md) — Application entrypoint, API client, room sync engine, styles, utils, tests, and indexes for `audio/`, `stores/`, and `components/`.

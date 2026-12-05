@@ -1,0 +1,32 @@
+# backend/internal/api
+
+## Purpose
+
+HTTP REST, OpenAPI 3.1, media/audio streaming, SSRF-hardened proxy, and WebSocket edge layer.
+
+## Ownership
+
+- Owns `router.go` (`Dependencies`, `Server`, `NewServer`, `Handler`, `OpenAPIJSON`, `CloseMPVAll`), 12 route modules (`system.go`, `projects.go`, `casting.go`, `subtitles.go`, `media.go`, `audio.go`, `export.go`, `render.go`, `catalog.go`, `proxy.go`, `mpv.go`, `ai.go`), and `api_test.go`, `proxy_test.go`.
+
+## Local Contracts
+
+- **Router & middleware (`router.go`)**: `chi.NewRouter()` wrapped by `humachi.New` (`DubDesk Studio API` `2.0.0`, `/docs`, `/openapi.json`, `/openapi.yaml`). Global middleware: `Recoverer` -> `Compress(5, application/json, application/javascript, text/javascript, text/css, text/html, application/wasm, image/svg+xml)` -> `coopCoepMiddleware` (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: credentialless`). `r.NotFound` returns 404 on `/api/*` and `/ws/*`, delegating all other routes to `deps.Frontend`.
+- **Route surface**:
+  - Huma typed REST: System (`/api/system/health`, `/api/system/ffmpeg/configure`), Projects (`/api/projects`, `/demo`, `/{id}`), Casting (actors, characters, batch dedup, workload, autobalance, classify-genders), Subtitles (cues CRUD, shift, swap-languages, subtitle-styles CRUD/activate [blocks deleting `IsBuiltin == 1`], cue take delete), Media (`attach-url`, `hls/start`, `fonts`, `subtitles/extract`), Audio (`sessions`, `finalize` [broadcasts `take_added`], `audio-tracks`, `import-url`), Render (`render` [async `RenderQueue`, broadcasts `render_progress`], `render-jobs`, `cancel`), Catalog (`search`, `details`, `subtitles`, `videos`, `audio`, `characters/search`, `import-subtitles`, `import-best-subtitles`), MPV (`mpv/start`, `mpv/command` [`seek|pause|rate|stop`]), AI (`/api/ai/health`, `/api/projects/{id}/ai/jobs`, `/api/ai/jobs/{jobId}`).
+  - Raw `chi` binary/streaming routes: subtitle import (`16 MiB`) & export (`ass|srt|vtt|csv`), cue take upload (`32 MiB`), media upload (streaming `r.MultipartReader()`, runs `ffprobe` + `ExtractMKVFonts`), HLS files (`.m3u8` `no-store`), asset stream (Range / 307 redirect), fonts (`max-age=86400`), Double-Ender chunk `PUT` (`X-Chunk-Meta` or query params), audio import (`64 MiB`), audio stream (prefix-locked to `stems/`, `media/`, `reaper_watch/`), peaks stream (prefix-locked to `peaks/`), DAW exports (`rpp`, `otio`, `stems.zip`), render artifact download (`Content-Disposition: attachment`), proxies (`/api/proxy/image`, `/api/proxy/media`).
+  - WebSocket: `GET /ws/rooms/{projectId}` (no SSE; push events use WebSocket).
+- **Error shapes**: Huma routes emit RFC 9457 Problem Details (`humaBadRequest`, `humaNotFound`, `humaInternal` mapping `context.Canceled` -> 400); raw `chi` routes use `http.Error`/`writeJSON`.
+- **Proxy SSRF security (`proxy.go`)**: `validateHTTPSHostAllowlist` enforces `https`, rejects `localhost`/private/loopback/link-local/unspecified IP literals, and requires exact/subdomain match against `allowedImageHosts` (12 hosts; `8s` timeout, max 3 redirects, `image/*`, `8 MiB`, `max-age=86400`) or `allowedMediaHosts` (21 hosts; `mode=stream` uses shared `mediaStreamClient` with `ResponseHeaderTimeout: 15s`, no global `Client.Timeout`, skips HEAD hop, validates up to 6 redirects inline, forwards `Range`, `128 MiB` cap; `mode=audio` resolves HEAD redirects + FFmpeg 48k mono MP3 pipe, `32 MiB` cap). Both proxies emit `Cross-Origin-Resource-Policy: same-origin`.
+
+## Work Guidance
+
+- Regenerate `frontend/openapi.json` and `frontend/src/api/schema.d.ts` via `mise run openapi` after any Huma input/output or route change.
+- Never bypass `store.ValidateRelPath`/`ProjectFS.Resolve` on user-supplied paths or `validateHTTPSHostAllowlist` on proxy/URL-import endpoints.
+
+## Verification
+
+- `cd backend && CGO_ENABLED=0 go test -count=1 ./internal/api`
+
+## Child DOX Index
+
+None.

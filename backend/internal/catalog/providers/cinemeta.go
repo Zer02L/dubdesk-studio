@@ -129,3 +129,37 @@ func (c *Cinemeta) Details(ctx context.Context, externalID string) (*catalog.Cat
 func (c *Cinemeta) Subtitles(_ context.Context, _ catalog.SubtitleQuery) ([]catalog.SubtitleTrack, error) {
 	return nil, nil
 }
+
+// ResolveIMDbIDByTitle searches Cinemeta for the best IMDb tt-ID matching a title.
+func ResolveIMDbIDByTitle(ctx context.Context, client *http.Client, baseURL, title, preferredType string) string {
+	clean := strings.TrimSpace(title)
+	if clean == "" {
+		return ""
+	}
+	if baseURL == "" {
+		baseURL = "https://v3-cinemeta.strem.io"
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+	order := []string{"series", "movie"}
+	if preferredType == "movie" {
+		order = []string{"movie", "series"}
+	}
+	for _, ct := range order {
+		endpoint := fmt.Sprintf("%s/catalog/%s/top/search=%s.json", baseURL, ct, url.PathEscape(clean))
+		var resp struct {
+			Metas []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"metas"`
+		}
+		if err := doGetJSON(ctx, client, endpoint, nil, &resp); err != nil {
+			continue
+		}
+		for _, m := range resp.Metas {
+			if strings.HasPrefix(m.ID, "tt") && catalog.ComputeTitleSimilarity(clean, m.Name) >= 0.45 {
+				return m.ID
+			}
+		}
+	}
+	return ""
+}

@@ -1,9 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Upload, Check, Subtitles } from '@lucide/vue';
+import {
+  Check,
+  Plus,
+  Subtitles,
+  Trash2,
+  Upload,
+} from '@lucide/vue';
 import { apiClient, normalizeSnapshot, uploadSubtitlesMultipart, type SubtitleStyle } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
+import { SUBTITLE_FONTS } from '../utils/studioConstants';
 
 interface ProbeSubStream {
   index: number;
@@ -17,10 +24,11 @@ const toastStore = useToastStore();
 
 const encodingHint = ref('auto');
 const importMode = ref<'replace' | 'secondary'>('replace');
-const importMsg = ref('');
 const dragOver = ref(false);
 const savingStyle = ref(false);
 const extractingStream = ref<number | null>(null);
+const newPresetName = ref('');
+const creatingPreset = ref(false);
 
 const activeRecord = computed(() => {
   const list = projectStore.snapshot?.subtitle_styles || [];
@@ -45,7 +53,11 @@ watch(
   activeRecord,
   (rec) => {
     if (rec) {
-      draft.value = { ...rec.style };
+      draft.value = {
+        ...rec.style,
+        textColorFromActor: Boolean(rec.style.textColorFromActor),
+        shadowColorFromActor: Boolean(rec.style.shadowColorFromActor),
+      };
     }
   },
   { immediate: true }
@@ -53,35 +65,27 @@ watch(
 
 async function importSubtitleFile(file: File): Promise<void> {
   if (!projectStore.projectId) return;
-  importMsg.value = 'Импорт субтитров...';
   try {
     const res = await uploadSubtitlesMultipart(projectStore.projectId, file, encodingHint.value, importMode.value);
     projectStore.applySnapshot(res.snapshot);
     await projectStore.refreshWorkload();
-    importMsg.value = `Загружено ${res.count} реплик (${res.format.toUpperCase()}, ${res.encoding})`;
-    toastStore.success(importMsg.value);
+    toastStore.success(`Загружено ${res.count} реплик (${res.format.toUpperCase()} · ${res.encoding})`);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Ошибка импорта субтитров';
-    importMsg.value = msg;
-    toastStore.error(msg);
+    toastStore.error(err instanceof Error ? err.message : 'Ошибка импорта субтитров');
   }
 }
 
 async function handleSubtitleFile(e: Event): Promise<void> {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
-  if (file) {
-    await importSubtitleFile(file);
-  }
+  if (file) await importSubtitleFile(file);
   input.value = '';
 }
 
 async function handleDropSubtitles(e: DragEvent): Promise<void> {
   dragOver.value = false;
   const file = e.dataTransfer?.files?.[0];
-  if (file) {
-    await importSubtitleFile(file);
-  }
+  if (file) await importSubtitleFile(file);
 }
 
 async function extractMkvSubtitles(streamIndex: number): Promise<void> {
@@ -124,166 +128,299 @@ async function saveStyle(): Promise<void> {
       },
     });
     await projectStore.openProject(projectStore.projectId);
-    toastStore.success('Стиль субтитров применён в JASSUB');
+    toastStore.success('Стиль субтитров применён в монитор и экспорт');
   } finally {
     savingStyle.value = false;
+  }
+}
+
+async function saveAsCustomPreset(): Promise<void> {
+  const name = newPresetName.value.trim();
+  if (!name || !draft.value || !projectStore.projectId) return;
+  creatingPreset.value = true;
+  try {
+    await apiClient.POST('/api/projects/{id}/subtitle-styles', {
+      params: { path: { id: projectStore.projectId } },
+      body: {
+        name,
+        activate: true,
+        style: draft.value,
+      },
+    });
+    newPresetName.value = '';
+    await projectStore.openProject(projectStore.projectId);
+    toastStore.success(`Пресет «${name}» сохранён`);
+  } finally {
+    creatingPreset.value = false;
+  }
+}
+
+async function removePreset(styleId: string): Promise<void> {
+  try {
+    await projectStore.deleteSubtitleStyle(styleId);
+    if (projectStore.projectId) {
+      await projectStore.openProject(projectStore.projectId);
+    }
+    toastStore.info('Пресет удалён');
+  } catch (err) {
+    toastStore.error(err instanceof Error ? err.message : 'Нельзя удалить пресет');
   }
 }
 </script>
 
 <template>
-  <div class="flex flex-col gap-3 text-xs">
-    <div v-if="importMsg" class="rounded border border-teal/40 bg-elevated px-2.5 py-1.5 text-teal">
-      {{ importMsg }}
-    </div>
-
-    <!-- Drag-and-Drop Import Bar -->
+  <div class="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3 text-xs">
+    <!-- Quick subtitle dropzone -->
     <div
-      class="space-y-2 rounded border border-dashed bg-elevated p-2.5 transition-colors"
+      class="space-y-2 rounded border border-dashed bg-elevated/80 p-2.5 transition-colors"
       :class="dragOver ? 'border-amber bg-hover' : 'border-border-strong'"
       @dragover.prevent="dragOver = true"
       @dragleave="dragOver = false"
       @drop.prevent="handleDropSubtitles"
     >
-      <div class="flex flex-wrap items-center gap-1.5">
+      <div class="flex gap-1.5">
         <select
           v-model="encodingHint"
           aria-label="Кодировка субтитров"
-          class="flex-1 rounded border border-border-strong bg-canvas px-2 py-1 text-ink"
+          class="flex-1 rounded border border-hairline bg-canvas px-2 py-1 text-[11px] text-ink"
         >
-          <option value="auto">Авто (UTF-8 / Win-1251)</option>
+          <option value="auto">Авто (UTF-8 / 1251)</option>
           <option value="utf-8">UTF-8</option>
           <option value="windows-1251">Windows-1251</option>
           <option value="utf-16le">UTF-16 LE</option>
         </select>
-
         <select
           v-model="importMode"
-          aria-label="Режим импорта субтитров"
-          class="flex-1 rounded border border-border-strong bg-canvas px-2 py-1 text-ink"
+          aria-label="Режим импорта"
+          class="flex-1 rounded border border-hairline bg-canvas px-2 py-1 text-[11px] text-ink"
         >
-          <option value="replace">Основная дорожка</option>
-          <option value="secondary">Второй язык (оригинал)</option>
+          <option value="replace">Основной текст</option>
+          <option value="secondary">2-й язык (оригинал)</option>
         </select>
       </div>
-
-      <label class="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded bg-amber px-2.5 py-1.5 font-semibold text-canvas hover:opacity-90">
-        <Upload class="h-3.5 w-3.5 shrink-0" />
-        <span>Импорт или перетащите ASS / SRT / VTT</span>
+      <label class="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded bg-amber/20 py-1.5 font-semibold text-amber hover:bg-amber/30">
+        <Upload class="h-3.5 w-3.5" />
+        <span>Файл ASS / SRT / VTT</span>
         <input type="file" accept=".ass,.ssa,.srt,.vtt,.csv,.txt" class="sr-only" @change="handleSubtitleFile" />
       </label>
     </div>
 
-    <!-- Embedded MKV Subtitle Tracks -->
-    <div v-if="embeddedSubStreams.length" class="space-y-1.5 rounded border border-hairline bg-elevated p-2.5">
-      <div class="flex items-center gap-1.5 font-semibold text-ink">
-        <Subtitles class="h-3.5 w-3.5 shrink-0 text-teal" />
-        <span>Встроенные субтитры в MKV</span>
-      </div>
-      <div class="flex flex-wrap gap-1.5">
-        <button
-          v-for="sub in embeddedSubStreams"
-          :key="sub.index"
-          type="button"
-          :disabled="extractingStream !== null"
-          class="rounded border border-border-strong bg-canvas px-2 py-1 text-[11px] font-medium text-ink hover:border-amber hover:bg-hover disabled:opacity-50"
-          @click="extractMkvSubtitles(sub.index)"
-        >
-          {{ extractingStream === sub.index ? 'Извлечение...' : `#${sub.index} ${sub.language || sub.title || sub.codec_name || 'track'}` }}
-        </button>
-      </div>
+    <!-- Embedded MKV subtitle tracks -->
+    <div v-if="embeddedSubStreams.length > 0" class="space-y-1">
+      <div class="text-[11px] font-medium text-ink-muted">Встроенные дорожки MKV</div>
+      <button
+        v-for="st in embeddedSubStreams"
+        :key="st.index"
+        type="button"
+        :disabled="extractingStream !== null"
+        class="flex w-full items-center justify-between rounded border border-hairline bg-elevated px-2 py-1 text-left text-[11px] text-ink hover:border-amber/60"
+        @click="extractMkvSubtitles(st.index)"
+      >
+        <span class="flex items-center gap-1.5 truncate">
+          <Subtitles class="h-3 w-3 text-teal" />
+          #{{ st.index + 1 }} · {{ st.language || 'und' }} {{ st.title || '' }}
+        </span>
+        <span class="text-[10px] text-amber">
+          {{ extractingStream === st.index ? '...' : 'Извлечь' }}
+        </span>
+      </button>
     </div>
 
-    <!-- Presets -->
-    <div class="space-y-1">
-      <div class="text-ink-muted">Пресеты стиля</div>
-      <div class="flex flex-wrap gap-1.5">
-        <button
-          v-for="preset in projectStore.snapshot?.subtitle_styles || []"
-          :key="preset.id"
-          type="button"
-          class="rounded border px-2.5 py-1 font-medium transition-colors"
+    <!-- Style Presets -->
+    <div class="space-y-1.5">
+      <div class="text-[11px] font-medium text-ink-muted">Пресеты стиля титров</div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <div
+          v-for="st in projectStore.snapshot?.subtitle_styles || []"
+          :key="st.id"
+          class="group flex items-center justify-between rounded border px-2 py-1.5 text-[11px] transition-colors"
           :class="
-            preset.is_active
-              ? 'border-amber bg-amber text-canvas'
-              : 'border-border-strong bg-elevated text-ink-muted hover:bg-hover hover:text-ink'
+            st.is_active
+              ? 'border-amber bg-amber/15 text-ink font-semibold'
+              : 'border-hairline bg-elevated text-ink-muted hover:border-border-strong hover:text-ink'
           "
-          @click="activatePreset(preset.id)"
         >
-          {{ preset.name }}
-        </button>
+          <button type="button" class="flex min-w-0 flex-1 items-center gap-1 text-left" @click="activatePreset(st.id)">
+            <Check v-if="st.is_active" class="h-3 w-3 shrink-0 text-amber" />
+            <span class="truncate">{{ st.name }}</span>
+          </button>
+          <button
+            v-if="!st.is_builtin"
+            type="button"
+            title="Удалить пресет"
+            class="ml-1 text-ink-subtle hover:text-record"
+            @click="removePreset(st.id)"
+          >
+            <Trash2 class="h-3 w-3" />
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- Style Parameters -->
-    <div v-if="draft" class="grid grid-cols-2 gap-2.5">
+    <!-- Typography & Actor Color Inspector -->
+    <div v-if="draft" class="space-y-3 border-t border-hairline pt-2.5">
       <div>
-        <label for="ass-font" class="mb-1 block text-ink-muted">Шрифт</label>
+        <label class="mb-1 block text-[11px] text-ink-muted">Шрифт титров</label>
         <select
-          id="ass-font"
           v-model="draft.fontFamily"
-          class="w-full rounded border border-border-strong bg-elevated px-2 py-1 text-ink"
+          class="w-full rounded border border-hairline bg-elevated px-2 py-1.5 text-xs text-ink"
         >
-          <option value="'Manrope', sans-serif">Manrope</option>
-          <option value="'Plus Jakarta Sans', sans-serif">Plus Jakarta Sans</option>
-          <option value="'Montserrat', sans-serif">Montserrat</option>
-          <option value="'Rubik', sans-serif">Rubik</option>
-          <option value="'Oswald', sans-serif">Oswald</option>
-          <option value="'JetBrains Mono', monospace">JetBrains Mono</option>
+          <option v-for="f in SUBTITLE_FONTS" :key="f.id" :value="f.id">{{ f.label }}</option>
         </select>
       </div>
 
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="mb-1 block text-[11px] text-ink-muted">Размер ({{ draft.fontSize }} px)</label>
+          <input
+            v-model.number="draft.fontSize"
+            type="range"
+            min="18"
+            max="84"
+            class="studio-slider w-full"
+          />
+        </div>
+        <div>
+          <label class="mb-1 block text-[11px] text-ink-muted">Жирность</label>
+          <select
+            v-model.number="draft.fontWeight"
+            class="w-full rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink"
+          >
+            <option :value="400">Обычный (400)</option>
+            <option :value="600">Полужирный (600)</option>
+            <option :value="700">Жирный (700)</option>
+            <option :value="800">Сверхжирный (800)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Colors + TextColorFromActor / ShadowColorFromActor -->
+      <div class="grid grid-cols-3 gap-2">
+        <div>
+          <span class="mb-1 block text-[10px] text-ink-muted">Текст</span>
+          <input
+            v-model="draft.textColor"
+            type="color"
+            class="h-7 w-full cursor-pointer rounded border border-hairline bg-canvas p-0.5"
+          />
+        </div>
+        <div>
+          <span class="mb-1 block text-[10px] text-ink-muted">Обводка</span>
+          <input
+            v-model="draft.outlineColor"
+            type="color"
+            class="h-7 w-full cursor-pointer rounded border border-hairline bg-canvas p-0.5"
+          />
+        </div>
+        <div>
+          <span class="mb-1 block text-[10px] text-ink-muted">Тень</span>
+          <input
+            v-model="draft.shadowColor"
+            type="color"
+            class="h-7 w-full cursor-pointer rounded border border-hairline bg-canvas p-0.5"
+          />
+        </div>
+      </div>
+
+      <div class="space-y-1.5 rounded border border-hairline bg-[#111318] p-2">
+        <label class="flex cursor-pointer items-center justify-between text-[11px] text-ink">
+          <span>Цвет текста от актёра / роли</span>
+          <input v-model="draft.textColorFromActor" type="checkbox" class="accent-amber" />
+        </label>
+        <label class="flex cursor-pointer items-center justify-between text-[11px] text-ink">
+          <span>Цвет тени от актёра / роли</span>
+          <input v-model="draft.shadowColorFromActor" type="checkbox" class="accent-amber" />
+        </label>
+        <label class="flex cursor-pointer items-center justify-between text-[11px] text-ink">
+          <span>Имя персонажа перед строкой</span>
+          <input v-model="draft.showSpeakerName" type="checkbox" class="accent-amber" />
+        </label>
+        <label class="flex cursor-pointer items-center justify-between text-[11px] text-ink">
+          <span>Показывать 2-й язык</span>
+          <input v-model="draft.showSecondaryLang" type="checkbox" class="accent-amber" />
+        </label>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="mb-1 block text-[10px] text-ink-muted">Обводка: {{ draft.outlineWidth }}</label>
+          <input v-model.number="draft.outlineWidth" type="range" min="0" max="6" step="0.5" class="studio-slider w-full" />
+        </div>
+        <div>
+          <label class="mb-1 block text-[10px] text-ink-muted">Смещение тени Y: {{ draft.shadowOffsetY }}</label>
+          <input v-model.number="draft.shadowOffsetY" type="range" min="0" max="8" step="0.5" class="studio-slider w-full" />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="mb-1 block text-[10px] text-ink-muted">Отступ снизу: {{ draft.bottomOffset }}px</label>
+          <input v-model.number="draft.bottomOffset" type="range" min="10" max="160" step="2" class="studio-slider w-full" />
+        </div>
+        <div>
+          <label class="mb-1 block text-[10px] text-ink-muted">
+            Фон: {{ draft.bgMode !== 'none' ? `${Math.round(draft.bgOpacity * 100)}%` : 'выкл' }}
+          </label>
+          <div class="flex items-center gap-1.5">
+            <select
+              v-model="draft.bgMode"
+              class="rounded border border-hairline bg-elevated px-1 py-0.5 text-[10px] text-ink"
+            >
+              <option value="pill">Pill</option>
+              <option value="bar">Bar</option>
+              <option value="none">Выкл</option>
+            </select>
+            <input v-model.number="draft.bgOpacity" type="range" min="0" max="1" step="0.05" class="studio-slider flex-1" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Text align -->
       <div>
-        <label for="ass-size" class="mb-1 block text-ink-muted">Размер ({{ draft.fontSize }}px)</label>
+        <span class="mb-1 block text-[10px] text-ink-muted">Выравнивание текста</span>
+        <div class="grid grid-cols-3 gap-1">
+          <button
+            v-for="al in [
+              { id: 'left', label: 'Слева' },
+              { id: 'center', label: 'По центру' },
+              { id: 'right', label: 'Справа' },
+            ]"
+            :key="al.id"
+            type="button"
+            class="rounded border py-1 text-[10px] font-semibold transition-colors"
+            :class="draft.textAlign === al.id ? 'border-amber bg-amber text-canvas' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+            @click="draft.textAlign = al.id"
+          >
+            {{ al.label }}
+          </button>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        :disabled="savingStyle"
+        class="w-full rounded bg-amber py-1.5 text-xs font-bold text-canvas hover:bg-amber/90 disabled:opacity-50"
+        @click="saveStyle"
+      >
+        {{ savingStyle ? 'Применение...' : 'Применить стиль' }}
+      </button>
+
+      <!-- Save as custom preset -->
+      <div class="flex gap-1.5 border-t border-hairline pt-2">
         <input
-          id="ass-size"
-          v-model.number="draft.fontSize"
-          type="range"
-          min="16"
-          max="56"
-          class="studio-slider mt-2 w-full"
+          v-model="newPresetName"
+          type="text"
+          placeholder="Новый пресет..."
+          class="min-w-0 flex-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink"
         />
-      </div>
-
-      <div>
-        <label for="ass-offset" class="mb-1 block text-ink-muted">Отступ снизу ({{ draft.bottomOffset }}%)</label>
-        <input
-          id="ass-offset"
-          v-model.number="draft.bottomOffset"
-          type="range"
-          min="2"
-          max="35"
-          class="studio-slider mt-2 w-full"
-        />
-      </div>
-
-      <div>
-        <label for="ass-bg" class="mb-1 block text-ink-muted">Подложка</label>
-        <select
-          id="ass-bg"
-          v-model="draft.bgMode"
-          class="w-full rounded border border-border-strong bg-elevated px-2 py-1 text-ink"
-        >
-          <option value="none">Без подложки</option>
-          <option value="box">Общий бокс</option>
-          <option value="per-line">Построчная</option>
-        </select>
-      </div>
-
-      <label class="col-span-2 flex items-center gap-2 text-ink-muted">
-        <input v-model="draft.showSpeakerName" type="checkbox" class="accent-amber" />
-        <span>Показывать имя говорящего в JASSUB / суфлёре</span>
-      </label>
-
-      <div class="col-span-2 flex justify-end">
         <button
           type="button"
-          :disabled="savingStyle"
-          class="inline-flex items-center gap-1.5 rounded border border-border-strong bg-elevated px-3 py-1.5 font-semibold text-ink hover:bg-hover disabled:opacity-50"
-          @click="saveStyle"
+          :disabled="creatingPreset || !newPresetName.trim()"
+          class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] font-semibold text-amber hover:border-amber/60 disabled:opacity-40"
+          @click="saveAsCustomPreset"
         >
-          <Check class="h-3.5 w-3.5 shrink-0 text-amber" />
-          <span>{{ savingStyle ? 'Сохранение...' : 'Применить стиль в JASSUB' }}</span>
+          <Plus class="h-3 w-3" />
+          Сохранить
         </button>
       </div>
     </div>

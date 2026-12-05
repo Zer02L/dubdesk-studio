@@ -74,6 +74,40 @@ export interface paths {
         patch: operations["update-audio-track"];
         trace?: never;
     };
+    "/api/catalog/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Discover online original/dubbed audio stems and video-derived audio */
+        get: operations["search-catalog-audio"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/characters/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search online characters across AniDB, AniList, and Shikimori */
+        get: operations["search-catalog-characters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/catalog/details": {
         parameters: {
             query?: never;
@@ -125,6 +159,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/catalog/videos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Discover online HLS/MP4 episode streams across 6 providers */
+        get: operations["search-catalog-videos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/characters/{charId}": {
         parameters: {
             query?: never;
@@ -159,6 +210,23 @@ export interface paths {
         head?: never;
         /** Edit cue timing, text, character, status, or active take */
         patch: operations["update-cue"];
+        trace?: never;
+    };
+    "/api/cues/{cueId}/takes/{takeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a cue voice take and update active take */
+        delete: operations["delete-cue-take"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/projects": {
@@ -249,6 +317,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/audio/import-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import an allowlisted online audio/video stream into a project audio track */
+        post: operations["import-audio-url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/casting/autobalance": {
         parameters: {
             query?: never;
@@ -266,6 +351,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/casting/classify-genders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Auto-classify character voice genders from names, aliases, notes, and dialogue cues */
+        post: operations["classify-casting-genders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/casting/workload": {
         parameters: {
             query?: never;
@@ -277,6 +379,23 @@ export interface paths {
         get: operations["get-casting-workload"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/catalog/import-best-subtitles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Auto-select and import best RU primary + EN secondary online subtitles */
+        post: operations["import-best-catalog-subtitles"];
         delete?: never;
         options?: never;
         head?: never;
@@ -317,6 +436,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/characters/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import multiple characters while deduplicating existing names/aliases */
+        post: operations["batch-create-characters"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/cues": {
         parameters: {
             query?: never;
@@ -328,6 +464,40 @@ export interface paths {
         put?: never;
         /** Add a cue line to a project */
         post: operations["create-cue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/cues/shift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Shift all project cue timings by delta_ms (clamped >= 0) */
+        post: operations["shift-cues"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/cues/swap-languages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Swap primary text and secondary_text across project cues */
+        post: operations["swap-cue-languages"];
         delete?: never;
         options?: never;
         head?: never;
@@ -565,7 +735,8 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete a custom subtitle style preset */
+        delete: operations["delete-subtitle-style"];
         options?: never;
         head?: never;
         /** Update subtitle style settings */
@@ -623,6 +794,7 @@ export interface components {
         };
         Actor: {
             color_hex: string;
+            gender?: string;
             id: string;
             name: string;
             voice_type: string;
@@ -651,6 +823,7 @@ export interface components {
             /** Format: int64 */
             device_latency_ms: number;
             discord_user_id: string;
+            gender?: string;
             id: string;
             name: string;
             project_id: string;
@@ -713,6 +886,16 @@ export interface components {
             volume: number;
             wav_rel_path: string;
         };
+        AudioTracksResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/AudioTracksResponse.json
+             */
+            readonly $schema?: string;
+            statuses: components["schemas"]["ProviderStatus"][] | null;
+            tracks: components["schemas"]["OnlineAudioTrack"][] | null;
+        };
         AutoBalanceInBody: {
             /**
              * Format: uri
@@ -732,8 +915,38 @@ export interface components {
             characters: components["schemas"]["CharacterDTO"][] | null;
             workload: components["schemas"]["WorkloadReport"];
         };
+        BatchCharItem: {
+            actor_id?: string;
+            aliases?: string[] | null;
+            avatar_url?: string;
+            color_hex?: string;
+            gender?: string;
+            name: string;
+            note?: string;
+            role?: string;
+        };
+        BatchCreateCharsInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/BatchCreateCharsInBody.json
+             */
+            readonly $schema?: string;
+            characters: components["schemas"]["BatchCharItem"][] | null;
+        };
+        BatchCreateCharsOutBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/BatchCreateCharsOutBody.json
+             */
+            readonly $schema?: string;
+            characters: components["schemas"]["CharacterDTO"][] | null;
+        };
         CatalogCharacter: {
+            aliases?: string[] | null;
             avatar?: string;
+            gender?: string;
             id: string;
             name: string;
             role: string;
@@ -762,6 +975,8 @@ export interface components {
         };
         CatalogItem: {
             /** Format: int64 */
+            anidb_id?: number;
+            /** Format: int64 */
             anilibria_id?: number;
             /** Format: int64 */
             episodes_count?: number;
@@ -783,7 +998,10 @@ export interface components {
         };
         Character: {
             actor_id?: string;
+            aliases?: string[] | null;
+            avatar_url?: string;
             color_hex: string;
+            gender?: string;
             id: string;
             muted: boolean;
             name: string;
@@ -799,7 +1017,10 @@ export interface components {
              */
             readonly $schema?: string;
             actor_id?: string;
+            aliases?: string[] | null;
+            avatar_url?: string;
             color_hex: string;
+            gender?: string;
             id: string;
             muted: boolean;
             name: string;
@@ -807,6 +1028,59 @@ export interface components {
             project_id: string;
             role: string;
             solo: boolean;
+        };
+        CharacterSearchResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/CharacterSearchResponse.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            anidb_id?: number;
+            characters: components["schemas"]["CharacterSearchResult"][] | null;
+            source?: string;
+            warning?: string;
+        };
+        CharacterSearchResult: {
+            aliases?: string[] | null;
+            /** Format: int64 */
+            anidb_id?: number;
+            anime_title?: string;
+            avatar?: string;
+            gender?: string;
+            id: string;
+            /** Format: int64 */
+            mal_id?: number;
+            name: string;
+            native_name?: string;
+            note?: string;
+            role: string;
+            source: string;
+        };
+        ClassifyGendersInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ClassifyGendersInBody.json
+             */
+            readonly $schema?: string;
+            force_redetect?: boolean;
+        };
+        ClassifyGendersOutBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ClassifyGendersOutBody.json
+             */
+            readonly $schema?: string;
+            characters: components["schemas"]["CharacterDTO"][] | null;
+            /** Format: int64 */
+            female_count: number;
+            /** Format: int64 */
+            male_count: number;
+            /** Format: int64 */
+            neutral_count: number;
         };
         ConfigureFFmpegInputBody: {
             /**
@@ -830,6 +1104,7 @@ export interface components {
             /** Format: int64 */
             device_latency_ms?: number;
             discord_user_id?: string;
+            gender?: string;
             name: string;
             voice_type?: string;
         };
@@ -841,7 +1116,10 @@ export interface components {
              */
             readonly $schema?: string;
             actor_id?: string;
+            aliases?: string[] | null;
+            avatar_url?: string;
             color_hex?: string;
+            gender?: string;
             name: string;
             note?: string;
             role?: string;
@@ -955,6 +1233,8 @@ export interface components {
             version?: string;
         };
         EpisodeDTO: {
+            /** Format: int64 */
+            anidb_id: number;
             /** Format: int64 */
             anilibria_id: number;
             /** Format: int64 */
@@ -1075,6 +1355,36 @@ export interface components {
             models?: string[] | null;
             url: string;
         };
+        ImportAudioURLInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ImportAudioURLInBody.json
+             */
+            readonly $schema?: string;
+            actor_id?: string;
+            kind?: string;
+            name?: string;
+            source?: string;
+            /** Format: int64 */
+            start_ms?: number;
+            url: string;
+        };
+        ImportBestSubsOutBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ImportBestSubsOutBody.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            count: number;
+            primary_filename?: string;
+            primary_lang?: string;
+            secondary_filename?: string;
+            secondary_lang?: string;
+            snapshot: components["schemas"]["ProjectSnapshotDTO"];
+        };
         ImportRemoteSubInBody: {
             /**
              * Format: uri
@@ -1153,6 +1463,49 @@ export interface components {
             pos_sec?: number;
             /** Format: double */
             rate?: number;
+        };
+        OnlineAudioTrack: {
+            audio_url: string;
+            /** Format: int64 */
+            duration_sec?: number;
+            format: string;
+            id: string;
+            kind: string;
+            language: string;
+            provider: string;
+            proxy_required: boolean;
+            quality?: string;
+            /** Format: int64 */
+            score: number;
+            source_label: string;
+            title: string;
+        };
+        OnlineVideoSource: {
+            audio_label?: string;
+            audio_type?: string;
+            codec?: string;
+            /** Format: int64 */
+            duration_sec?: number;
+            embed_url?: string;
+            exact_match?: boolean;
+            has_russian_dub: boolean;
+            has_subtitles: boolean;
+            id: string;
+            is_original_audio: boolean;
+            language?: string;
+            provider: string;
+            proxy_required: boolean;
+            quality?: string;
+            referer?: string;
+            /** Format: int64 */
+            score: number;
+            source_label: string;
+            stream_type: string;
+            stream_url: string;
+            subtitle_mode?: string;
+            subtitle_url?: string;
+            title: string;
+            tracks?: string[] | null;
         };
         ProjectDTO: {
             /** Format: int64 */
@@ -1247,6 +1600,16 @@ export interface components {
             started_server_utc_ms: number;
             state: string;
         };
+        ShiftCuesInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ShiftCuesInBody.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            delta_ms: number;
+        };
         StartHLSInBody: {
             /**
              * Format: uri
@@ -1289,6 +1652,28 @@ export interface components {
             burn_subtitles?: boolean;
             format?: string;
         };
+        SubtitleQuery: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SubtitleQuery.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            anilibria_id?: number;
+            /** Format: int64 */
+            episode?: number;
+            imdb_id?: string;
+            /** Format: int64 */
+            mal_id?: number;
+            prefer_original?: boolean;
+            preferred_lang?: string;
+            /** Format: int64 */
+            season?: number;
+            title?: string;
+            title_en?: string;
+            title_ru?: string;
+        };
         SubtitleStyle: {
             /** Format: double */
             bgBlur: number;
@@ -1322,6 +1707,7 @@ export interface components {
             /** Format: double */
             shadowBlur: number;
             shadowColor: string;
+            shadowColorFromActor?: boolean;
             shadowEnabled: boolean;
             /** Format: double */
             shadowOffsetX: number;
@@ -1334,6 +1720,7 @@ export interface components {
             speakerColorFromTrack: boolean;
             textAlign: string;
             textColor: string;
+            textColorFromActor?: boolean;
         };
         SubtitleStyleRecordDTO: {
             /**
@@ -1397,6 +1784,7 @@ export interface components {
             /** Format: int64 */
             device_latency_ms?: number;
             discord_user_id?: string;
+            gender?: string;
             name?: string;
             voice_type?: string;
         };
@@ -1408,7 +1796,10 @@ export interface components {
              */
             readonly $schema?: string;
             actor_id?: string;
+            aliases?: string[];
+            avatar_url?: string;
             color_hex?: string;
+            gender?: string;
             muted?: boolean;
             name?: string;
             note?: string;
@@ -1440,6 +1831,8 @@ export interface components {
              * @example https://example.com/schemas/UpdateProjectInBody.json
              */
             readonly $schema?: string;
+            /** Format: int64 */
+            anidb_id?: number;
             /** Format: int64 */
             anilibria_id?: number;
             /** Format: int64 */
@@ -1488,6 +1881,16 @@ export interface components {
             start_ms?: number;
             /** Format: double */
             volume?: number;
+        };
+        VideosResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/VideosResponse.json
+             */
+            readonly $schema?: string;
+            sources: components["schemas"]["OnlineVideoSource"][] | null;
+            statuses: components["schemas"]["ProviderStatus"][] | null;
         };
         WorkloadReport: {
             /**
@@ -1698,6 +2101,79 @@ export interface operations {
             };
         };
     };
+    "search-catalog-audio": {
+        parameters: {
+            query?: {
+                title?: string;
+                title_en?: string;
+                title_ru?: string;
+                imdb_id?: string;
+                mal_id?: number;
+                anilibria_id?: number;
+                season?: number;
+                episode?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudioTracksResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "search-catalog-characters": {
+        parameters: {
+            query?: {
+                q?: string;
+                mal_id?: number;
+                anidb_id?: number;
+                title?: string;
+                source?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterSearchResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-catalog-details": {
         parameters: {
             query: {
@@ -1767,10 +2243,15 @@ export interface operations {
         parameters: {
             query?: {
                 title?: string;
+                title_en?: string;
+                title_ru?: string;
                 imdb_id?: string;
                 mal_id?: number;
+                anilibria_id?: number;
                 season?: number;
                 episode?: number;
+                preferred_lang?: string;
+                prefer_original?: boolean;
             };
             header?: never;
             path?: never;
@@ -1785,6 +2266,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SubtitlesResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "search-catalog-videos": {
+        parameters: {
+            query?: {
+                title?: string;
+                title_en?: string;
+                title_ru?: string;
+                imdb_id?: string;
+                type?: string;
+                mal_id?: number;
+                anilibria_id?: number;
+                season?: number;
+                episode?: number;
+                original_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideosResponse"];
                 };
             };
             /** @description Error */
@@ -1905,6 +2426,38 @@ export interface operations {
                 "application/json": components["schemas"]["UpdateCueInBody"];
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CueDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-cue-take": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cueId: string;
+                takeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {
@@ -2182,6 +2735,41 @@ export interface operations {
             };
         };
     };
+    "import-audio-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportAudioURLInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudioTrackDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "autobalance-casting": {
         parameters: {
             query?: never;
@@ -2217,6 +2805,41 @@ export interface operations {
             };
         };
     };
+    "classify-casting-genders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassifyGendersInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassifyGendersOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-casting-workload": {
         parameters: {
             query?: never;
@@ -2235,6 +2858,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkloadReport"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "import-best-catalog-subtitles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubtitleQuery"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBestSubsOutBody"];
                 };
             };
             /** @description Error */
@@ -2318,6 +2976,41 @@ export interface operations {
             };
         };
     };
+    "batch-create-characters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchCreateCharsInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchCreateCharsOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "create-cue": {
         parameters: {
             query?: never;
@@ -2340,6 +3033,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CueDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "shift-cues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShiftCuesInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSnapshotDTO"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "swap-cue-languages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSnapshotDTO"];
                 };
             };
             /** @description Error */
@@ -2781,6 +3540,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FinalizeSessionOutBody"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-subtitle-style": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                styleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

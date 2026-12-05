@@ -2,14 +2,12 @@ package api
 
 import (
 	"context"
-	"io"
 	"net/http"
-	"net/url"
-	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog/providers"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/subtitles"
 )
 
@@ -65,11 +63,16 @@ func (s *Server) registerCatalogRoutes() {
 	})
 
 	type SubSearchIn struct {
-		Title   string `query:"title"`
-		IMDbID  string `query:"imdb_id"`
-		MALID   int64  `query:"mal_id"`
-		Season  int    `query:"season"`
-		Episode int    `query:"episode"`
+		Title          string `query:"title"`
+		TitleEn        string `query:"title_en"`
+		TitleRu        string `query:"title_ru"`
+		IMDbID         string `query:"imdb_id"`
+		MALID          int64  `query:"mal_id"`
+		AniLibriaID    int64  `query:"anilibria_id"`
+		Season         int    `query:"season"`
+		Episode        int    `query:"episode"`
+		PreferredLang  string `query:"preferred_lang"`
+		PreferOriginal bool   `query:"prefer_original"`
 	}
 	type SubSearchOut struct {
 		Body catalog.SubtitlesResponse
@@ -85,13 +88,124 @@ func (s *Server) registerCatalogRoutes() {
 			return &SubSearchOut{Body: catalog.SubtitlesResponse{Tracks: []catalog.SubtitleTrack{}, Statuses: []catalog.ProviderStatus{}}}, nil
 		}
 		resp := s.deps.Catalog.Subtitles(ctx, catalog.SubtitleQuery{
-			Title:   in.Title,
-			IMDbID:  in.IMDbID,
-			MALID:   in.MALID,
-			Season:  in.Season,
-			Episode: in.Episode,
+			Title:          in.Title,
+			TitleEn:        in.TitleEn,
+			TitleRu:        in.TitleRu,
+			IMDbID:         in.IMDbID,
+			MALID:          in.MALID,
+			AniLibriaID:    in.AniLibriaID,
+			Season:         in.Season,
+			Episode:        in.Episode,
+			PreferredLang:  in.PreferredLang,
+			PreferOriginal: in.PreferOriginal,
 		})
 		return &SubSearchOut{Body: resp}, nil
+	})
+
+	type VideoSearchIn struct {
+		Title        string `query:"title"`
+		TitleEn      string `query:"title_en"`
+		TitleRu      string `query:"title_ru"`
+		IMDbID       string `query:"imdb_id"`
+		Type         string `query:"type"`
+		MALID        int64  `query:"mal_id"`
+		AniLibriaID  int64  `query:"anilibria_id"`
+		Season       int    `query:"season"`
+		Episode      int    `query:"episode"`
+		OriginalOnly bool   `query:"original_only"`
+	}
+	type VideoSearchOut struct {
+		Body catalog.VideosResponse
+	}
+	huma.Register(s.huma, huma.Operation{
+		OperationID: "search-catalog-videos",
+		Method:      http.MethodGet,
+		Path:        "/api/catalog/videos",
+		Summary:     "Discover online HLS/MP4 episode streams across 6 providers",
+		Tags:        []string{"Catalog"},
+	}, func(ctx context.Context, in *VideoSearchIn) (*VideoSearchOut, error) {
+		if s.deps.Catalog == nil {
+			return &VideoSearchOut{Body: catalog.VideosResponse{Sources: []catalog.OnlineVideoSource{}, Statuses: []catalog.ProviderStatus{}}}, nil
+		}
+		resp := s.deps.Catalog.SearchVideos(ctx, catalog.VideoQuery{
+			Title:        in.Title,
+			TitleEn:      in.TitleEn,
+			TitleRu:      in.TitleRu,
+			IMDbID:       in.IMDbID,
+			Type:         in.Type,
+			MALID:        in.MALID,
+			AniLibriaID:  in.AniLibriaID,
+			Season:       in.Season,
+			Episode:      in.Episode,
+			OriginalOnly: in.OriginalOnly,
+		})
+		return &VideoSearchOut{Body: resp}, nil
+	})
+
+	type AudioSearchIn struct {
+		Title       string `query:"title"`
+		TitleEn     string `query:"title_en"`
+		TitleRu     string `query:"title_ru"`
+		IMDbID      string `query:"imdb_id"`
+		MALID       int64  `query:"mal_id"`
+		AniLibriaID int64  `query:"anilibria_id"`
+		Season      int    `query:"season"`
+		Episode     int    `query:"episode"`
+	}
+	type AudioSearchOut struct {
+		Body catalog.AudioTracksResponse
+	}
+	huma.Register(s.huma, huma.Operation{
+		OperationID: "search-catalog-audio",
+		Method:      http.MethodGet,
+		Path:        "/api/catalog/audio",
+		Summary:     "Discover online original/dubbed audio stems and video-derived audio",
+		Tags:        []string{"Catalog"},
+	}, func(ctx context.Context, in *AudioSearchIn) (*AudioSearchOut, error) {
+		if s.deps.Catalog == nil {
+			return &AudioSearchOut{Body: catalog.AudioTracksResponse{Tracks: []catalog.OnlineAudioTrack{}, Statuses: []catalog.ProviderStatus{}}}, nil
+		}
+		resp := s.deps.Catalog.SearchAudio(ctx, catalog.AudioQuery{
+			Title:       in.Title,
+			TitleEn:     in.TitleEn,
+			TitleRu:     in.TitleRu,
+			IMDbID:      in.IMDbID,
+			MALID:       in.MALID,
+			AniLibriaID: in.AniLibriaID,
+			Season:      in.Season,
+			Episode:     in.Episode,
+		})
+		return &AudioSearchOut{Body: resp}, nil
+	})
+
+	type CharSearchIn struct {
+		Query   string `query:"q"`
+		MALID   int64  `query:"mal_id"`
+		AniDBID int64  `query:"anidb_id"`
+		Title   string `query:"title"`
+		Source  string `query:"source"`
+	}
+	type CharSearchOut struct {
+		Body catalog.CharacterSearchResponse
+	}
+	huma.Register(s.huma, huma.Operation{
+		OperationID: "search-catalog-characters",
+		Method:      http.MethodGet,
+		Path:        "/api/catalog/characters/search",
+		Summary:     "Search online characters across AniDB, AniList, and Shikimori",
+		Tags:        []string{"Catalog"},
+	}, func(ctx context.Context, in *CharSearchIn) (*CharSearchOut, error) {
+		if s.deps.Catalog == nil {
+			return &CharSearchOut{Body: catalog.CharacterSearchResponse{Characters: []catalog.CharacterSearchResult{}}}, nil
+		}
+		resp := s.deps.Catalog.SearchCharacters(ctx, catalog.CharacterSearchQuery{
+			Query:   in.Query,
+			MALID:   in.MALID,
+			AniDBID: in.AniDBID,
+			Title:   in.Title,
+			Source:  in.Source,
+		})
+		return &CharSearchOut{Body: resp}, nil
 	})
 
 	type ImportRemoteSubIn struct {
@@ -112,29 +226,10 @@ func (s *Server) registerCatalogRoutes() {
 		if err != nil {
 			return nil, humaNotFound("project not found")
 		}
-		u, err := url.Parse(in.Body.URL)
-		if err != nil || !strings.EqualFold(u.Scheme, "https") || !isAllowedSubtitleHost(u.Hostname()) {
-			return nil, humaBadRequest(errorsNew("subtitle URL host not in HTTPS allowlist"))
-		}
-
-		client := &http.Client{Timeout: 10 * time.Second}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		client := &http.Client{Timeout: 12 * time.Second}
+		raw, err := providers.DownloadOnlineSubtitle(ctx, client, in.Body.URL)
 		if err != nil {
 			return nil, humaBadRequest(err)
-		}
-		req.Header.Set("User-Agent", "DubDeskStudio/2.0")
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, humaInternal(err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode >= 300 {
-			return nil, humaBadRequest(errorsNew("remote subtitle download failed"))
-		}
-
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		if err != nil {
-			return nil, humaInternal(err)
 		}
 		parsed, err := subtitles.Parse(raw, "auto")
 		if err != nil {
@@ -149,23 +244,70 @@ func (s *Server) registerCatalogRoutes() {
 		}
 		return &struct{ Body ProjectSnapshotDTO }{Body: *snap}, nil
 	})
-}
 
-func isAllowedSubtitleHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	allowed := []string{
-		"opensubtitles.org",
-		"dl.opensubtitles.org",
-		"opensubtitles-v3.strem.io",
-		"smotret-anime.co",
-		"smotret-anime.com",
-		"anilibria.top",
-		"subtitlecat.com",
+	type ImportBestSubsIn struct {
+		ProjectID string `path:"id"`
+		Body      catalog.SubtitleQuery
 	}
-	for _, a := range allowed {
-		if h == a || strings.HasSuffix(h, "."+a) {
-			return true
+	type ImportBestSubsOut struct {
+		Body struct {
+			PrimaryLang       string             `json:"primary_lang,omitempty"`
+			PrimaryFilename   string             `json:"primary_filename,omitempty"`
+			SecondaryLang     string             `json:"secondary_lang,omitempty"`
+			SecondaryFilename string             `json:"secondary_filename,omitempty"`
+			Count             int                `json:"count"`
+			Snapshot          ProjectSnapshotDTO `json:"snapshot"`
 		}
 	}
-	return false
+	huma.Register(s.huma, huma.Operation{
+		OperationID: "import-best-catalog-subtitles",
+		Method:      http.MethodPost,
+		Path:        "/api/projects/{id}/catalog/import-best-subtitles",
+		Summary:     "Auto-select and import best RU primary + EN secondary online subtitles",
+		Tags:        []string{"Catalog"},
+	}, func(ctx context.Context, in *ImportBestSubsIn) (*ImportBestSubsOut, error) {
+		if s.deps.Catalog == nil {
+			return nil, humaBadRequest(errorsNew("catalog disabled"))
+		}
+		proj, err := s.deps.DB.ReadQ.GetProject(ctx, in.ProjectID)
+		if err != nil {
+			return nil, humaNotFound("project not found")
+		}
+		best, err := s.deps.Catalog.FetchBestSubtitles(ctx, in.Body)
+		if err != nil {
+			return nil, humaBadRequest(err)
+		}
+		parsedPrimary, err := subtitles.Parse(best.PrimaryRaw, "auto")
+		if err != nil {
+			return nil, humaBadRequest(err)
+		}
+		if err := s.importParsedSubtitles(ctx, proj, parsedPrimary, best.PrimaryRaw, false); err != nil {
+			return nil, humaInternal(err)
+		}
+		secLang, secFile := "", ""
+		if len(best.SecondaryRaw) > 0 {
+			if parsedSec, serr := subtitles.Parse(best.SecondaryRaw, "auto"); serr == nil && len(parsedSec.Cues) > 0 {
+				if ierr := s.importParsedSubtitles(ctx, proj, parsedSec, best.SecondaryRaw, true); ierr == nil {
+					secLang = best.SecondaryLang
+					if best.Secondary != nil {
+						secFile = best.Secondary.Filename
+					}
+				}
+			}
+		}
+		snap, err := s.loadProjectSnapshot(ctx, proj.ID)
+		if err != nil {
+			return nil, humaInternal(err)
+		}
+		var out ImportBestSubsOut
+		out.Body.PrimaryLang = best.PrimaryLang
+		if best.Primary != nil {
+			out.Body.PrimaryFilename = best.Primary.Filename
+		}
+		out.Body.SecondaryLang = secLang
+		out.Body.SecondaryFilename = secFile
+		out.Body.Count = len(parsedPrimary.Cues)
+		out.Body.Snapshot = *snap
+		return &out, nil
+	})
 }

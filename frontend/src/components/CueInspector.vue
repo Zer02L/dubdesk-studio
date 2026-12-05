@@ -1,334 +1,478 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Clock, Plus, Trash2 } from '@lucide/vue';
-import { apiClient } from '../api/client';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import {
+  Check,
+  Mic,
+  Play,
+  Plus,
+  Square,
+  Trash2,
+  Upload,
+} from '@lucide/vue';
+import { apiClient, audioStreamUrl, type CueTakeDTO } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
 import { useTransportStore } from '../stores/transport';
-import { formatTimecodeSec } from '../utils/timelineMath';
-
-const props = defineProps<{
-  hasPrev?: boolean;
-  hasNext?: boolean;
-  showBackToList?: boolean;
-}>();
-
-const emit = defineEmits<{
-  (e: 'seek', sec: number): void;
-  (e: 'prev'): void;
-  (e: 'next'): void;
-  (e: 'back'): void;
-}>();
+import { CUE_STATUS_META, formatFullTimecode } from '../utils/studioConstants';
 
 const projectStore = useProjectStore();
-const toastStore = useToastStore();
 const transport = useTransportStore();
+const toastStore = useToastStore();
 
-const cue = computed(() => {
+const selectedCue = computed(() => {
   const id = projectStore.selectedCueId;
-  return projectStore.snapshot?.cues.find((c) => c.id === id) || null;
+  if (!id || !projectStore.snapshot) return null;
+  return projectStore.snapshot.cues.find((c) => c.id === id) || null;
 });
 
-const editText = ref('');
-const editSecondary = ref('');
-const editCharId = ref('');
-const editStatus = ref('pending');
-const editStartSec = ref(0);
-const editEndSec = ref(1);
-const editNote = ref('');
+const charId = ref('');
+const startMs = ref(0);
+const endMs = ref(0);
+const text = ref('');
+const secondaryText = ref('');
+const status = ref('pending');
+const reviewNote = ref('');
 const saving = ref(false);
 
-const durationBadge = computed(() => Math.max(0.2, editEndSec.value - editStartSec.value).toFixed(2));
+const isRecording = ref(false);
+const recordElapsedMs = ref(0);
+const uploadingTake = ref(false);
+const takeInputEl = ref<HTMLInputElement | null>(null);
+const previewAudio = ref<HTMLAudioElement | null>(null);
 
-const statusOptions = [
-  { id: 'pending', label: 'Ожидает' },
-  { id: 'recorded', label: 'Записан' },
-  { id: 'approved', label: 'Утверждён' },
-];
+let mediaRecorder: MediaRecorder | null = null;
+let recordChunks: Blob[] = [];
+let recordTimer: ReturnType<typeof setInterval> | null = null;
+let mediaStream: MediaStream | null = null;
+
+const assignedActorId = computed(() => {
+  if (!charId.value || !projectStore.snapshot) return '';
+  const ch = projectStore.snapshot.characters.find((c) => c.id === charId.value);
+  return ch?.actor_id || '';
+});
 
 watch(
-  cue,
-  (val) => {
-    if (!val) return;
-    editText.value = val.text;
-    editSecondary.value = val.secondary_text;
-    editCharId.value = val.character_id || '';
-    editStatus.value = val.status;
-    editStartSec.value = Number((val.start_ms / 1000).toFixed(2));
-    editEndSec.value = Number((val.end_ms / 1000).toFixed(2));
-    editNote.value = val.review_note;
+  selectedCue,
+  (cue) => {
+    if (!cue) return;
+    charId.value = cue.character_id || '';
+    startMs.value = cue.start_ms;
+    endMs.value = cue.end_ms;
+    text.value = cue.text;
+    secondaryText.value = cue.secondary_text || '';
+    status.value = cue.status || 'pending';
+    reviewNote.value = cue.review_note || '';
   },
   { immediate: true }
 );
 
 async function saveCue(): Promise<void> {
-  if (!cue.value || saving.value) return;
+  if (!selectedCue.value) return;
   saving.value = true;
   try {
-    await projectStore.updateCue(cue.value.id, {
-      character_id: editCharId.value,
-      start_ms: Math.round(editStartSec.value * 1000),
-      end_ms: Math.round(Math.max(editStartSec.value + 0.2, editEndSec.value) * 1000),
-      text: editText.value,
-      secondary_text: editSecondary.value,
-      status: editStatus.value,
-      review_note: editNote.value,
+    await projectStore.updateCue(selectedCue.value.id, {
+      character_id: charId.value,
+      start_ms: Math.max(0, Math.round(startMs.value)),
+      end_ms: Math.max(Math.round(startMs.value) + 100, Math.round(endMs.value)),
+      text: text.value,
+      secondary_text: secondaryText.value,
+      status: status.value,
+      review_note: reviewNote.value,
     });
     toastStore.success('Реплика сохранена');
-  } catch (e) {
-    toastStore.error(e instanceof Error ? e.message : 'Ошибка сохранения реплики');
   } finally {
     saving.value = false;
   }
 }
 
-async function addCueAtPlayhead(): Promise<void> {
+function setStartFromPlayhead(): void {
+  const curMs = Math.round(transport.currentTimeSec * 1000);
+  startMs.value = curMs;
+  if (endMs.value <= curMs + 100) {
+    endMs.value = curMs + 1500;
+  }
+}
+
+function setEndFromPlayhead(): void {
+  const curMs = Math.round(transport.currentTimeSec * 1000);
+  endMs.value = Math.max(startMs.value + 150, curMs);
+}
+
+async function createCueHere(): Promise<void> {
   if (!projectStore.projectId) return;
-  const startMs = Math.round(transport.currentTimeSec * 1000);
-  const firstChar = projectStore.snapshot?.characters[0]?.id || '';
+  const s = Math.round(transport.currentTimeSec * 1000);
   const { data } = await apiClient.POST('/api/projects/{id}/cues', {
     params: { path: { id: projectStore.projectId } },
     body: {
-      character_id: firstChar,
-      start_ms: startMs,
-      end_ms: startMs + 3000,
+      character_id: projectStore.snapshot?.characters[0]?.id || '',
+      start_ms: s,
+      end_ms: s + 2500,
       text: 'Новая реплика',
-      status: 'pending',
     },
   });
   if (data) {
     await projectStore.openProject(projectStore.projectId);
     projectStore.selectedCueId = data.id;
-    toastStore.success('Добавлена новая реплика');
   }
 }
 
 async function deleteSelectedCue(): Promise<void> {
-  if (!cue.value || !projectStore.projectId) return;
+  if (!selectedCue.value || !projectStore.projectId) return;
   await apiClient.DELETE('/api/cues/{cueId}', {
-    params: { path: { cueId: cue.value.id } },
+    params: { path: { cueId: selectedCue.value.id } },
   });
   projectStore.selectedCueId = null;
   await projectStore.openProject(projectStore.projectId);
   toastStore.info('Реплика удалена');
 }
 
-function stampStartFromPlayhead(): void {
-  editStartSec.value = Number(transport.currentTimeSec.toFixed(2));
-  if (editEndSec.value <= editStartSec.value) {
-    editEndSec.value = Number((editStartSec.value + 1.5).toFixed(2));
+function cleanupRecorder(): void {
+  if (recordTimer) {
+    clearInterval(recordTimer);
+    recordTimer = null;
+  }
+  if (mediaStream) {
+    for (const tr of mediaStream.getTracks()) tr.stop();
+    mediaStream = null;
+  }
+  mediaRecorder = null;
+  isRecording.value = false;
+}
+
+async function toggleMicRecording(): Promise<void> {
+  if (!selectedCue.value) return;
+  if (isRecording.value && mediaRecorder) {
+    mediaRecorder.stop();
+    return;
+  }
+  try {
+    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recordChunks = [];
+    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
+    mediaRecorder = mime ? new MediaRecorder(mediaStream, { mimeType: mime }) : new MediaRecorder(mediaStream);
+    const targetCueId = selectedCue.value.id;
+    const actor = assignedActorId.value;
+    const startedAt = Date.now();
+    recordElapsedMs.value = 0;
+
+    mediaRecorder.ondataavailable = (ev) => {
+      if (ev.data.size > 0) recordChunks.push(ev.data);
+    };
+    mediaRecorder.onstop = async () => {
+      const blob = new Blob(recordChunks, { type: mediaRecorder?.mimeType || 'audio/webm' });
+      cleanupRecorder();
+      if (blob.size < 256) return;
+      uploadingTake.value = true;
+      try {
+        await projectStore.uploadCueTake(targetCueId, blob, {
+          actorId: actor,
+          filename: `take_${Date.now()}.webm`,
+        });
+        toastStore.success('Дубль записан и привязан к реплике');
+      } catch (err) {
+        toastStore.error(err instanceof Error ? err.message : 'Ошибка загрузки дубля');
+      } finally {
+        uploadingTake.value = false;
+      }
+    };
+
+    mediaRecorder.start(100);
+    isRecording.value = true;
+    recordTimer = setInterval(() => {
+      recordElapsedMs.value = Date.now() - startedAt;
+    }, 100);
+  } catch {
+    cleanupRecorder();
+    toastStore.error('Нет доступа к микрофону в браузере');
   }
 }
 
-function stampEndFromPlayhead(): void {
-  editEndSec.value = Number(Math.max(editStartSec.value + 0.3, transport.currentTimeSec).toFixed(2));
+async function handleTakeFileUpload(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || !selectedCue.value) return;
+  uploadingTake.value = true;
+  try {
+    await projectStore.uploadCueTake(selectedCue.value.id, file, {
+      actorId: assignedActorId.value,
+      filename: file.name,
+    });
+    toastStore.success(`Дубль «${file.name}» добавлен`);
+  } catch (err) {
+    toastStore.error(err instanceof Error ? err.message : 'Ошибка загрузки файла дубля');
+  } finally {
+    uploadingTake.value = false;
+  }
 }
+
+function playTake(tk: CueTakeDTO): void {
+  if (!projectStore.projectId) return;
+  const rel = tk.opus_rel_path || tk.wav_rel_path;
+  if (!rel) return;
+  if (previewAudio.value) {
+    previewAudio.value.pause();
+  }
+  const aud = new Audio(audioStreamUrl(projectStore.projectId, rel));
+  previewAudio.value = aud;
+  void aud.play().catch(() => {});
+}
+
+async function setActiveTake(takeId: string): Promise<void> {
+  if (!selectedCue.value) return;
+  await projectStore.updateCue(selectedCue.value.id, { active_take_id: takeId });
+  toastStore.info('Выбран активный дубль');
+}
+
+async function removeTake(takeId: string): Promise<void> {
+  if (!selectedCue.value) return;
+  try {
+    await projectStore.deleteCueTake(selectedCue.value.id, takeId);
+    toastStore.info('Дубль удалён');
+  } catch (err) {
+    toastStore.error(err instanceof Error ? err.message : 'Ошибка удаления дубля');
+  }
+}
+
+onBeforeUnmount(() => {
+  cleanupRecorder();
+  previewAudio.value?.pause();
+});
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
-    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2">
-      <div class="flex items-center gap-1.5">
-        <button
-          v-if="props.showBackToList"
-          type="button"
-          class="inline-flex items-center gap-1 rounded border border-border-strong bg-elevated px-2 py-1 text-xs text-ink-muted hover:bg-hover hover:text-ink"
-          @click="emit('back')"
-        >
-          <ArrowLeft class="h-3.5 w-3.5 shrink-0" />
-          <span>Список</span>
-        </button>
+  <div class="flex h-full min-h-0 flex-col overflow-y-auto p-3 text-xs">
+    <input ref="takeInputEl" type="file" accept="audio/*" class="hidden" @change="handleTakeFileUpload" />
 
+    <div class="mb-2.5 flex items-center justify-between">
+      <h3 class="font-display text-xs font-bold tracking-wide text-ink uppercase">Инспектор реплики</h3>
+      <div class="flex items-center gap-1">
         <button
           type="button"
-          aria-label="Предыдущая реплика"
-          :disabled="props.hasPrev === false"
-          class="rounded border border-border-strong bg-elevated p-1 text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-40"
-          @click="emit('prev')"
+          class="inline-flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] font-semibold text-amber hover:border-amber/60 hover:bg-hover"
+          @click="createCueHere"
         >
-          <ChevronLeft class="h-3.5 w-3.5" />
+          <Plus class="h-3 w-3" />
+          Добавить
         </button>
         <button
+          v-if="selectedCue"
           type="button"
-          aria-label="Следующая реплика"
-          :disabled="props.hasNext === false"
-          class="rounded border border-border-strong bg-elevated p-1 text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-40"
-          @click="emit('next')"
+          aria-label="Удалить реплику"
+          class="rounded border border-hairline bg-elevated p-1 text-ink-muted hover:border-record/50 hover:text-record"
+          @click="deleteSelectedCue"
         >
-          <ChevronRight class="h-3.5 w-3.5" />
-        </button>
-      </div>
-
-      <button
-        type="button"
-        class="inline-flex items-center gap-1 rounded border border-border-strong bg-elevated px-2.5 py-1 text-xs font-medium text-ink hover:bg-hover"
-        @click="addCueAtPlayhead"
-      >
-        <Plus class="h-3.5 w-3.5 shrink-0 text-amber" />
-        <span>Добавить</span>
-      </button>
-    </div>
-
-    <div v-if="!cue" class="space-y-2 py-2 text-xs text-ink-muted">
-      <p>Выберите реплику на таймлайне или из списка, чтобы отредактировать текст, таймкод и статус.</p>
-      <div v-if="projectStore.loading" class="rounded bg-elevated p-3 text-ink-muted">Загрузка реплик...</div>
-      <div v-else-if="projectStore.error" class="rounded bg-elevated p-3 text-record">
-        {{ projectStore.error }}
-        <button type="button" class="ml-2 underline" @click="projectStore.ensureInitialProject()">Повторить</button>
-      </div>
-      <div v-else-if="!(projectStore.snapshot?.cues || []).length" class="rounded bg-elevated p-3 text-ink-muted">
-        Список реплик пуст. Нажмите «Добавить» или импортируйте субтитры.
-      </div>
-      <div v-else class="max-h-72 space-y-1 overflow-y-auto pt-1">
-        <button
-          v-for="row in (projectStore.snapshot?.cues || []).slice(0, 80)"
-          :key="row.id"
-          type="button"
-          class="flex w-full items-start justify-between gap-2 rounded border border-hairline bg-elevated px-2.5 py-1.5 text-left hover:bg-hover"
-          @click="
-            projectStore.selectedCueId = row.id;
-            emit('seek', row.start_ms / 1000);
-          "
-        >
-          <div class="min-w-0 flex-1">
-            <div class="font-mono-tabular text-[11px] text-amber">{{ formatTimecodeSec(row.start_ms / 1000) }}</div>
-            <div class="truncate text-xs text-ink">{{ row.text }}</div>
-          </div>
-          <span class="shrink-0 rounded bg-canvas px-1.5 py-0.5 text-[10px] text-ink-muted">{{ row.status }}</span>
+          <Trash2 class="h-3.5 w-3.5" />
         </button>
       </div>
     </div>
 
-    <div v-else class="space-y-2.5 text-xs" @keydown.ctrl.enter.prevent="saveCue" @keydown.meta.enter.prevent="saveCue">
-      <div class="grid grid-cols-2 gap-2">
-        <div>
-          <div class="mb-1 flex items-center justify-between">
-            <label for="cue-start" class="text-ink-muted">Начало (с)</label>
-            <button
-              type="button"
-              class="inline-flex items-center gap-0.5 text-[11px] text-amber hover:underline"
-              title="Подставить текущее время плеера"
-              @click="stampStartFromPlayhead"
-            >
-              <Clock class="h-3 w-3 shrink-0" />
-              <span>С плеера</span>
-            </button>
-          </div>
-          <input
-            id="cue-start"
-            v-model.number="editStartSec"
-            type="number"
-            step="0.05"
-            class="font-mono-tabular w-full rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-ink"
-          />
-        </div>
-        <div>
-          <div class="mb-1 flex items-center justify-between">
-            <label for="cue-end" class="text-ink-muted">Конец (с) · {{ durationBadge }} с</label>
-            <button
-              type="button"
-              class="inline-flex items-center gap-0.5 text-[11px] text-amber hover:underline"
-              title="Подставить текущее время плеера"
-              @click="stampEndFromPlayhead"
-            >
-              <Clock class="h-3 w-3 shrink-0" />
-              <span>С плеера</span>
-            </button>
-          </div>
-          <input
-            id="cue-end"
-            v-model.number="editEndSec"
-            type="number"
-            step="0.05"
-            class="font-mono-tabular w-full rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-ink"
-          />
-        </div>
-      </div>
+    <div v-if="!selectedCue" class="rounded-lg border border-dashed border-hairline bg-elevated/40 p-5 text-center text-ink-muted">
+      Выберите реплику в сценарии слева или на таймлайне, чтобы редактировать текст, тайминги и дубли.
+    </div>
 
+    <form v-else class="space-y-3" @submit.prevent="saveCue">
       <div>
-        <label for="cue-char" class="mb-1 block text-ink-muted">Персонаж</label>
+        <label class="mb-1 block text-[11px] font-medium text-ink-muted">Персонаж</label>
         <select
-          id="cue-char"
-          v-model="editCharId"
-          class="w-full rounded border border-border-strong bg-elevated px-2 py-1.5 text-ink"
+          v-model="charId"
+          class="w-full rounded border border-hairline bg-elevated px-2.5 py-1.5 text-xs text-ink"
         >
-          <option value="">Без персонажа</option>
-          <option v-for="ch in projectStore.snapshot?.characters || []" :key="ch.id" :value="ch.id">
+          <option value="">— Без персонажа —</option>
+          <option
+            v-for="ch in projectStore.snapshot?.characters || []"
+            :key="ch.id"
+            :value="ch.id"
+          >
             {{ ch.name }}
           </option>
         </select>
       </div>
 
+      <!-- Timing grid with playhead capture -->
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <div class="mb-1 flex items-center justify-between text-[11px] text-ink-muted">
+            <span>Начало (мс)</span>
+            <button type="button" class="text-[10px] text-amber hover:underline" @click="setStartFromPlayhead">
+              От курсора
+            </button>
+          </div>
+          <input
+            v-model.number="startMs"
+            type="number"
+            min="0"
+            step="50"
+            class="w-full rounded border border-hairline bg-elevated px-2 py-1 font-mono-tabular text-xs text-ink"
+          />
+        </div>
+        <div>
+          <div class="mb-1 flex items-center justify-between text-[11px] text-ink-muted">
+            <span>Конец (мс)</span>
+            <button type="button" class="text-[10px] text-amber hover:underline" @click="setEndFromPlayhead">
+              От курсора
+            </button>
+          </div>
+          <input
+            v-model.number="endMs"
+            type="number"
+            min="100"
+            step="50"
+            class="w-full rounded border border-hairline bg-elevated px-2 py-1 font-mono-tabular text-xs text-ink"
+          />
+        </div>
+      </div>
+
       <div>
-        <span class="mb-1 block text-ink-muted">Статус дубля</span>
-        <div class="grid grid-cols-3 gap-1">
+        <label class="mb-1 block text-[11px] font-medium text-ink-muted">Текст дубляжа</label>
+        <textarea
+          v-model="text"
+          rows="3"
+          class="w-full rounded border border-hairline bg-elevated px-2.5 py-1.5 text-xs text-ink"
+          @keydown.ctrl.enter.prevent="saveCue"
+        />
+      </div>
+
+      <div>
+        <label class="mb-1 block text-[11px] font-medium text-ink-muted">Оригинал / EN</label>
+        <textarea
+          v-model="secondaryText"
+          rows="2"
+          class="w-full rounded border border-hairline bg-elevated px-2.5 py-1.5 text-xs text-ink-muted"
+          @keydown.ctrl.enter.prevent="saveCue"
+        />
+      </div>
+
+      <!-- Status pills -->
+      <div>
+        <label class="mb-1 block text-[11px] font-medium text-ink-muted">Статус реплики</label>
+        <div class="grid grid-cols-4 gap-1">
           <button
-            v-for="opt in statusOptions"
-            :key="opt.id"
+            v-for="(meta, key) in CUE_STATUS_META"
+            :key="key"
             type="button"
-            class="rounded border px-2 py-1 font-semibold transition-colors"
-            :class="
-              editStatus === opt.id
-                ? 'border-amber bg-amber text-canvas'
-                : 'border-border-strong bg-elevated text-ink-muted hover:bg-hover hover:text-ink'
-            "
-            @click="editStatus = opt.id"
+            class="rounded border px-1.5 py-1 text-[10px] font-semibold transition-colors"
+            :class="status === key ? meta.badgeCls : 'border-hairline bg-elevated text-ink-subtle hover:text-ink'"
+            @click="status = key"
           >
-            {{ opt.label }}
+            {{ meta.label }}
           </button>
         </div>
       </div>
 
       <div>
-        <label for="cue-text" class="mb-1 block text-ink-muted">Текст дубляжа</label>
-        <textarea
-          id="cue-text"
-          v-model="editText"
-          rows="3"
-          class="w-full rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-ink"
-        />
-      </div>
-
-      <div>
-        <label for="cue-secondary" class="mb-1 block text-ink-muted">Оригинальный текст (EN / JP)</label>
-        <textarea
-          id="cue-secondary"
-          v-model="editSecondary"
-          rows="2"
-          class="w-full rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-ink-muted"
-        />
-      </div>
-
-      <div>
-        <label for="cue-note" class="mb-1 block text-ink-muted">Режиссёрская заметка</label>
+        <label class="mb-1 block text-[11px] font-medium text-ink-muted">Режиссёрская заметка</label>
         <input
-          id="cue-note"
-          v-model="editNote"
+          v-model="reviewNote"
           type="text"
-          class="w-full rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-ink"
+          placeholder="Интонация, пауза, акцент..."
+          class="w-full rounded border border-hairline bg-elevated px-2.5 py-1 text-xs text-ink"
         />
       </div>
 
-      <div class="flex items-center justify-between gap-2 pt-1">
-        <button
-          type="button"
-          class="inline-flex items-center gap-1 rounded border border-record/40 px-2.5 py-1.5 text-record hover:bg-hover"
-          @click="deleteSelectedCue"
-        >
-          <Trash2 class="h-3.5 w-3.5 shrink-0" />
-          <span>Удалить</span>
-        </button>
+      <button
+        type="submit"
+        :disabled="saving"
+        class="w-full rounded bg-amber py-1.5 text-xs font-bold text-canvas hover:bg-amber/90 disabled:opacity-50"
+      >
+        {{ saving ? 'Сохранение...' : 'Сохранить (Ctrl+Enter)' }}
+      </button>
 
-        <button
-          type="button"
-          :disabled="saving"
-          class="inline-flex items-center gap-1.5 rounded bg-amber px-3 py-1.5 font-semibold text-canvas hover:opacity-90 disabled:opacity-50"
-          @click="saveCue"
-        >
-          <Check class="h-3.5 w-3.5 shrink-0" />
-          <span>{{ saving ? 'Сохранение...' : 'Сохранить (Ctrl+Enter)' }}</span>
-        </button>
+      <!-- Per-cue voice takes (MediaRecorder + file upload + active take selector) -->
+      <div class="border-t border-hairline pt-3">
+        <div class="mb-2 flex items-center justify-between">
+          <span class="font-display text-[11px] font-bold tracking-wide text-ink uppercase">
+            Дубли ({{ selectedCue.takes.length }})
+          </span>
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              :disabled="uploadingTake"
+              class="flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition-colors"
+              :class="
+                isRecording
+                  ? 'border-record bg-record text-white animate-pulse'
+                  : 'border-rose-500/40 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
+              "
+              @click="toggleMicRecording"
+            >
+              <Square v-if="isRecording" class="h-3 w-3 fill-current" />
+              <Mic v-else class="h-3 w-3" />
+              <span>{{ isRecording ? formatFullTimecode(recordElapsedMs).slice(0, 5) : 'Записать' }}</span>
+            </button>
+
+            <button
+              type="button"
+              :disabled="uploadingTake"
+              title="Загрузить WAV/MP3 дубль"
+              class="rounded border border-hairline bg-elevated p-1 text-ink-muted hover:text-ink"
+              @click="takeInputEl?.click()"
+            >
+              <Upload class="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div v-if="selectedCue.takes.length === 0" class="rounded bg-elevated/40 p-2 text-center text-[11px] text-ink-subtle">
+          Дубли не записаны — используйте микрофон или комнату Double-Ender.
+        </div>
+
+        <div v-else class="space-y-1.5">
+          <div
+            v-for="(tk, idx) in selectedCue.takes"
+            :key="tk.id"
+            class="flex items-center justify-between gap-2 rounded border px-2 py-1.5"
+            :class="
+              selectedCue.active_take_id === tk.id
+                ? 'border-teal/60 bg-teal/10'
+                : 'border-hairline bg-elevated'
+            "
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <span class="font-mono-tabular text-[11px] font-semibold text-ink">
+                  Дубль #{{ selectedCue.takes.length - idx }}
+                </span>
+                <span v-if="tk.duration_ms > 0" class="font-mono-tabular text-[10px] text-ink-subtle">
+                  {{ (tk.duration_ms / 1000).toFixed(1) }}с
+                </span>
+              </div>
+            </div>
+
+            <div class="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                title="Прослушать дубль"
+                class="rounded border border-hairline bg-surface p-1 text-ink-muted hover:text-ink"
+                @click="playTake(tk)"
+              >
+                <Play class="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                :title="selectedCue.active_take_id === tk.id ? 'Активный дубль' : 'Выбрать активным'"
+                class="rounded border p-1 transition-colors"
+                :class="
+                  selectedCue.active_take_id === tk.id
+                    ? 'border-teal bg-teal text-canvas'
+                    : 'border-hairline bg-surface text-ink-muted hover:text-ink'
+                "
+                @click="setActiveTake(tk.id)"
+              >
+                <Check class="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                title="Удалить дубль"
+                class="rounded border border-hairline bg-surface p-1 text-ink-subtle hover:border-record/50 hover:text-record"
+                @click="removeTake(tk.id)"
+              >
+                <Trash2 class="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
-    </div>
+    </form>
   </div>
 </template>

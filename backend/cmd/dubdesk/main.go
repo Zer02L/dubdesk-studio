@@ -132,10 +132,23 @@ func main() {
 		catalog.NewHostLimiter(),
 		providers.NewShikimori("", httpClient),
 		providers.NewAniLibria("", "", httpClient),
+		providers.NewYummyAnimeCatalog("", httpClient),
 		providers.NewJikan("", httpClient),
 		providers.NewCinemeta("", httpClient),
 		providers.NewOpenSubtitles("", "", httpClient),
 	)
+	videoDisc := providers.NewVideoDiscoveryService(httpClient, "", mediaEnv.FFprobePath)
+	audioDisc := providers.NewAudioDiscoveryService(httpClient, videoDisc)
+	charSearch := providers.NewCharacterSearchService(httpClient)
+	detEnrich := providers.NewDetailsEnrichmentService(httpClient, "", "", "")
+	subDisc := providers.NewSubtitleDiscoveryService(httpClient)
+	catSvc.SetVideoDiscoverer(videoDisc)
+	catSvc.SetAudioDiscoverer(audioDisc)
+	catSvc.SetCharacterSearcher(charSearch)
+	catSvc.SetDetailsEnricher(detEnrich)
+	catSvc.SetBestSubtitlesFetcher(subDisc)
+	catSvc.SetSubtitleExtraSearcher(subDisc)
+
 	if extProvs, perr := providers.LoadManifestProviders(filepath.Join(absDataDir, "providers"), httpClient); perr == nil {
 		for _, p := range extProvs {
 			catSvc.RegisterProvider(p)

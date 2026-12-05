@@ -6,13 +6,13 @@ SELECT * FROM actors WHERE id = ? LIMIT 1;
 
 -- name: CreateActor :one
 INSERT INTO actors (
-    id, project_id, name, voice_type, color_hex, device_latency_ms, discord_user_id
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+    id, project_id, name, voice_type, gender, color_hex, device_latency_ms, discord_user_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: UpdateActor :one
 UPDATE actors
-SET name = ?, voice_type = ?, color_hex = ?, device_latency_ms = ?, discord_user_id = ?
+SET name = ?, voice_type = ?, gender = ?, color_hex = ?, device_latency_ms = ?, discord_user_id = ?
 WHERE id = ?
 RETURNING *;
 
@@ -27,13 +27,13 @@ SELECT * FROM characters WHERE id = ? LIMIT 1;
 
 -- name: CreateCharacter :one
 INSERT INTO characters (
-    id, project_id, name, role, actor_id, color_hex, muted, solo, note
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    id, project_id, name, role, gender, actor_id, color_hex, muted, solo, note, avatar_url, aliases_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: UpdateCharacter :one
 UPDATE characters
-SET name = ?, role = ?, actor_id = ?, color_hex = ?, muted = ?, solo = ?, note = ?
+SET name = ?, role = ?, gender = ?, actor_id = ?, color_hex = ?, muted = ?, solo = ?, note = ?, avatar_url = ?, aliases_json = ?
 WHERE id = ?
 RETURNING *;
 

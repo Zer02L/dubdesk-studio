@@ -15,6 +15,13 @@ export const useTransportStore = defineStore('transport', () => {
   const scrollStartSec = ref(0);
   const autoFollow = ref(true);
   const externalMpvActive = ref(false);
+  const volume = ref(0.85);
+  const muted = ref(false);
+  const loopCueId = ref<string | null>(null);
+  const showSubtitles = ref(true);
+  const showSecondaryText = ref(true);
+  const showWaveform = ref(true);
+  const showRythmo = ref(false);
   const mixer = new DubPreviewMixer();
 
   let activeHandlers: TransportHandlers | null = null;
@@ -57,6 +64,25 @@ export const useTransportStore = defineStore('transport', () => {
     setTime(target);
   }
 
+  function setVolume(val: number): void {
+    volume.value = Math.max(0, Math.min(1, val));
+    if (volume.value > 0 && muted.value) {
+      muted.value = false;
+    }
+  }
+
+  function toggleMuted(): void {
+    muted.value = !muted.value;
+  }
+
+  function toggleLoopCue(cueId: string | null): void {
+    if (!cueId) {
+      loopCueId.value = null;
+      return;
+    }
+    loopCueId.value = loopCueId.value === cueId ? null : cueId;
+  }
+
   return {
     currentTimeSec,
     playing,
@@ -65,10 +91,20 @@ export const useTransportStore = defineStore('transport', () => {
     scrollStartSec,
     autoFollow,
     externalMpvActive,
+    volume,
+    muted,
+    loopCueId,
+    showSubtitles,
+    showSecondaryText,
+    showWaveform,
+    showRythmo,
     mixer,
     setTime,
     setPlaying,
     setRate,
+    setVolume,
+    toggleMuted,
+    toggleLoopCue,
     registerHandlers,
     requestTogglePlay,
     requestSeek,

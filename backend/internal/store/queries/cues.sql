@@ -37,11 +37,17 @@ INSERT INTO cue_takes (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
+-- name: GetCueTake :one
+SELECT * FROM cue_takes WHERE id = ? LIMIT 1;
+
 -- name: DeleteCueTake :exec
 DELETE FROM cue_takes WHERE id = ?;
 
 -- name: ListSubtitleStylesByProject :many
 SELECT * FROM subtitle_styles WHERE project_id = ? ORDER BY is_builtin DESC, name ASC;
+
+-- name: GetSubtitleStyle :one
+SELECT * FROM subtitle_styles WHERE id = ? LIMIT 1;
 
 -- name: GetActiveSubtitleStyle :one
 SELECT * FROM subtitle_styles WHERE project_id = ? AND is_active = 1 LIMIT 1;

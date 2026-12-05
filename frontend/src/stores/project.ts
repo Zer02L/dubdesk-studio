@@ -3,10 +3,13 @@ import { computed, ref } from 'vue';
 import {
   apiClient,
   audioStreamUrl,
+  normalizeCharacterDTO,
   normalizeSnapshot,
   normalizeWorkload,
   peaksUrl,
+  uploadCueTakeMultipart,
   type AudioTrackDTO,
+  type CharacterDTO,
   type CueDTO,
   type ProjectDTO,
   type ProjectSnapshotDTO,
@@ -27,6 +30,8 @@ export const useProjectStore = defineStore('project', () => {
   // Active video stream source (resolved from HLS proxy, online URL, or local Syncplay ObjectURL)
   const activeVideoUrl = ref<string>('');
   const activeVideoKind = ref<'hls' | 'mp4' | 'syncplay' | ''>('');
+  const activeVideoLabel = ref<string>('');
+  const activeVideoProxyRequired = ref<boolean>(false);
   const localSyncplayFileName = ref('');
   const localSyncplayFingerprint = ref('');
 
@@ -175,6 +180,8 @@ export const useProjectStore = defineStore('project', () => {
     if (online) {
       activeVideoUrl.value = online.rel_path;
       activeVideoKind.value = online.rel_path.includes('.m3u8') ? 'hls' : 'mp4';
+      activeVideoLabel.value = 'Онлайн-поток';
+      activeVideoProxyRequired.value = false;
       return;
     }
     const localVideo = assets.find((a) => a.kind === 'original_video');
@@ -182,10 +189,32 @@ export const useProjectStore = defineStore('project', () => {
       // Check if an HLS playlist is already active or fall back to Range asset streaming
       activeVideoUrl.value = `/api/projects/${encodeURIComponent(snapshot.value.project.id)}/media/assets/${encodeURIComponent(localVideo.id)}/stream`;
       activeVideoKind.value = 'mp4';
+      activeVideoLabel.value = localVideo.rel_path.split('/').pop() || 'Локальное видео';
+      activeVideoProxyRequired.value = false;
       return;
     }
     activeVideoUrl.value = '';
     activeVideoKind.value = '';
+    activeVideoLabel.value = '';
+    activeVideoProxyRequired.value = false;
+  }
+
+  function setOnlineVideoSource(
+    url: string,
+    kind: 'hls' | 'mp4' | 'syncplay' | '' = '',
+    label = '',
+    proxyRequired = false
+  ): void {
+    activeVideoUrl.value = url;
+    if (kind) {
+      activeVideoKind.value = kind;
+    } else if (!url) {
+      activeVideoKind.value = '';
+    } else {
+      activeVideoKind.value = url.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
+    }
+    activeVideoLabel.value = label;
+    activeVideoProxyRequired.value = proxyRequired;
   }
 
   async function startHlsStream(audioTrackIndex = 0, startSec = 0, lowBitrate720p = false): Promise<void> {
@@ -210,6 +239,7 @@ export const useProjectStore = defineStore('project', () => {
         text: patch.text,
         secondary_text: patch.secondary_text,
         status: patch.status,
+        active_take_id: patch.active_take_id,
         review_note: patch.review_note,
       },
     });
@@ -221,6 +251,203 @@ export const useProjectStore = defineStore('project', () => {
       };
       await refreshWorkload();
     }
+  }
+
+  async function updateProjectMeta(patch: {
+    title_ru?: string;
+    title_en?: string;
+    duration_ms?: number;
+    mal_id?: number;
+    imdb_id?: string;
+    anilibria_id?: number;
+    anidb_id?: number;
+    season?: number;
+    episode_num?: number;
+    episode_title?: string;
+    poster_url?: string;
+  }): Promise<void> {
+    if (!projectId.value) return;
+    const { data } = await apiClient.PATCH('/api/projects/{id}', {
+      params: { path: { id: projectId.value } },
+      body: patch,
+    });
+    if (data) {
+      applySnapshot(normalizeSnapshot(data));
+      await fetchProjectsList();
+    }
+  }
+
+  async function batchCreateCharacters(
+    characters: Array<{
+      name: string;
+      role?: string;
+      gender?: string;
+      actor_id?: string;
+      color_hex?: string;
+      note?: string;
+      avatar_url?: string;
+      aliases?: string[];
+    }>
+  ): Promise<CharacterDTO[]> {
+    if (!projectId.value || characters.length === 0) return [];
+    const { data, error: apiErr } = await apiClient.POST('/api/projects/{id}/characters/batch', {
+      params: { path: { id: projectId.value } },
+      body: { characters },
+    });
+    if (apiErr || !data) {
+      throw new Error('Не удалось импортировать персонажей');
+    }
+    const list = (data.characters || []).map(normalizeCharacterDTO);
+    if (snapshot.value) {
+      snapshot.value = { ...snapshot.value, characters: list };
+      await refreshWorkload();
+    }
+    return list;
+  }
+
+  async function classifyGenders(forceRedetect = false): Promise<{
+    male_count: number;
+    female_count: number;
+    neutral_count: number;
+  }> {
+    if (!projectId.value) return { male_count: 0, female_count: 0, neutral_count: 0 };
+    const { data, error: apiErr } = await apiClient.POST('/api/projects/{id}/casting/classify-genders', {
+      params: { path: { id: projectId.value } },
+      body: { force_redetect: forceRedetect },
+    });
+    if (apiErr || !data) {
+      throw new Error('Ошибка автоопределения пола');
+    }
+    if (snapshot.value) {
+      snapshot.value = {
+        ...snapshot.value,
+        characters: (data.characters || []).map(normalizeCharacterDTO),
+      };
+      await refreshWorkload();
+    }
+    return {
+      male_count: data.male_count,
+      female_count: data.female_count,
+      neutral_count: data.neutral_count,
+    };
+  }
+
+  async function shiftAllCues(deltaMs: number): Promise<void> {
+    if (!projectId.value || deltaMs === 0) return;
+    const { data, error: apiErr } = await apiClient.POST('/api/projects/{id}/cues/shift', {
+      params: { path: { id: projectId.value } },
+      body: { delta_ms: Math.round(deltaMs) },
+    });
+    if (apiErr || !data) {
+      throw new Error('Не удалось сдвинуть тайминги');
+    }
+    applySnapshot(normalizeSnapshot(data));
+    await refreshWorkload();
+  }
+
+  async function swapCueLanguages(): Promise<void> {
+    if (!projectId.value) return;
+    const { data, error: apiErr } = await apiClient.POST('/api/projects/{id}/cues/swap-languages', {
+      params: { path: { id: projectId.value } },
+    });
+    if (apiErr || !data) {
+      throw new Error('Не удалось поменять языки реплик');
+    }
+    applySnapshot(normalizeSnapshot(data));
+  }
+
+  async function uploadCueTake(
+    cueId: string,
+    file: Blob | File,
+    opts: { actorId?: string; startOffsetMs?: number; filename?: string } = {}
+  ): Promise<CueDTO> {
+    const updatedCue = await uploadCueTakeMultipart(cueId, file, opts);
+    if (snapshot.value) {
+      snapshot.value = {
+        ...snapshot.value,
+        cues: snapshot.value.cues.map((c) => (c.id === cueId ? updatedCue : c)),
+      };
+      await refreshWorkload();
+    }
+    return updatedCue;
+  }
+
+  async function deleteCueTake(cueId: string, takeId: string): Promise<void> {
+    const { data, error: apiErr } = await apiClient.DELETE('/api/cues/{cueId}/takes/{takeId}', {
+      params: { path: { cueId, takeId } },
+    });
+    if (apiErr || !data) {
+      throw new Error('Не удалось удалить дубль');
+    }
+    const normalized: CueDTO = { ...data, takes: data.takes || [] };
+    if (snapshot.value) {
+      snapshot.value = {
+        ...snapshot.value,
+        cues: snapshot.value.cues.map((c) => (c.id === cueId ? normalized : c)),
+      };
+      await refreshWorkload();
+    }
+  }
+
+  async function deleteSubtitleStyle(styleId: string): Promise<void> {
+    const { error: apiErr } = await apiClient.DELETE('/api/subtitle-styles/{styleId}', {
+      params: { path: { styleId } },
+    });
+    if (apiErr) {
+      throw new Error('Нельзя удалить встроенный стиль');
+    }
+    if (snapshot.value) {
+      snapshot.value = {
+        ...snapshot.value,
+        subtitle_styles: snapshot.value.subtitle_styles.filter((s) => s.id !== styleId),
+      };
+    }
+  }
+
+  async function importAudioFromUrl(payload: {
+    url: string;
+    name?: string;
+    source?: string;
+    kind?: string;
+    actor_id?: string;
+    start_ms?: number;
+  }): Promise<AudioTrackDTO> {
+    if (!projectId.value) throw new Error('Нет активного проекта');
+    const { data, error: apiErr } = await apiClient.POST('/api/projects/{id}/audio/import-url', {
+      params: { path: { id: projectId.value } },
+      body: payload,
+    });
+    if (apiErr || !data) {
+      throw new Error('Не удалось импортировать аудио по ссылке');
+    }
+    await openProject(projectId.value);
+    return data;
+  }
+
+  async function importBestSubtitles(query: {
+    title?: string;
+    title_en?: string;
+    title_ru?: string;
+    imdb_id?: string;
+    mal_id?: number;
+    anilibria_id?: number;
+    season?: number;
+    episode?: number;
+  }) {
+    if (!projectId.value) throw new Error('Нет активного проекта');
+    const { data, error: apiErr } = await apiClient.POST(
+      '/api/projects/{id}/catalog/import-best-subtitles',
+      {
+        params: { path: { id: projectId.value } },
+        body: query,
+      }
+    );
+    if (apiErr || !data) {
+      throw new Error('Подходящие RU/EN субтитры не найдены');
+    }
+    applySnapshot(normalizeSnapshot(data.snapshot));
+    await refreshWorkload();
+    return data;
   }
 
   async function updateTrack(trackId: string, patch: Partial<AudioTrackDTO>): Promise<void> {
@@ -260,6 +487,8 @@ export const useProjectStore = defineStore('project', () => {
     error,
     activeVideoUrl,
     activeVideoKind,
+    activeVideoLabel,
+    activeVideoProxyRequired,
     localSyncplayFileName,
     localSyncplayFingerprint,
     projectId,
@@ -275,9 +504,20 @@ export const useProjectStore = defineStore('project', () => {
     refreshWorkload,
     loadAllPeaks,
     resolveDefaultVideoSource,
+    setOnlineVideoSource,
     startHlsStream,
     updateCue,
     updateTrack,
+    updateProjectMeta,
+    batchCreateCharacters,
+    classifyGenders,
+    shiftAllCues,
+    swapCueLanguages,
+    uploadCueTake,
+    deleteCueTake,
+    deleteSubtitleStyle,
+    importAudioFromUrl,
+    importBestSubtitles,
     trackStreamUrl,
   };
 });

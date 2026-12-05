@@ -56,7 +56,25 @@
 /* Slim studio scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-border-strong) var(--color-canvas);
+  scrollbar-color: #2A303D #0D0F13;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: #0D0F13;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: #2A303D;
+  border-radius: 4px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: #3B4354;
 }
 
 /* Precision studio range sliders */
@@ -66,6 +84,7 @@ input[type="range"].studio-slider {
   height: 4px;
   background: var(--color-hairline);
   border-radius: 2px;
+  outline: none;
 }
 
 input[type="range"].studio-slider::-webkit-slider-thumb {
@@ -82,6 +101,15 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
 
 input[type="range"].studio-slider::-webkit-slider-thumb:hover {
   transform: scale(1.15);
+}
+
+input[type="range"].studio-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--color-amber);
+  cursor: pointer;
+  border: 1px solid var(--color-canvas);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -14,19 +14,23 @@ type Actor struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	VoiceType string `json:"voice_type"`
+	Gender    string `json:"gender,omitempty"`
 	ColorHex  string `json:"color_hex"`
 }
 
 // Character describes a character assigned (or unassigned) to an actor.
 type Character struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Role     string `json:"role"`
-	ActorID  string `json:"actor_id,omitempty"`
-	ColorHex string `json:"color_hex"`
-	Muted    bool   `json:"muted"`
-	Solo     bool   `json:"solo"`
-	Note     string `json:"note,omitempty"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Role      string   `json:"role"`
+	Gender    string   `json:"gender,omitempty"`
+	ActorID   string   `json:"actor_id,omitempty"`
+	ColorHex  string   `json:"color_hex"`
+	Muted     bool     `json:"muted"`
+	Solo      bool     `json:"solo"`
+	Note      string   `json:"note,omitempty"`
+	AvatarURL string   `json:"avatar_url,omitempty"`
+	Aliases   []string `json:"aliases,omitempty"`
 }
 
 // Cue describes a dialogue cue in integer milliseconds.
@@ -225,8 +229,8 @@ func ComputeWorkloads(cues []Cue, characters []Character, actors []Actor) Worklo
 }
 
 // AutoBalance assigns unassigned characters (or all characters when reassignAll is true)
-// to actors by sorting characters by speech duration descending and picking the actor that
-// minimizes new <800ms conflicts first and total speech load second.
+// to actors by matching character gender to actor voice gender, minimizing <800ms conflicts,
+// and balancing total speech load.
 func AutoBalance(cues []Cue, characters []Character, actors []Actor, minGapMs int64, reassignAll bool) []Character {
 	if minGapMs <= 0 {
 		minGapMs = ConflictMinGapMs
@@ -242,6 +246,15 @@ func AutoBalance(cues []Cue, characters []Character, actors []Actor, minGapMs in
 	for _, cue := range cues {
 		cuesByChar[cue.CharacterID] = append(cuesByChar[cue.CharacterID], cue)
 		durByChar[cue.CharacterID] += max(100, cue.EndMs-cue.StartMs)
+	}
+
+	actorGenders := make(map[string]string, len(actors))
+	for _, a := range actors {
+		actorGenders[a.ID] = InferActorGender(a)
+	}
+	charGenders := make(map[string]string, len(out))
+	for _, c := range out {
+		charGenders[c.ID] = InferCharacterGender(c, cuesByChar[c.ID])
 	}
 
 	actorLoad := make(map[string]int64, len(actors))
@@ -260,12 +273,22 @@ func AutoBalance(cues []Cue, characters []Character, actors []Actor, minGapMs in
 		}
 	}
 
-	// Sort candidate characters by total speech duration descending (longest parts placed first).
+	// Place gendered roles with higher speech duration first so they claim compatible actors cleanly.
 	sort.SliceStable(targetIndices, func(i, j int) bool {
-		di := durByChar[out[targetIndices[i]].ID]
-		dj := durByChar[out[targetIndices[j]].ID]
+		ci, cj := out[targetIndices[i]], out[targetIndices[j]]
+		si, sj := 0, 0
+		if charGenders[ci.ID] != "neutral" {
+			si = 1
+		}
+		if charGenders[cj.ID] != "neutral" {
+			sj = 1
+		}
+		if si != sj {
+			return si > sj
+		}
+		di, dj := durByChar[ci.ID], durByChar[cj.ID]
 		if di == dj {
-			return out[targetIndices[i]].Name < out[targetIndices[j]].Name
+			return ci.Name < cj.Name
 		}
 		return di > dj
 	})
@@ -273,17 +296,28 @@ func AutoBalance(cues []Cue, characters []Character, actors []Actor, minGapMs in
 	for _, idx := range targetIndices {
 		ch := &out[idx]
 		chCues := cuesByChar[ch.ID]
+		cGender := charGenders[ch.ID]
 
 		bestActorID := actors[0].ID
-		bestConflicts := math.MaxInt
-		bestLoad := int64(math.MaxInt64)
+		bestScore := math.Inf(1)
 
 		for _, actor := range actors {
+			aGender := actorGenders[actor.ID]
+			genderPenalty := 0.0
+			if cGender != "neutral" {
+				if aGender == cGender {
+					genderPenalty = 0
+				} else if aGender == "neutral" {
+					genderPenalty = 40
+				} else {
+					genderPenalty = 100000
+				}
+			}
 			newConflicts := countCrossCharConflicts(actorCues[actor.ID], chCues, minGapMs)
-			curLoad := actorLoad[actor.ID]
-			if newConflicts < bestConflicts || (newConflicts == bestConflicts && curLoad < bestLoad) {
-				bestConflicts = newConflicts
-				bestLoad = curLoad
+			curLoadSec := float64(actorLoad[actor.ID]) / 1000.0
+			score := genderPenalty + float64(newConflicts)*500.0 + curLoadSec
+			if score < bestScore {
+				bestScore = score
 				bestActorID = actor.ID
 			}
 		}

@@ -68,7 +68,7 @@ func (q *Queries) DeleteProject(ctx context.Context, id string) error {
 }
 
 const getEpisodeByProject = `-- name: GetEpisodeByProject :one
-SELECT id, project_id, mal_id, imdb_id, anilibria_id, season, episode_num, episode_title, poster_url FROM episodes WHERE project_id = ? LIMIT 1
+SELECT id, project_id, mal_id, imdb_id, anilibria_id, season, episode_num, episode_title, poster_url, anidb_id FROM episodes WHERE project_id = ? LIMIT 1
 `
 
 func (q *Queries) GetEpisodeByProject(ctx context.Context, projectID string) (Episode, error) {
@@ -84,6 +84,7 @@ func (q *Queries) GetEpisodeByProject(ctx context.Context, projectID string) (Ep
 		&i.EpisodeNum,
 		&i.EpisodeTitle,
 		&i.PosterUrl,
+		&i.AnidbID,
 	)
 	return i, err
 }
@@ -193,17 +194,18 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 
 const upsertEpisode = `-- name: UpsertEpisode :one
 INSERT INTO episodes (
-    id, project_id, mal_id, imdb_id, anilibria_id, season, episode_num, episode_title, poster_url
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    id, project_id, mal_id, imdb_id, anilibria_id, anidb_id, season, episode_num, episode_title, poster_url
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(project_id) DO UPDATE SET
     mal_id = excluded.mal_id,
     imdb_id = excluded.imdb_id,
     anilibria_id = excluded.anilibria_id,
+    anidb_id = excluded.anidb_id,
     season = excluded.season,
     episode_num = excluded.episode_num,
     episode_title = excluded.episode_title,
     poster_url = excluded.poster_url
-RETURNING id, project_id, mal_id, imdb_id, anilibria_id, season, episode_num, episode_title, poster_url
+RETURNING id, project_id, mal_id, imdb_id, anilibria_id, season, episode_num, episode_title, poster_url, anidb_id
 `
 
 type UpsertEpisodeParams struct {
@@ -212,6 +214,7 @@ type UpsertEpisodeParams struct {
 	MalID        int64  `json:"mal_id"`
 	ImdbID       string `json:"imdb_id"`
 	AnilibriaID  int64  `json:"anilibria_id"`
+	AnidbID      int64  `json:"anidb_id"`
 	Season       int64  `json:"season"`
 	EpisodeNum   int64  `json:"episode_num"`
 	EpisodeTitle string `json:"episode_title"`
@@ -225,6 +228,7 @@ func (q *Queries) UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (E
 		arg.MalID,
 		arg.ImdbID,
 		arg.AnilibriaID,
+		arg.AnidbID,
 		arg.Season,
 		arg.EpisodeNum,
 		arg.EpisodeTitle,
@@ -241,6 +245,7 @@ func (q *Queries) UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (E
 		&i.EpisodeNum,
 		&i.EpisodeTitle,
 		&i.PosterUrl,
+		&i.AnidbID,
 	)
 	return i, err
 }

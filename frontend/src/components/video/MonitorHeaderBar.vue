@@ -1,0 +1,335 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import {
+  Captions,
+  CaptionsOff,
+  ChevronDown,
+  Columns2,
+  ExternalLink,
+  Film,
+  Globe,
+  HardDrive,
+  Link2,
+  Loader2,
+  Maximize2,
+  MonitorPlay,
+  Radio,
+  Sparkles,
+  Upload,
+} from '@lucide/vue';
+import { apiClient, normalizeVideosResponse, type OnlineVideoSource } from '../../api/client';
+import { useProjectStore } from '../../stores/project';
+import { useToastStore } from '../../stores/toast';
+import { useTransportStore } from '../../stores/transport';
+
+export type EditorLayoutPreset = 'montage' | 'balanced' | 'watch';
+
+const props = withDefaults(
+  defineProps<{
+    layoutPreset?: EditorLayoutPreset;
+    compactRoomMode?: boolean;
+    mpvActive?: boolean;
+    syncStatusNote?: string;
+    uploadBusy?: boolean;
+    audioStreams?: Array<{ index: number; codec_name?: string; language?: string; title?: string }>;
+    selectedAudioStream?: number;
+  }>(),
+  {
+    layoutPreset: 'montage',
+    compactRoomMode: false,
+    mpvActive: false,
+    syncStatusNote: '',
+    uploadBusy: false,
+    audioStreams: () => [],
+    selectedAudioStream: 0,
+  }
+);
+
+const emit = defineEmits<{
+  (e: 'update:layoutPreset', val: EditorLayoutPreset): void;
+  (e: 'open-video-url'): void;
+  (e: 'trigger-upload-video'): void;
+  (e: 'trigger-syncplay-local'): void;
+  (e: 'toggle-mpv'): void;
+  (e: 'select-audio-stream', idx: number): void;
+}>();
+
+const projectStore = useProjectStore();
+const transport = useTransportStore();
+const toastStore = useToastStore();
+
+const onlineMenuOpen = ref(false);
+const loadingOnline = ref(false);
+const originalOnly = ref(true);
+const onlineSources = ref<OnlineVideoSource[]>([]);
+const menuRootEl = ref<HTMLElement | null>(null);
+
+const sourceBadge = computed(() => {
+  if (projectStore.activeVideoKind === 'syncplay') {
+    return `Syncplay · ${projectStore.localSyncplayFileName || 'Локальный файл'}`;
+  }
+  if (projectStore.activeVideoLabel) {
+    return projectStore.activeVideoLabel;
+  }
+  if (projectStore.activeVideoUrl) {
+    return projectStore.activeVideoKind === 'hls' ? 'HLS-поток' : 'Видеофайл';
+  }
+  return 'Раскадровка (без видео)';
+});
+
+async function fetchOnlineVideos(): Promise<void> {
+  const snap = projectStore.snapshot;
+  if (!snap) return;
+  loadingOnline.value = true;
+  try {
+    const ep = snap.episode;
+    const { data } = await apiClient.GET('/api/catalog/videos', {
+      params: {
+        query: {
+          title: snap.project.title_en || snap.project.title_ru,
+          title_en: snap.project.title_en,
+          title_ru: snap.project.title_ru,
+          imdb_id: ep?.imdb_id,
+          mal_id: ep?.mal_id,
+          anilibria_id: ep?.anilibria_id,
+          season: ep?.season || 1,
+          episode: ep?.episode_num || 1,
+          type: 'anime',
+          original_only: originalOnly.value,
+        },
+      },
+    });
+    if (data) {
+      onlineSources.value = normalizeVideosResponse(data).sources;
+    }
+  } catch {
+    toastStore.error('Не удалось получить список онлайн-потоков');
+  } finally {
+    loadingOnline.value = false;
+  }
+}
+
+function toggleOnlineMenu(): void {
+  onlineMenuOpen.value = !onlineMenuOpen.value;
+  if (onlineMenuOpen.value && onlineSources.value.length === 0) {
+    void fetchOnlineVideos();
+  }
+}
+
+function chooseOnlineSource(src: OnlineVideoSource): void {
+  projectStore.setOnlineVideoSource(
+    src.stream_url,
+    src.stream_type === 'hls' ? 'hls' : 'mp4',
+    `${src.source_label} · ${src.quality || src.stream_type.toUpperCase()}`,
+    src.proxy_required
+  );
+  onlineMenuOpen.value = false;
+  toastStore.success(`Загружен поток: ${src.source_label}`);
+}
+
+function handleDocClick(e: MouseEvent): void {
+  if (onlineMenuOpen.value && menuRootEl.value && e.target instanceof Node && !menuRootEl.value.contains(e.target)) {
+    onlineMenuOpen.value = false;
+  }
+}
+
+onMounted(() => document.addEventListener('mousedown', handleDocClick));
+onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick));
+</script>
+
+<template>
+  <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-[#111318] px-3 py-1.5 text-xs">
+    <!-- Left: source status & picker -->
+    <div class="flex min-w-0 items-center gap-2">
+      <div class="flex items-center gap-1.5 rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] text-ink">
+        <Film class="h-3.5 w-3.5 shrink-0 text-amber" />
+        <span class="max-w-[200px] truncate">{{ sourceBadge }}</span>
+      </div>
+
+      <span
+        v-if="syncStatusNote"
+        class="hidden rounded bg-teal/15 px-1.5 py-0.5 font-mono-tabular text-[10px] text-teal sm:inline-block"
+      >
+        {{ syncStatusNote }}
+      </span>
+
+      <div v-if="audioStreams.length > 1" class="flex items-center gap-1">
+        <select
+          :value="selectedAudioStream"
+          aria-label="Аудиодорожка оригинала"
+          class="rounded border border-hairline bg-elevated px-1.5 py-0.5 text-[11px] text-ink-muted"
+          @change="emit('select-audio-stream', Number(($event.target as HTMLSelectElement).value))"
+        >
+          <option v-for="st in audioStreams" :key="st.index" :value="st.index">
+            Звук #{{ st.index + 1 }} ({{ st.language || st.codec_name || 'trk' }})
+          </option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Right: online/local video controls & monitor modes -->
+    <div class="flex flex-wrap items-center gap-1.5">
+      <div v-if="!compactRoomMode" ref="menuRootEl" class="relative">
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded border border-border-strong bg-elevated px-2 py-1 text-[11px] text-ink hover:border-amber/60 hover:bg-hover transition-colors"
+          @click="toggleOnlineMenu"
+        >
+          <Globe class="h-3.5 w-3.5 text-amber" />
+          <span>Онлайн-потоки</span>
+          <ChevronDown class="h-3 w-3 text-ink-muted" />
+        </button>
+
+        <div
+          v-if="onlineMenuOpen"
+          class="absolute right-0 top-full z-40 mt-1.5 w-[380px] max-w-[92vw] rounded-lg border border-border-strong bg-surface p-2.5 shadow-2xl"
+        >
+          <div class="mb-2 flex items-center justify-between gap-2 border-b border-hairline pb-2">
+            <span class="flex items-center gap-1.5 font-display text-xs font-semibold text-ink">
+              <Sparkles class="h-3.5 w-3.5 text-amber" />
+              Источники серии
+            </span>
+            <div class="flex items-center gap-2">
+              <label class="flex cursor-pointer items-center gap-1 text-[11px] text-ink-muted">
+                <input
+                  v-model="originalOnly"
+                  type="checkbox"
+                  class="accent-amber"
+                  @change="fetchOnlineVideos"
+                />
+                <span>Только оригинал</span>
+              </label>
+              <button
+                type="button"
+                class="rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] text-ink hover:border-amber/60"
+                @click="fetchOnlineVideos"
+              >
+                Обновить
+              </button>
+            </div>
+          </div>
+
+          <div v-if="loadingOnline" class="flex items-center justify-center gap-2 py-6 text-xs text-ink-muted">
+            <Loader2 class="h-4 w-4 animate-spin text-amber" />
+            <span>Поиск на AniSub, IA, Kodik, Joy, Rutube...</span>
+          </div>
+          <div v-else-if="onlineSources.length === 0" class="py-5 text-center text-xs text-ink-muted">
+            Потоки не найдены. Попробуйте снять фильтр «Только оригинал» или вставьте URL вручную.
+          </div>
+          <div v-else class="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
+            <button
+              v-for="src in onlineSources"
+              :key="src.id"
+              type="button"
+              class="w-full rounded border border-hairline bg-elevated p-2 text-left transition-colors hover:border-amber/60 hover:bg-hover"
+              @click="chooseOnlineSource(src)"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="truncate text-[11px] font-semibold text-ink">{{ src.source_label }}</span>
+                <span class="shrink-0 rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber">
+                  {{ src.quality || src.stream_type.toUpperCase() }}
+                </span>
+              </div>
+              <p class="mt-0.5 line-clamp-2 text-[11px] text-ink-muted">{{ src.title }}</p>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        title="Подключить видео по URL (HLS/MP4)"
+        class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-amber/50 hover:text-ink transition-colors"
+        @click="emit('open-video-url')"
+      >
+        <Link2 class="h-3.5 w-3.5" />
+        <span class="hidden sm:inline">URL</span>
+      </button>
+
+      <button
+        type="button"
+        :disabled="uploadBusy"
+        title="Загрузить локальный видеофайл в проект"
+        class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-amber/50 hover:text-ink transition-colors disabled:opacity-50"
+        @click="emit('trigger-upload-video')"
+      >
+        <Upload class="h-3.5 w-3.5" />
+        <span class="hidden xl:inline">{{ uploadBusy ? 'Анализ...' : 'Файл' }}</span>
+      </button>
+
+      <button
+        type="button"
+        title="Syncplay: открыть локальный файл для нулевого джиттера"
+        class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-teal/60 hover:text-teal transition-colors"
+        @click="emit('trigger-syncplay-local')"
+      >
+        <HardDrive class="h-3.5 w-3.5" />
+        <span class="hidden xl:inline">Syncplay</span>
+      </button>
+
+      <button
+        v-if="!compactRoomMode"
+        type="button"
+        :title="mpvActive ? 'Остановить внешний mpv' : 'Открыть во внешнем mpv'"
+        class="flex items-center gap-1 rounded border px-2 py-1 text-[11px] transition-colors"
+        :class="mpvActive ? 'border-ready/60 bg-ready/15 text-ready' : 'border-hairline bg-elevated text-ink-muted hover:border-border-strong hover:text-ink'"
+        @click="emit('toggle-mpv')"
+      >
+        <ExternalLink class="h-3.5 w-3.5" />
+        <span class="hidden xl:inline">mpv</span>
+      </button>
+
+      <button
+        type="button"
+        :title="transport.showSubtitles ? 'Скрыть субтитры (S)' : 'Показать субтитры (S)'"
+        class="rounded border px-1.5 py-1 transition-colors"
+        :class="transport.showSubtitles ? 'border-amber/50 bg-amber/15 text-amber' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+        @click="transport.showSubtitles = !transport.showSubtitles"
+      >
+        <Captions v-if="transport.showSubtitles" class="h-3.5 w-3.5" />
+        <CaptionsOff v-else class="h-3.5 w-3.5" />
+      </button>
+
+      <button
+        type="button"
+        title="Ритмо-лента (Rythmo-Band)"
+        class="rounded border px-1.5 py-1 transition-colors"
+        :class="transport.showRythmo ? 'border-teal/60 bg-teal/15 text-teal' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+        @click="transport.showRythmo = !transport.showRythmo"
+      >
+        <Radio class="h-3.5 w-3.5" />
+      </button>
+
+      <!-- Layout mode selector (only in full Studio editor) -->
+      <div v-if="!compactRoomMode" class="hidden items-center overflow-hidden rounded border border-hairline bg-elevated md:flex">
+        <button
+          type="button"
+          title="Монтаж (скрипт + монитор + инспектор + таймлайн)"
+          class="px-1.5 py-1 text-[10px] transition-colors"
+          :class="layoutPreset === 'montage' ? 'bg-amber text-canvas font-bold' : 'text-ink-muted hover:text-ink'"
+          @click="emit('update:layoutPreset', 'montage')"
+        >
+          <Columns2 class="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Большой монитор + компактный таймлайн"
+          class="px-1.5 py-1 text-[10px] transition-colors"
+          :class="layoutPreset === 'balanced' ? 'bg-amber text-canvas font-bold' : 'text-ink-muted hover:text-ink'"
+          @click="emit('update:layoutPreset', 'balanced')"
+        >
+          <MonitorPlay class="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Кинорежим (только монитор)"
+          class="px-1.5 py-1 text-[10px] transition-colors"
+          :class="layoutPreset === 'watch' ? 'bg-amber text-canvas font-bold' : 'text-ink-muted hover:text-ink'"
+          @click="emit('update:layoutPreset', 'watch')"
+        >
+          <Maximize2 class="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  </div>
+</template>

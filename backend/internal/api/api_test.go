@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -273,5 +275,165 @@ func TestEndToEndAPIWorkflow(t *testing.T) {
 	_ = conn.CloseNow()
 	if err != nil || !strings.Contains(string(msgBytes), "anchor_state") {
 		t.Fatalf("expected initial anchor_state WS message, err=%v msg=%s", err, string(msgBytes))
+	}
+
+	// 9. Media proxy SSRF guard
+	for _, badMedia := range []string{
+		"http://archive.org/x.mp4",
+		"https://127.0.0.1/x.mp4",
+		"https://evil.example.com/x.mp4",
+	} {
+		mr, err := http.Get(ts.URL + "/api/proxy/media?url=" + badMedia)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = mr.Body.Close()
+		if mr.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 media SSRF block for %s, got %d", badMedia, mr.StatusCode)
+		}
+	}
+
+	// 10. Batch characters import with deduplication & gender classification
+	batchBody := `{"characters":[
+		{"name":"Spike Spiegel","role":"Main","gender":"male"},
+		{"name":"Ed Wong","role":"Supporting","aliases":["Radical Edward"]}
+	]}`
+	batchRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/characters/batch", "application/json", strings.NewReader(batchBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var batchOut struct {
+		Characters []api.CharacterDTO `json:"characters"`
+	}
+	_ = json.NewDecoder(batchRes.Body).Decode(&batchOut)
+	_ = batchRes.Body.Close()
+	if batchRes.StatusCode != http.StatusOK || len(batchOut.Characters) != len(snap.Characters)+1 {
+		t.Fatalf("expected deduplicated batch import (+1), status=%d chars=%d", batchRes.StatusCode, len(batchOut.Characters))
+	}
+
+	clsRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/casting/classify-genders", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var clsOut struct {
+		Characters   []api.CharacterDTO `json:"characters"`
+		MaleCount    int                `json:"male_count"`
+		FemaleCount  int                `json:"female_count"`
+		NeutralCount int                `json:"neutral_count"`
+	}
+	_ = json.NewDecoder(clsRes.Body).Decode(&clsOut)
+	_ = clsRes.Body.Close()
+	if clsRes.StatusCode != http.StatusOK || clsOut.MaleCount+clsOut.FemaleCount+clsOut.NeutralCount != len(clsOut.Characters) {
+		t.Fatalf("unexpected classify-genders response: status=%d out=%+v", clsRes.StatusCode, clsOut)
+	}
+
+	// 11. Cue shift & swap languages
+	origFirstStart := snap.Cues[0].StartMs
+	origFirstText := snap.Cues[0].Text
+	origFirstSec := snap.Cues[0].SecondaryText
+
+	shiftRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/cues/shift", "application/json", strings.NewReader(`{"delta_ms":500}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shiftedSnap api.ProjectSnapshotDTO
+	_ = json.NewDecoder(shiftRes.Body).Decode(&shiftedSnap)
+	_ = shiftRes.Body.Close()
+	if shiftRes.StatusCode != http.StatusOK || shiftedSnap.Cues[0].StartMs != origFirstStart+500 {
+		t.Fatalf("expected shifted start +500ms, got status=%d start=%d", shiftRes.StatusCode, shiftedSnap.Cues[0].StartMs)
+	}
+
+	swapRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/cues/swap-languages", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var swappedSnap api.ProjectSnapshotDTO
+	_ = json.NewDecoder(swapRes.Body).Decode(&swappedSnap)
+	_ = swapRes.Body.Close()
+	if swapRes.StatusCode != http.StatusOK || swappedSnap.Cues[0].Text != origFirstSec || swappedSnap.Cues[0].SecondaryText != origFirstText {
+		t.Fatalf("expected swapped cue text/secondary_text, got status=%d", swapRes.StatusCode)
+	}
+
+	// 12. Subtitle style delete protection (builtin vs custom)
+	builtinID := snap.SubtitleStyles[0].ID
+	delBuiltinReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/subtitle-styles/"+builtinID, nil)
+	delBuiltinRes, err := http.DefaultClient.Do(delBuiltinReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = delBuiltinRes.Body.Close()
+	if delBuiltinRes.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 when deleting builtin subtitle style, got %d", delBuiltinRes.StatusCode)
+	}
+
+	createStylePayload := map[string]any{
+		"name":  "Test Custom Style",
+		"style": snap.SubtitleStyles[0].Style,
+	}
+	styleBytes, _ := json.Marshal(createStylePayload)
+	csRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/subtitle-styles", "application/json", bytes.NewReader(styleBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var createdStyle api.SubtitleStyleRecordDTO
+	_ = json.NewDecoder(csRes.Body).Decode(&createdStyle)
+	_ = csRes.Body.Close()
+	delCustomReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/subtitle-styles/"+createdStyle.ID, nil)
+	delCustomRes, err := http.DefaultClient.Do(delCustomReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = delCustomRes.Body.Close()
+	if delCustomRes.StatusCode != http.StatusNoContent && delCustomRes.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200/204 deleting custom style, got %d", delCustomRes.StatusCode)
+	}
+
+	// 13. Cue voice take multipart WAV upload & deletion
+	cueID := snap.Cues[0].ID
+	takeWavPath := filepath.Join(t.TempDir(), "take1.wav")
+	if _, err := audio.WritePCM16WAV(takeWavPath, 48000, 1, func(w io.Writer) (int, error) {
+		var sample [2]byte
+		binary.LittleEndian.PutUint16(sample[:], uint16(1200))
+		for range 4800 {
+			if _, err := w.Write(sample[:]); err != nil {
+				return 0, err
+			}
+		}
+		return 4800, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wavBytes, err := os.ReadFile(takeWavPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mpBuf bytes.Buffer
+	mw := multipart.NewWriter(&mpBuf)
+	_ = mw.WriteField("actor_id", snap.Actors[0].ID)
+	fw, _ := mw.CreateFormFile("file", "take1.wav")
+	_, _ = fw.Write(wavBytes)
+	_ = mw.Close()
+
+	takeUpRes, err := http.Post(ts.URL+"/api/cues/"+cueID+"/takes", mw.FormDataContentType(), &mpBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cueWithTake api.CueDTO
+	_ = json.NewDecoder(takeUpRes.Body).Decode(&cueWithTake)
+	_ = takeUpRes.Body.Close()
+	if takeUpRes.StatusCode != http.StatusOK || len(cueWithTake.Takes) != 1 || cueWithTake.ActiveTakeID != cueWithTake.Takes[0].ID {
+		t.Fatalf("expected uploaded take active on cue, status=%d cue=%+v", takeUpRes.StatusCode, cueWithTake)
+	}
+
+	delTakeReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/cues/"+cueID+"/takes/"+cueWithTake.Takes[0].ID, nil)
+	delTakeRes, err := http.DefaultClient.Do(delTakeReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cueAfterDel api.CueDTO
+	_ = json.NewDecoder(delTakeRes.Body).Decode(&cueAfterDel)
+	_ = delTakeRes.Body.Close()
+	if delTakeRes.StatusCode != http.StatusOK || len(cueAfterDel.Takes) != 0 || cueAfterDel.ActiveTakeID != "" {
+		t.Fatalf("expected empty takes after delete, status=%d cue=%+v", delTakeRes.StatusCode, cueAfterDel)
 	}
 }

@@ -1,0 +1,162 @@
+<script setup lang="ts">
+import { ref } from 'vue';
+import { Film, Loader2, Search, Tv } from '@lucide/vue';
+import { proxiedImageUrl, type CatalogItem } from '../../api/client';
+
+const props = defineProps<{
+  query: string;
+  mediaType: 'all' | 'anime' | 'series' | 'movie';
+  loading: boolean;
+  items: CatalogItem[];
+  statuses: Array<{
+    provider: string;
+    ok: boolean;
+    cached: boolean;
+    latency_ms: number;
+    count: number;
+    error?: string;
+  }>;
+  selectedId: string | null;
+}>();
+
+const emit = defineEmits<{
+  (e: 'update:query', val: string): void;
+  (e: 'update:mediaType', val: 'all' | 'anime' | 'series' | 'movie'): void;
+  (e: 'search'): void;
+  (e: 'select', item: CatalogItem): void;
+}>();
+
+const typeTabs: Array<{ id: 'all' | 'anime' | 'series' | 'movie'; label: string }> = [
+  { id: 'all', label: 'Все' },
+  { id: 'anime', label: 'Аниме' },
+  { id: 'series', label: 'Сериалы' },
+  { id: 'movie', label: 'Фильмы' },
+];
+
+const brokenImages = ref<Set<string>>(new Set());
+
+function markImgBroken(id: string): void {
+  const next = new Set(brokenImages.value);
+  next.add(id);
+  brokenImages.value = next;
+}
+</script>
+
+<template>
+  <aside class="flex h-full min-h-0 flex-col border-r border-hairline bg-surface text-xs">
+    <div class="shrink-0 space-y-2 border-b border-hairline bg-[#111318] p-3">
+      <form class="flex gap-1.5" @submit.prevent="emit('search')">
+        <div class="relative flex-1">
+          <Search class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+          <input
+            :value="props.query"
+            type="text"
+            placeholder="Название (Cowboy Bebop, Фрирен...)"
+            class="w-full rounded border border-hairline bg-elevated py-1.5 pr-2 pl-8 text-xs text-ink placeholder:text-ink-subtle"
+            @input="emit('update:query', ($event.target as HTMLInputElement).value)"
+          />
+        </div>
+        <button
+          type="submit"
+          :disabled="props.loading"
+          class="rounded bg-amber px-3 py-1.5 font-bold text-canvas hover:bg-amber/90 disabled:opacity-50"
+        >
+          {{ props.loading ? '...' : 'Поиск' }}
+        </button>
+      </form>
+
+      <div class="grid grid-cols-4 gap-1">
+        <button
+          v-for="tab in typeTabs"
+          :key="tab.id"
+          type="button"
+          class="rounded border py-1 text-[11px] font-medium transition-colors"
+          :class="
+            props.mediaType === tab.id
+              ? 'border-amber bg-amber/20 text-amber font-semibold'
+              : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+          "
+          @click="emit('update:mediaType', tab.id); emit('search')"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
+
+      <!-- Provider health pills -->
+      <div v-if="props.statuses.length > 0" class="flex flex-wrap gap-1 pt-0.5">
+        <span
+          v-for="st in props.statuses"
+          :key="st.provider"
+          :title="st.error || `${st.latency_ms}мс`"
+          class="rounded border px-1.5 py-0.5 font-mono-tabular text-[9px]"
+          :class="
+            st.ok
+              ? 'border-ready/35 bg-ready/10 text-ready'
+              : 'border-record/40 bg-record/10 text-record'
+          "
+        >
+          {{ st.provider }} · {{ st.count }}{{ st.cached ? '⚡' : '' }}
+        </span>
+      </div>
+    </div>
+
+    <!-- Search results -->
+    <div class="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
+      <div v-if="props.loading && props.items.length === 0" class="flex items-center justify-center gap-2 py-12 text-ink-muted">
+        <Loader2 class="h-4 w-4 animate-spin text-amber" />
+        <span>Опрос Shikimori, AniLibria, Jikan, YummyAnime, Cinemeta...</span>
+      </div>
+
+      <button
+        v-for="item in props.items"
+        :key="item.id"
+        type="button"
+        class="flex w-full gap-2.5 rounded-lg border p-2 text-left transition-colors"
+        :class="
+          props.selectedId === item.id
+            ? 'border-amber bg-amber/10'
+            : 'border-hairline bg-elevated/70 hover:border-border-strong hover:bg-hover/60'
+        "
+        @click="emit('select', item)"
+      >
+        <div class="flex h-16 w-11 shrink-0 items-center justify-center overflow-hidden rounded bg-canvas">
+          <img
+            v-if="item.poster && !brokenImages.has(item.id)"
+            :src="proxiedImageUrl(item.poster)"
+            :alt="item.title_en"
+            class="h-full w-full object-cover"
+            @error="markImgBroken(item.id)"
+          />
+          <Film v-else-if="item.type === 'movie'" class="h-4 w-4 text-ink-subtle" />
+          <Tv v-else class="h-4 w-4 text-ink-subtle" />
+        </div>
+
+        <div class="min-w-0 flex-1">
+          <div class="flex items-start justify-between gap-1.5">
+            <h4 class="line-clamp-1 font-display text-xs font-bold text-ink">
+              {{ item.title_ru || item.title_en }}
+            </h4>
+            <span
+              v-if="item.score"
+              class="shrink-0 rounded bg-amber/15 px-1 py-0.2 font-mono-tabular text-[10px] font-bold text-amber"
+            >
+              ★ {{ item.score }}
+            </span>
+          </div>
+          <p class="line-clamp-1 text-[11px] text-ink-muted">{{ item.title_en }}</p>
+
+          <div class="mt-1.5 flex flex-wrap items-center gap-1 text-[9px] text-ink-subtle">
+            <span class="rounded bg-surface px-1 py-0.2 uppercase">{{ item.provider }}</span>
+            <span v-if="item.year">{{ item.year }}</span>
+            <span v-if="item.episodes_count">{{ item.episodes_count }} эп.</span>
+            <span v-if="item.anilibria_id" class="rounded bg-teal/15 px-1 text-teal">HLS</span>
+          </div>
+        </div>
+      </button>
+
+      <div v-if="!props.loading && props.items.length === 0" class="py-12 text-center text-ink-muted">
+        Введите название аниме, сериала или фильма для поиска онлайн.
+      </div>
+    </div>
+  </aside>
+</template>

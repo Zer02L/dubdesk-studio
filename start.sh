@@ -186,31 +186,75 @@ if [[ "$MODE" == "dev" ]]; then
   fi
 
   VITE_PID=""
+  GO_PID=""
+  kill_tree() {
+    local pid="$1"
+    local children=""
+    local child=""
+    if [[ -z "$pid" ]]; then
+      return 0
+    fi
+    children="$(ps -o pid= --ppid "$pid" 2>/dev/null || pgrep -P "$pid" 2>/dev/null || true)"
+    for child in $children; do
+      kill_tree "$child"
+    done
+    kill "$pid" >/dev/null 2>&1 || true
+  }
+
   cleanup_dev() {
+    trap - EXIT INT TERM
+    if [[ -n "$GO_PID" ]] && kill -0 "$GO_PID" >/dev/null 2>&1; then
+      kill_tree "$GO_PID"
+      wait "$GO_PID" >/dev/null 2>&1 || true
+    fi
     if [[ -n "$VITE_PID" ]] && kill -0 "$VITE_PID" >/dev/null 2>&1; then
-      kill "$VITE_PID" >/dev/null 2>&1 || true
+      kill_tree "$VITE_PID"
       wait "$VITE_PID" >/dev/null 2>&1 || true
     fi
   }
   trap cleanup_dev EXIT INT TERM
 
+  VITE_PORT=""
+  for p in $(seq 5173 5189); do
+    if ! (echo >/dev/tcp/127.0.0.1/"$p") >/dev/null 2>&1; then
+      VITE_PORT="$p"
+      break
+    fi
+  done
+  if [[ -z "$VITE_PORT" ]]; then
+    echo "Ошибка: не найден свободный IPv4-порт в диапазоне 5173..5189 для Vite dev-сервера." >&2
+    exit 1
+  fi
+
   (
     cd "$FRONTEND_DIR"
-    run_pnpm dev --port 5173
+    run_pnpm dev --host 127.0.0.1 --port "$VITE_PORT" --strictPort --bypass-lock
   ) &
   VITE_PID=$!
 
-  # Wait briefly for Vite dev server so --open lands on a live page immediately.
+  vite_ready=0
   for _ in $(seq 1 40); do
-    if (echo >/dev/tcp/127.0.0.1/5173) >/dev/null 2>&1; then
+    if ! kill -0 "$VITE_PID" >/dev/null 2>&1; then
+      echo "Ошибка: Vite dev-сервер завершился преждевременно." >&2
+      exit 1
+    fi
+    if (echo >/dev/tcp/127.0.0.1/"$VITE_PORT") >/dev/null 2>&1; then
+      vite_ready=1
       break
     fi
     sleep 0.25
   done
+  if [[ "$vite_ready" -ne 1 ]]; then
+    echo "Ошибка: Vite dev-сервер не открыл 127.0.0.1:$VITE_PORT за 10 секунд." >&2
+    exit 1
+  fi
 
   cd "$BACKEND_DIR"
-  run_go run ./cmd/dubdesk --dev-proxy http://127.0.0.1:5173 "${PASSTHROUGH_ARGS[@]}"
-  exit 0
+  run_go run ./cmd/dubdesk --dev-proxy "http://127.0.0.1:${VITE_PORT}" "${PASSTHROUGH_ARGS[@]}" &
+  GO_PID=$!
+  go_status=0
+  wait "$GO_PID" || go_status=$?
+  exit "$go_status"
 fi
 
 BIN_PATH=""

@@ -17,6 +17,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/audio"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/media"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store/sqlc"
 	"github.com/go-chi/chi/v5"
@@ -266,6 +267,145 @@ func (s *Server) registerAudioRoutes() {
 		return nil, nil
 	})
 
+	type ImportAudioURLIn struct {
+		ProjectID string `path:"id"`
+		Body      struct {
+			URL     string `json:"url" minLength:"1"`
+			Name    string `json:"name,omitempty"`
+			Source  string `json:"source,omitempty"`
+			Kind    string `json:"kind,omitempty"`
+			ActorID string `json:"actor_id,omitempty"`
+			StartMs int64  `json:"start_ms,omitempty"`
+		}
+	}
+	huma.Register(s.huma, huma.Operation{
+		OperationID: "import-audio-url",
+		Method:      http.MethodPost,
+		Path:        "/api/projects/{id}/audio/import-url",
+		Summary:     "Import an allowlisted online audio/video stream into a project audio track",
+		Tags:        []string{"Audio"},
+	}, func(ctx context.Context, in *ImportAudioURLIn) (*TrackOut, error) {
+		proj, err := s.deps.DB.ReadQ.GetProject(ctx, in.ProjectID)
+		if err != nil {
+			return nil, humaNotFound("project not found")
+		}
+		parsed, err := validateAllowedMediaURL(in.Body.URL)
+		if err != nil {
+			return nil, humaBadRequest(err)
+		}
+		finalURL, err := resolveValidatedMediaURL(ctx, parsed)
+		if err != nil {
+			return nil, humaBadRequest(err)
+		}
+
+		trackID := "trk-" + uuid.NewString()[:8]
+		source := strings.TrimSpace(in.Body.Source)
+		if source == "" {
+			source = strings.TrimSpace(in.Body.Kind)
+		}
+		if source == "" {
+			source = "online"
+		}
+		name := strings.TrimSpace(in.Body.Name)
+		if name == "" {
+			base := path.Base(parsed.Path)
+			if base != "" && base != "/" && base != "." {
+				name = strings.TrimSuffix(base, path.Ext(base))
+			}
+			if name == "" {
+				name = "Online Audio"
+			}
+		}
+
+		env := s.deps.MediaEnv.Detect(ctx)
+		if env.Available {
+			wavRel := path.Join("stems", trackID+".wav")
+			wavFull, err := s.deps.ProjectFS.Resolve(proj.FolderName, wavRel)
+			if err != nil {
+				return nil, humaBadRequest(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(wavFull), 0o755); err != nil {
+				return nil, humaInternal(err)
+			}
+			if err := exec.CommandContext(
+				ctx,
+				env.FFmpegPath,
+				"-y",
+				"-user_agent", proxyBrowserUserAgent,
+				"-i", finalURL,
+				"-vn",
+				"-ar", "48000",
+				"-ac", "1",
+				"-c:a", "pcm_s16le",
+				wavFull,
+			).Run(); err != nil {
+				return nil, humaBadRequest(errors.New("failed to extract audio from remote stream"))
+			}
+			tr, err := s.finalizeImportedAudioTrack(ctx, proj, trackID, in.Body.ActorID, source, name, in.Body.StartMs, wavRel, wavFull, env)
+			if err != nil {
+				return nil, humaInternal(err)
+			}
+			return &TrackOut{Body: toAudioTrackDTO(tr)}, nil
+		}
+
+		// No FFmpeg available: allow direct non-HLS audio file download.
+		if strings.Contains(strings.ToLower(parsed.Path), ".m3u8") {
+			return nil, humaBadRequest(errors.New("ffmpeg is required to import HLS streams"))
+		}
+		client := newValidatedRedirectClient(30*time.Second, validateAllowedMediaURL)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, finalURL, nil)
+		if err != nil {
+			return nil, humaBadRequest(err)
+		}
+		req.Header.Set("User-Agent", proxyBrowserUserAgent)
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, humaBadRequest(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, humaBadRequest(errors.New("upstream audio fetch failed"))
+		}
+
+		ext := strings.ToLower(path.Ext(parsed.Path))
+		if ext == "" || len(ext) > 6 {
+			ct := strings.ToLower(resp.Header.Get("Content-Type"))
+			switch {
+			case strings.Contains(ct, "wav"):
+				ext = ".wav"
+			case strings.Contains(ct, "ogg"):
+				ext = ".ogg"
+			case strings.Contains(ct, "mp4") || strings.Contains(ct, "aac"):
+				ext = ".m4a"
+			default:
+				ext = ".mp3"
+			}
+		}
+		rawRel := path.Join("stems", trackID+ext)
+		rawFull, err := s.deps.ProjectFS.Resolve(proj.FolderName, rawRel)
+		if err != nil {
+			return nil, humaBadRequest(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(rawFull), 0o755); err != nil {
+			return nil, humaInternal(err)
+		}
+		dst, err := os.Create(rawFull)
+		if err != nil {
+			return nil, humaInternal(err)
+		}
+		if _, err := io.Copy(dst, io.LimitReader(resp.Body, 64<<20)); err != nil {
+			_ = dst.Close()
+			return nil, humaInternal(err)
+		}
+		_ = dst.Close()
+
+		tr, err := s.finalizeImportedAudioTrack(ctx, proj, trackID, in.Body.ActorID, source, name, in.Body.StartMs, rawRel, rawFull, env)
+		if err != nil {
+			return nil, humaInternal(err)
+		}
+		return &TrackOut{Body: toAudioTrackDTO(tr)}, nil
+	})
+
 	// Binary chunk PUT, audio import, Range streaming, and binary .peaks
 	s.router.Put("/api/sessions/{sessionId}/participants/{actorId}/chunks/{seqNo}", s.handlePutChunk)
 	s.router.Post("/api/projects/{id}/audio/import", s.handleImportAudioTrack)
@@ -386,7 +526,6 @@ func (s *Server) handleImportAudioTrack(w http.ResponseWriter, r *http.Request) 
 
 	wavRel := rawRel
 	wavFull := rawFull
-	opusRel := ""
 
 	env := s.deps.MediaEnv.Detect(ctx)
 	if ext != ".wav" && env.Available {
@@ -395,6 +534,27 @@ func (s *Server) handleImportAudioTrack(w http.ResponseWriter, r *http.Request) 
 		_ = exec.CommandContext(ctx, env.FFmpegPath, "-y", "-i", rawFull, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", wavFull).Run()
 	}
 
+	tr, err := s.finalizeImportedAudioTrack(ctx, proj, trackID, actorID, source, name, startMs, wavRel, wavFull, env)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, toAudioTrackDTO(tr))
+}
+
+func (s *Server) finalizeImportedAudioTrack(
+	ctx context.Context,
+	proj sqlc.Project,
+	trackID string,
+	actorID string,
+	source string,
+	name string,
+	startMs int64,
+	wavRel string,
+	wavFull string,
+	env media.EnvStatus,
+) (sqlc.AudioTrack, error) {
+	opusRel := ""
 	var durMs int64
 	peaksRel := ""
 	if floats, sr, rerr := audio.ReadWAVMonoFloat32(wavFull); rerr == nil && sr > 0 {
@@ -416,7 +576,7 @@ func (s *Server) handleImportAudioTrack(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	tr, err := s.deps.DB.WriteQ.CreateAudioTrack(ctx, sqlc.CreateAudioTrackParams{
+	return s.deps.DB.WriteQ.CreateAudioTrack(ctx, sqlc.CreateAudioTrackParams{
 		ID:           trackID,
 		ProjectID:    proj.ID,
 		ActorID:      sql.NullString{String: actorID, Valid: actorID != ""},
@@ -432,11 +592,6 @@ func (s *Server) handleImportAudioTrack(w http.ResponseWriter, r *http.Request) 
 		DurationMs:   durMs,
 		CreatedAt:    time.Now().UnixMilli(),
 	})
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, http.StatusOK, toAudioTrackDTO(tr))
 }
 
 func (s *Server) handleStreamAudioFile(w http.ResponseWriter, r *http.Request) {

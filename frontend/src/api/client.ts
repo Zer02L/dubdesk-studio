@@ -19,8 +19,10 @@ type NonNullArrays<T> = {
 export type ProjectDTO = components['schemas']['ProjectDTO'];
 export type ProjectSnapshotDTO = NonNullArrays<components['schemas']['ProjectSnapshotDTO']>;
 export type ActorDTO = components['schemas']['ActorDTO'];
-export type CharacterDTO = components['schemas']['CharacterDTO'];
+export type CharacterDTO = NonNullArrays<components['schemas']['CharacterDTO']>;
 export type CueDTO = NonNullArrays<components['schemas']['CueDTO']>;
+export type CueTakeDTO = components['schemas']['CueTakeDTO'];
+export type ProviderStatus = components['schemas']['ProviderStatus'];
 export type AudioTrackDTO = components['schemas']['AudioTrackDTO'];
 export type SubtitleStyle = components['schemas']['SubtitleStyle'];
 export type SubtitleStyleRecordDTO = components['schemas']['SubtitleStyleRecordDTO'];
@@ -35,14 +37,24 @@ export type CatalogDetails = NonNullArrays<components['schemas']['CatalogDetails
 export type SubtitleTrack = components['schemas']['SubtitleTrack'];
 export type SearchResponse = NonNullArrays<components['schemas']['SearchResponse']>;
 export type SubtitlesResponse = NonNullArrays<components['schemas']['SubtitlesResponse']>;
+export type OnlineVideoSource = NonNullArrays<components['schemas']['OnlineVideoSource']>;
+export type VideosResponse = NonNullArrays<components['schemas']['VideosResponse']>;
+export type OnlineAudioTrack = components['schemas']['OnlineAudioTrack'];
+export type AudioTracksResponse = NonNullArrays<components['schemas']['AudioTracksResponse']>;
+export type CharacterSearchResult = NonNullArrays<components['schemas']['CharacterSearchResult']>;
+export type CharacterSearchResponse = NonNullArrays<components['schemas']['CharacterSearchResponse']>;
 export type AIJobStatus = components['schemas']['JobStatus'];
+
+export function normalizeCharacterDTO(c: components['schemas']['CharacterDTO']): CharacterDTO {
+  return { ...c, aliases: c.aliases || [] };
+}
 
 export function normalizeSnapshot(raw: components['schemas']['ProjectSnapshotDTO']): ProjectSnapshotDTO {
   return {
     ...raw,
     actors: raw.actors || [],
     audio_tracks: raw.audio_tracks || [],
-    characters: raw.characters || [],
+    characters: (raw.characters || []).map(normalizeCharacterDTO),
     cues: (raw.cues || []).map((c) => ({ ...c, takes: c.takes || [] })),
     fonts: raw.fonts || [],
     media_assets: raw.media_assets || [],
@@ -57,7 +69,7 @@ export function normalizeWorkload(raw: components['schemas']['WorkloadReport']):
     all_conflicts: raw.all_conflicts || [],
     workloads: (raw.workloads || []).map((w) => ({
       ...w,
-      characters: w.characters || [],
+      characters: (w.characters || []).map((c) => ({ ...c, aliases: c.aliases || [] })),
       conflicts: w.conflicts || [],
     })),
   };
@@ -66,7 +78,7 @@ export function normalizeWorkload(raw: components['schemas']['WorkloadReport']):
 export function normalizeCatalogDetails(raw: components['schemas']['CatalogDetails']): CatalogDetails {
   return {
     ...raw,
-    characters: raw.characters || [],
+    characters: (raw.characters || []).map((c) => ({ ...c, aliases: c.aliases || [] })),
     episodes: raw.episodes || [],
   };
 }
@@ -85,10 +97,37 @@ export function normalizeSubtitlesResponse(raw: components['schemas']['Subtitles
   };
 }
 
+export function normalizeVideosResponse(raw: components['schemas']['VideosResponse']): VideosResponse {
+  return {
+    sources: (raw.sources || []).map((s) => ({ ...s, tracks: s.tracks || [] })),
+    statuses: raw.statuses || [],
+  };
+}
+
+export function normalizeAudioTracksResponse(raw: components['schemas']['AudioTracksResponse']): AudioTracksResponse {
+  return {
+    tracks: raw.tracks || [],
+    statuses: raw.statuses || [],
+  };
+}
+
+export function normalizeCharacterSearchResponse(raw: components['schemas']['CharacterSearchResponse']): CharacterSearchResponse {
+  return {
+    ...raw,
+    characters: (raw.characters || []).map((c) => ({ ...c, aliases: c.aliases || [] })),
+  };
+}
+
 export function proxiedImageUrl(rawUrl?: string): string {
   if (!rawUrl) return '';
   if (rawUrl.startsWith('/')) return rawUrl;
   return `/api/proxy/image?url=${encodeURIComponent(rawUrl)}`;
+}
+
+export function proxiedMediaUrl(rawUrl?: string, mode: 'stream' | 'audio' = 'stream'): string {
+  if (!rawUrl) return '';
+  if (rawUrl.startsWith('/') || rawUrl.startsWith('blob:')) return rawUrl;
+  return `/api/proxy/media?url=${encodeURIComponent(rawUrl)}&mode=${mode}`;
 }
 
 export function audioStreamUrl(projectId: string, relPath: string): string {
@@ -190,4 +229,25 @@ export async function uploadAudioTrackMultipart(
     throw new Error(await res.text());
   }
   return (await res.json()) as AudioTrackDTO;
+}
+
+export async function uploadCueTakeMultipart(
+  cueId: string,
+  file: Blob | File,
+  opts: { actorId?: string; startOffsetMs?: number; filename?: string } = {}
+): Promise<CueDTO> {
+  const fd = new FormData();
+  const fname = opts.filename || (file instanceof File ? file.name : 'take.webm');
+  fd.append('file', file, fname);
+  if (opts.actorId) fd.append('actor_id', opts.actorId);
+  if (opts.startOffsetMs != null) fd.append('start_offset_ms', String(opts.startOffsetMs));
+  const res = await fetch(`/api/cues/${encodeURIComponent(cueId)}/takes`, {
+    method: 'POST',
+    body: fd,
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const raw = (await res.json()) as components['schemas']['CueDTO'];
+  return { ...raw, takes: raw.takes || [] };
 }

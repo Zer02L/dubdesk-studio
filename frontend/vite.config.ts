@@ -7,11 +7,13 @@ export default defineConfig({
   plugins: [vue(), tailwindcss()],
   optimizeDeps: {
     exclude: ['jassub'],
+    include: ['jassub > throughput'],
   },
   worker: {
     format: 'es',
   },
   server: {
+    host: '127.0.0.1',
     port: 5173,
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',

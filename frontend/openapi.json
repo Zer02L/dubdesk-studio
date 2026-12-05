@@ -34,6 +34,9 @@
           "color_hex": {
             "type": "string"
           },
+          "gender": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -118,6 +121,9 @@
             "type": "integer"
           },
           "discord_user_id": {
+            "type": "string"
+          },
+          "gender": {
             "type": "string"
           },
           "id": {
@@ -319,6 +325,43 @@
         ],
         "type": "object"
       },
+      "AudioTracksResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AudioTracksResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderStatus"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/OnlineAudioTrack"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "tracks",
+          "statuses"
+        ],
+        "type": "object"
+      },
       "AutoBalanceInBody": {
         "additionalProperties": false,
         "properties": {
@@ -368,10 +411,116 @@
         ],
         "type": "object"
       },
+      "BatchCharItem": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_id": {
+            "type": "string"
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "avatar_url": {
+            "type": "string"
+          },
+          "color_hex": {
+            "type": "string"
+          },
+          "gender": {
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "BatchCreateCharsInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/BatchCreateCharsInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/BatchCharItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "characters"
+        ],
+        "type": "object"
+      },
+      "BatchCreateCharsOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/BatchCreateCharsOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/CharacterDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "characters"
+        ],
+        "type": "object"
+      },
       "CatalogCharacter": {
         "additionalProperties": false,
         "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "avatar": {
+            "type": "string"
+          },
+          "gender": {
             "type": "string"
           },
           "id": {
@@ -468,6 +617,10 @@
       "CatalogItem": {
         "additionalProperties": false,
         "properties": {
+          "anidb_id": {
+            "format": "int64",
+            "type": "integer"
+          },
           "anilibria_id": {
             "format": "int64",
             "type": "integer"
@@ -532,7 +685,22 @@
           "actor_id": {
             "type": "string"
           },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "avatar_url": {
+            "type": "string"
+          },
           "color_hex": {
+            "type": "string"
+          },
+          "gender": {
             "type": "string"
           },
           "id": {
@@ -579,7 +747,22 @@
           "actor_id": {
             "type": "string"
           },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "avatar_url": {
+            "type": "string"
+          },
           "color_hex": {
+            "type": "string"
+          },
+          "gender": {
             "type": "string"
           },
           "id": {
@@ -613,6 +796,159 @@
           "muted",
           "solo",
           "note"
+        ],
+        "type": "object"
+      },
+      "CharacterSearchResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CharacterSearchResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "anidb_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/CharacterSearchResult"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "warning": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "characters"
+        ],
+        "type": "object"
+      },
+      "CharacterSearchResult": {
+        "additionalProperties": false,
+        "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "anidb_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "anime_title": {
+            "type": "string"
+          },
+          "avatar": {
+            "type": "string"
+          },
+          "gender": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mal_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "native_name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role",
+          "source"
+        ],
+        "type": "object"
+      },
+      "ClassifyGendersInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ClassifyGendersInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "force_redetect": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "ClassifyGendersOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ClassifyGendersOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/CharacterDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "female_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "male_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "neutral_count": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "characters",
+          "male_count",
+          "female_count",
+          "neutral_count"
         ],
         "type": "object"
       },
@@ -662,6 +998,9 @@
           "discord_user_id": {
             "type": "string"
           },
+          "gender": {
+            "type": "string"
+          },
           "name": {
             "minLength": 1,
             "type": "string"
@@ -690,7 +1029,22 @@
           "actor_id": {
             "type": "string"
           },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "avatar_url": {
+            "type": "string"
+          },
           "color_hex": {
+            "type": "string"
+          },
+          "gender": {
             "type": "string"
           },
           "name": {
@@ -1010,6 +1364,10 @@
       "EpisodeDTO": {
         "additionalProperties": false,
         "properties": {
+          "anidb_id": {
+            "format": "int64",
+            "type": "integer"
+          },
           "anilibria_id": {
             "format": "int64",
             "type": "integer"
@@ -1048,6 +1406,7 @@
           "mal_id",
           "imdb_id",
           "anilibria_id",
+          "anidb_id",
           "season",
           "episode_num",
           "episode_title",
@@ -1317,6 +1676,82 @@
         ],
         "type": "object"
       },
+      "ImportAudioURLInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ImportAudioURLInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "start_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "url": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "ImportBestSubsOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ImportBestSubsOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "primary_filename": {
+            "type": "string"
+          },
+          "primary_lang": {
+            "type": "string"
+          },
+          "secondary_filename": {
+            "type": "string"
+          },
+          "secondary_lang": {
+            "type": "string"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/ProjectSnapshotDTO"
+          }
+        },
+        "required": [
+          "count",
+          "snapshot"
+        ],
+        "type": "object"
+      },
       "ImportRemoteSubInBody": {
         "additionalProperties": false,
         "properties": {
@@ -1523,6 +1958,158 @@
         },
         "required": [
           "action"
+        ],
+        "type": "object"
+      },
+      "OnlineAudioTrack": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_url": {
+            "type": "string"
+          },
+          "duration_sec": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "format": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "proxy_required": {
+            "type": "boolean"
+          },
+          "quality": {
+            "type": "string"
+          },
+          "score": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "source_label": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "provider",
+          "source_label",
+          "audio_url",
+          "format",
+          "kind",
+          "language",
+          "proxy_required",
+          "score"
+        ],
+        "type": "object"
+      },
+      "OnlineVideoSource": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_label": {
+            "type": "string"
+          },
+          "audio_type": {
+            "type": "string"
+          },
+          "codec": {
+            "type": "string"
+          },
+          "duration_sec": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "embed_url": {
+            "type": "string"
+          },
+          "exact_match": {
+            "type": "boolean"
+          },
+          "has_russian_dub": {
+            "type": "boolean"
+          },
+          "has_subtitles": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_original_audio": {
+            "type": "boolean"
+          },
+          "language": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "proxy_required": {
+            "type": "boolean"
+          },
+          "quality": {
+            "type": "string"
+          },
+          "referer": {
+            "type": "string"
+          },
+          "score": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "source_label": {
+            "type": "string"
+          },
+          "stream_type": {
+            "type": "string"
+          },
+          "stream_url": {
+            "type": "string"
+          },
+          "subtitle_mode": {
+            "type": "string"
+          },
+          "subtitle_url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tracks": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "provider",
+          "source_label",
+          "stream_url",
+          "stream_type",
+          "is_original_audio",
+          "has_russian_dub",
+          "has_subtitles",
+          "proxy_required",
+          "score"
         ],
         "type": "object"
       },
@@ -1857,6 +2444,28 @@
         ],
         "type": "object"
       },
+      "ShiftCuesInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ShiftCuesInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "delta_ms": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "delta_ms"
+        ],
+        "type": "object"
+      },
       "StartHLSInBody": {
         "additionalProperties": false,
         "properties": {
@@ -1947,6 +2556,55 @@
         },
         "type": "object"
       },
+      "SubtitleQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SubtitleQuery.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "anilibria_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "episode": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "imdb_id": {
+            "type": "string"
+          },
+          "mal_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "prefer_original": {
+            "type": "boolean"
+          },
+          "preferred_lang": {
+            "type": "string"
+          },
+          "season": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "title_en": {
+            "type": "string"
+          },
+          "title_ru": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "SubtitleStyle": {
         "additionalProperties": false,
         "properties": {
@@ -2020,6 +2678,9 @@
           "shadowColor": {
             "type": "string"
           },
+          "shadowColorFromActor": {
+            "type": "boolean"
+          },
           "shadowEnabled": {
             "type": "boolean"
           },
@@ -2049,6 +2710,9 @@
           },
           "textColor": {
             "type": "string"
+          },
+          "textColorFromActor": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -2276,6 +2940,9 @@
           "discord_user_id": {
             "type": "string"
           },
+          "gender": {
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -2300,7 +2967,19 @@
           "actor_id": {
             "type": "string"
           },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "avatar_url": {
+            "type": "string"
+          },
           "color_hex": {
+            "type": "string"
+          },
+          "gender": {
             "type": "string"
           },
           "muted": {
@@ -2373,6 +3052,10 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "anidb_id": {
+            "format": "int64",
+            "type": "integer"
           },
           "anilibria_id": {
             "format": "int64",
@@ -2485,6 +3168,43 @@
             "type": "number"
           }
         },
+        "type": "object"
+      },
+      "VideosResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/VideosResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OnlineVideoSource"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderStatus"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sources",
+          "statuses"
+        ],
         "type": "object"
       },
       "WorkloadReport": {
@@ -2775,6 +3495,182 @@
         ]
       }
     },
+    "/api/catalog/audio": {
+      "get": {
+        "operationId": "search-catalog-audio",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title_en",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title_ru",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "imdb_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "mal_id",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "anilibria_id",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "season",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "episode",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioTracksResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Discover online original/dubbed audio stems and video-derived audio",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
+    "/api/catalog/characters/search": {
+      "get": {
+        "operationId": "search-catalog-characters",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "mal_id",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "anidb_id",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CharacterSearchResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Search online characters across AniDB, AniList, and Shikimori",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
     "/api/catalog/details": {
       "get": {
         "operationId": "get-catalog-details",
@@ -2899,6 +3795,22 @@
           {
             "explode": false,
             "in": "query",
+            "name": "title_en",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title_ru",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
             "name": "imdb_id",
             "schema": {
               "type": "string"
@@ -2908,6 +3820,15 @@
             "explode": false,
             "in": "query",
             "name": "mal_id",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "anilibria_id",
             "schema": {
               "format": "int64",
               "type": "integer"
@@ -2929,6 +3850,22 @@
             "schema": {
               "format": "int64",
               "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "preferred_lang",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "prefer_original",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -2955,6 +3892,123 @@
           }
         },
         "summary": "Search external RU/EN subtitle tracks",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
+    "/api/catalog/videos": {
+      "get": {
+        "operationId": "search-catalog-videos",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title_en",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title_ru",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "imdb_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "mal_id",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "anilibria_id",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "season",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "episode",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "original_only",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideosResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Discover online HLS/MP4 episode streams across 6 providers",
         "tags": [
           "Catalog"
         ]
@@ -3121,6 +4175,55 @@
           }
         },
         "summary": "Edit cue timing, text, character, status, or active take",
+        "tags": [
+          "Subtitles"
+        ]
+      }
+    },
+    "/api/cues/{cueId}/takes/{takeId}": {
+      "delete": {
+        "operationId": "delete-cue-take",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cueId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "takeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CueDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a cue voice take and update active take",
         "tags": [
           "Subtitles"
         ]
@@ -3451,6 +4554,57 @@
         ]
       }
     },
+    "/api/projects/{id}/audio/import-url": {
+      "post": {
+        "operationId": "import-audio-url",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportAudioURLInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioTrackDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Import an allowlisted online audio/video stream into a project audio track",
+        "tags": [
+          "Audio"
+        ]
+      }
+    },
     "/api/projects/{id}/casting/autobalance": {
       "post": {
         "operationId": "autobalance-casting",
@@ -3502,6 +4656,57 @@
         ]
       }
     },
+    "/api/projects/{id}/casting/classify-genders": {
+      "post": {
+        "operationId": "classify-casting-genders",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassifyGendersInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassifyGendersOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Auto-classify character voice genders from names, aliases, notes, and dialogue cues",
+        "tags": [
+          "Casting"
+        ]
+      }
+    },
     "/api/projects/{id}/casting/workload": {
       "get": {
         "operationId": "get-casting-workload",
@@ -3540,6 +4745,57 @@
         "summary": "Compute actor workloads and \u003c0.8s character-switching conflicts",
         "tags": [
           "Casting"
+        ]
+      }
+    },
+    "/api/projects/{id}/catalog/import-best-subtitles": {
+      "post": {
+        "operationId": "import-best-catalog-subtitles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubtitleQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBestSubsOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Auto-select and import best RU primary + EN secondary online subtitles",
+        "tags": [
+          "Catalog"
         ]
       }
     },
@@ -3645,6 +4901,57 @@
         ]
       }
     },
+    "/api/projects/{id}/characters/batch": {
+      "post": {
+        "operationId": "batch-create-characters",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchCreateCharsInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchCreateCharsOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Import multiple characters while deduplicating existing names/aliases",
+        "tags": [
+          "Casting"
+        ]
+      }
+    },
     "/api/projects/{id}/cues": {
       "post": {
         "operationId": "create-cue",
@@ -3691,6 +4998,98 @@
           }
         },
         "summary": "Add a cue line to a project",
+        "tags": [
+          "Subtitles"
+        ]
+      }
+    },
+    "/api/projects/{id}/cues/shift": {
+      "post": {
+        "operationId": "shift-cues",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShiftCuesInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSnapshotDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Shift all project cue timings by delta_ms (clamped \u003e= 0)",
+        "tags": [
+          "Subtitles"
+        ]
+      }
+    },
+    "/api/projects/{id}/cues/swap-languages": {
+      "post": {
+        "operationId": "swap-cue-languages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSnapshotDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Swap primary text and secondary_text across project cues",
         "tags": [
           "Subtitles"
         ]
@@ -4318,6 +5717,38 @@
       }
     },
     "/api/subtitle-styles/{styleId}": {
+      "delete": {
+        "operationId": "delete-subtitle-style",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "styleId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a custom subtitle style preset",
+        "tags": [
+          "Subtitles"
+        ]
+      },
       "patch": {
         "operationId": "update-subtitle-style",
         "parameters": [

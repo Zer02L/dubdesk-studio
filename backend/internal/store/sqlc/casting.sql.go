@@ -12,9 +12,9 @@ import (
 
 const createActor = `-- name: CreateActor :one
 INSERT INTO actors (
-    id, project_id, name, voice_type, color_hex, device_latency_ms, discord_user_id
-) VALUES (?, ?, ?, ?, ?, ?, ?)
-RETURNING id, project_id, name, voice_type, color_hex, device_latency_ms, discord_user_id
+    id, project_id, name, voice_type, gender, color_hex, device_latency_ms, discord_user_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, project_id, name, voice_type, color_hex, device_latency_ms, discord_user_id, gender
 `
 
 type CreateActorParams struct {
@@ -22,6 +22,7 @@ type CreateActorParams struct {
 	ProjectID       string `json:"project_id"`
 	Name            string `json:"name"`
 	VoiceType       string `json:"voice_type"`
+	Gender          string `json:"gender"`
 	ColorHex        string `json:"color_hex"`
 	DeviceLatencyMs int64  `json:"device_latency_ms"`
 	DiscordUserID   string `json:"discord_user_id"`
@@ -33,6 +34,7 @@ func (q *Queries) CreateActor(ctx context.Context, arg CreateActorParams) (Actor
 		arg.ProjectID,
 		arg.Name,
 		arg.VoiceType,
+		arg.Gender,
 		arg.ColorHex,
 		arg.DeviceLatencyMs,
 		arg.DiscordUserID,
@@ -46,27 +48,31 @@ func (q *Queries) CreateActor(ctx context.Context, arg CreateActorParams) (Actor
 		&i.ColorHex,
 		&i.DeviceLatencyMs,
 		&i.DiscordUserID,
+		&i.Gender,
 	)
 	return i, err
 }
 
 const createCharacter = `-- name: CreateCharacter :one
 INSERT INTO characters (
-    id, project_id, name, role, actor_id, color_hex, muted, solo, note
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, project_id, name, role, actor_id, color_hex, muted, solo, note
+    id, project_id, name, role, gender, actor_id, color_hex, muted, solo, note, avatar_url, aliases_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, project_id, name, role, actor_id, color_hex, muted, solo, note, gender, avatar_url, aliases_json
 `
 
 type CreateCharacterParams struct {
-	ID        string         `json:"id"`
-	ProjectID string         `json:"project_id"`
-	Name      string         `json:"name"`
-	Role      string         `json:"role"`
-	ActorID   sql.NullString `json:"actor_id"`
-	ColorHex  string         `json:"color_hex"`
-	Muted     int64          `json:"muted"`
-	Solo      int64          `json:"solo"`
-	Note      string         `json:"note"`
+	ID          string         `json:"id"`
+	ProjectID   string         `json:"project_id"`
+	Name        string         `json:"name"`
+	Role        string         `json:"role"`
+	Gender      string         `json:"gender"`
+	ActorID     sql.NullString `json:"actor_id"`
+	ColorHex    string         `json:"color_hex"`
+	Muted       int64          `json:"muted"`
+	Solo        int64          `json:"solo"`
+	Note        string         `json:"note"`
+	AvatarUrl   string         `json:"avatar_url"`
+	AliasesJson string         `json:"aliases_json"`
 }
 
 func (q *Queries) CreateCharacter(ctx context.Context, arg CreateCharacterParams) (Character, error) {
@@ -75,11 +81,14 @@ func (q *Queries) CreateCharacter(ctx context.Context, arg CreateCharacterParams
 		arg.ProjectID,
 		arg.Name,
 		arg.Role,
+		arg.Gender,
 		arg.ActorID,
 		arg.ColorHex,
 		arg.Muted,
 		arg.Solo,
 		arg.Note,
+		arg.AvatarUrl,
+		arg.AliasesJson,
 	)
 	var i Character
 	err := row.Scan(
@@ -92,6 +101,9 @@ func (q *Queries) CreateCharacter(ctx context.Context, arg CreateCharacterParams
 		&i.Muted,
 		&i.Solo,
 		&i.Note,
+		&i.Gender,
+		&i.AvatarUrl,
+		&i.AliasesJson,
 	)
 	return i, err
 }
@@ -115,7 +127,7 @@ func (q *Queries) DeleteCharacter(ctx context.Context, id string) error {
 }
 
 const getActor = `-- name: GetActor :one
-SELECT id, project_id, name, voice_type, color_hex, device_latency_ms, discord_user_id FROM actors WHERE id = ? LIMIT 1
+SELECT id, project_id, name, voice_type, color_hex, device_latency_ms, discord_user_id, gender FROM actors WHERE id = ? LIMIT 1
 `
 
 func (q *Queries) GetActor(ctx context.Context, id string) (Actor, error) {
@@ -129,12 +141,13 @@ func (q *Queries) GetActor(ctx context.Context, id string) (Actor, error) {
 		&i.ColorHex,
 		&i.DeviceLatencyMs,
 		&i.DiscordUserID,
+		&i.Gender,
 	)
 	return i, err
 }
 
 const getCharacter = `-- name: GetCharacter :one
-SELECT id, project_id, name, role, actor_id, color_hex, muted, solo, note FROM characters WHERE id = ? LIMIT 1
+SELECT id, project_id, name, role, actor_id, color_hex, muted, solo, note, gender, avatar_url, aliases_json FROM characters WHERE id = ? LIMIT 1
 `
 
 func (q *Queries) GetCharacter(ctx context.Context, id string) (Character, error) {
@@ -150,12 +163,15 @@ func (q *Queries) GetCharacter(ctx context.Context, id string) (Character, error
 		&i.Muted,
 		&i.Solo,
 		&i.Note,
+		&i.Gender,
+		&i.AvatarUrl,
+		&i.AliasesJson,
 	)
 	return i, err
 }
 
 const listActorsByProject = `-- name: ListActorsByProject :many
-SELECT id, project_id, name, voice_type, color_hex, device_latency_ms, discord_user_id FROM actors WHERE project_id = ? ORDER BY name ASC
+SELECT id, project_id, name, voice_type, color_hex, device_latency_ms, discord_user_id, gender FROM actors WHERE project_id = ? ORDER BY name ASC
 `
 
 func (q *Queries) ListActorsByProject(ctx context.Context, projectID string) ([]Actor, error) {
@@ -175,6 +191,7 @@ func (q *Queries) ListActorsByProject(ctx context.Context, projectID string) ([]
 			&i.ColorHex,
 			&i.DeviceLatencyMs,
 			&i.DiscordUserID,
+			&i.Gender,
 		); err != nil {
 			return nil, err
 		}
@@ -190,7 +207,7 @@ func (q *Queries) ListActorsByProject(ctx context.Context, projectID string) ([]
 }
 
 const listCharactersByProject = `-- name: ListCharactersByProject :many
-SELECT id, project_id, name, role, actor_id, color_hex, muted, solo, note FROM characters WHERE project_id = ? ORDER BY rowid ASC
+SELECT id, project_id, name, role, actor_id, color_hex, muted, solo, note, gender, avatar_url, aliases_json FROM characters WHERE project_id = ? ORDER BY rowid ASC
 `
 
 func (q *Queries) ListCharactersByProject(ctx context.Context, projectID string) ([]Character, error) {
@@ -212,6 +229,9 @@ func (q *Queries) ListCharactersByProject(ctx context.Context, projectID string)
 			&i.Muted,
 			&i.Solo,
 			&i.Note,
+			&i.Gender,
+			&i.AvatarUrl,
+			&i.AliasesJson,
 		); err != nil {
 			return nil, err
 		}
@@ -228,14 +248,15 @@ func (q *Queries) ListCharactersByProject(ctx context.Context, projectID string)
 
 const updateActor = `-- name: UpdateActor :one
 UPDATE actors
-SET name = ?, voice_type = ?, color_hex = ?, device_latency_ms = ?, discord_user_id = ?
+SET name = ?, voice_type = ?, gender = ?, color_hex = ?, device_latency_ms = ?, discord_user_id = ?
 WHERE id = ?
-RETURNING id, project_id, name, voice_type, color_hex, device_latency_ms, discord_user_id
+RETURNING id, project_id, name, voice_type, color_hex, device_latency_ms, discord_user_id, gender
 `
 
 type UpdateActorParams struct {
 	Name            string `json:"name"`
 	VoiceType       string `json:"voice_type"`
+	Gender          string `json:"gender"`
 	ColorHex        string `json:"color_hex"`
 	DeviceLatencyMs int64  `json:"device_latency_ms"`
 	DiscordUserID   string `json:"discord_user_id"`
@@ -246,6 +267,7 @@ func (q *Queries) UpdateActor(ctx context.Context, arg UpdateActorParams) (Actor
 	row := q.db.QueryRowContext(ctx, updateActor,
 		arg.Name,
 		arg.VoiceType,
+		arg.Gender,
 		arg.ColorHex,
 		arg.DeviceLatencyMs,
 		arg.DiscordUserID,
@@ -260,37 +282,44 @@ func (q *Queries) UpdateActor(ctx context.Context, arg UpdateActorParams) (Actor
 		&i.ColorHex,
 		&i.DeviceLatencyMs,
 		&i.DiscordUserID,
+		&i.Gender,
 	)
 	return i, err
 }
 
 const updateCharacter = `-- name: UpdateCharacter :one
 UPDATE characters
-SET name = ?, role = ?, actor_id = ?, color_hex = ?, muted = ?, solo = ?, note = ?
+SET name = ?, role = ?, gender = ?, actor_id = ?, color_hex = ?, muted = ?, solo = ?, note = ?, avatar_url = ?, aliases_json = ?
 WHERE id = ?
-RETURNING id, project_id, name, role, actor_id, color_hex, muted, solo, note
+RETURNING id, project_id, name, role, actor_id, color_hex, muted, solo, note, gender, avatar_url, aliases_json
 `
 
 type UpdateCharacterParams struct {
-	Name     string         `json:"name"`
-	Role     string         `json:"role"`
-	ActorID  sql.NullString `json:"actor_id"`
-	ColorHex string         `json:"color_hex"`
-	Muted    int64          `json:"muted"`
-	Solo     int64          `json:"solo"`
-	Note     string         `json:"note"`
-	ID       string         `json:"id"`
+	Name        string         `json:"name"`
+	Role        string         `json:"role"`
+	Gender      string         `json:"gender"`
+	ActorID     sql.NullString `json:"actor_id"`
+	ColorHex    string         `json:"color_hex"`
+	Muted       int64          `json:"muted"`
+	Solo        int64          `json:"solo"`
+	Note        string         `json:"note"`
+	AvatarUrl   string         `json:"avatar_url"`
+	AliasesJson string         `json:"aliases_json"`
+	ID          string         `json:"id"`
 }
 
 func (q *Queries) UpdateCharacter(ctx context.Context, arg UpdateCharacterParams) (Character, error) {
 	row := q.db.QueryRowContext(ctx, updateCharacter,
 		arg.Name,
 		arg.Role,
+		arg.Gender,
 		arg.ActorID,
 		arg.ColorHex,
 		arg.Muted,
 		arg.Solo,
 		arg.Note,
+		arg.AvatarUrl,
+		arg.AliasesJson,
 		arg.ID,
 	)
 	var i Character
@@ -304,6 +333,9 @@ func (q *Queries) UpdateCharacter(ctx context.Context, arg UpdateCharacterParams
 		&i.Muted,
 		&i.Solo,
 		&i.Note,
+		&i.Gender,
+		&i.AvatarUrl,
+		&i.AliasesJson,
 	)
 	return i, err
 }

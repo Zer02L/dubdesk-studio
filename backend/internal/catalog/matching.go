@@ -1,0 +1,245 @@
+package catalog
+
+import (
+	"math"
+	"net/url"
+	"sort"
+	"strings"
+	"unicode"
+)
+
+const BrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+type KnownTitleMapping struct {
+	IMDbID  string
+	TitleRu string
+	TitleEn string
+}
+
+var KnownMALToIMDb = map[int64]KnownTitleMapping{
+	1:     {IMDbID: "tt0213338", TitleRu: "Ковбой Бибоп", TitleEn: "Cowboy Bebop"},
+	16498: {IMDbID: "tt2560140", TitleRu: "Атака титанов", TitleEn: "Attack on Titan"},
+	1535:  {IMDbID: "tt0877057", TitleRu: "Тетрадь смерти", TitleEn: "Death Note"},
+	52991: {IMDbID: "tt22248376", TitleRu: "Провожающая в последний путь Фрирен", TitleEn: "Frieren: Beyond Journey's End"},
+	40748: {IMDbID: "tt12343534", TitleRu: "Магическая битва", TitleEn: "Jujutsu Kaisen"},
+	38000: {IMDbID: "tt9335498", TitleRu: "Клинок, рассекающий демонов", TitleEn: "Demon Slayer: Kimetsu no Yaiba"},
+	44511: {IMDbID: "tt13616990", TitleRu: "Человек-бензопила", TitleEn: "Chainsaw Man"},
+	42310: {IMDbID: "tt12590266", TitleRu: "Киберпанк: Бегущие по краю", TitleEn: "Cyberpunk: Edgerunners"},
+	5114:  {IMDbID: "tt1355642", TitleRu: "Стальной алхимик: Братство", TitleEn: "Fullmetal Alchemist: Brotherhood"},
+	9253:  {IMDbID: "tt1910272", TitleRu: "Врата Штейна", TitleEn: "Steins;Gate"},
+	30:    {IMDbID: "tt0112159", TitleRu: "Евангелион", TitleEn: "Neon Genesis Evangelion"},
+	199:   {IMDbID: "tt0245429", TitleRu: "Унесённые призраками", TitleEn: "Spirited Away"},
+	20:    {IMDbID: "tt0409591", TitleRu: "Наруто", TitleEn: "Naruto"},
+	21:    {IMDbID: "tt0388629", TitleRu: "Ван-Пис", TitleEn: "One Piece"},
+	30276: {IMDbID: "tt4508902", TitleRu: "Ванпанчмен", TitleEn: "One Punch Man"},
+	51009: {IMDbID: "tt12343534", TitleRu: "Магическая битва 2", TitleEn: "Jujutsu Kaisen Season 2"},
+	55701: {IMDbID: "tt9335498", TitleRu: "Клинок, рассекающий демонов: Тренировка столпов", TitleEn: "Demon Slayer: Hashira Training Arc"},
+	52299: {IMDbID: "tt21209876", TitleRu: "Поднятие уровня в одиночку", TitleEn: "Solo Leveling"},
+	57334: {IMDbID: "tt30217403", TitleRu: "Дандадан", TitleEn: "Dandadan"},
+	54492: {IMDbID: "tt26743760", TitleRu: "Монолог фармацевта", TitleEn: "The Apothecary Diaries"},
+}
+
+var titleStopwords = map[string]struct{}{
+	"the": {}, "a": {}, "an": {}, "of": {}, "in": {}, "to": {}, "no": {},
+	"wa": {}, "ga": {}, "wo": {}, "and": {}, "season": {}, "tv": {},
+	"в": {}, "и": {}, "на": {}, "по": {}, "с": {}, "к": {}, "сезон": {},
+}
+
+// NormalizeTitle lowercases, folds ё->е, strips punctuation, and collapses spaces.
+func NormalizeTitle(raw string) string {
+	var b strings.Builder
+	prevSpace := true
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if r == 'ё' {
+			r = 'е'
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+			prevSpace = false
+		} else if !prevSpace {
+			b.WriteByte(' ')
+			prevSpace = true
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// TokenizeTitle returns normalized tokens >= 2 runes excluding common stopwords.
+func TokenizeTitle(raw string) []string {
+	norm := NormalizeTitle(raw)
+	if norm == "" {
+		return nil
+	}
+	parts := strings.Fields(norm)
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if len([]rune(p)) < 2 {
+			continue
+		}
+		if _, stop := titleStopwords[p]; stop {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// ComputeTitleSimilarity mirrors DubStudio's token containment + Jaccard score in [0, 1].
+func ComputeTitleSimilarity(a, b string) float64 {
+	normA := NormalizeTitle(a)
+	normB := NormalizeTitle(b)
+	if normA == "" || normB == "" {
+		return 0
+	}
+	if normA == normB {
+		return 1
+	}
+	tokensA := TokenizeTitle(a)
+	tokensB := TokenizeTitle(b)
+	if len(tokensA) == 0 || len(tokensB) == 0 {
+		return 0
+	}
+	setB := make(map[string]struct{}, len(tokensB))
+	for _, t := range tokensB {
+		setB[t] = struct{}{}
+	}
+	var overlap float64
+	for _, t := range tokensA {
+		if _, ok := setB[t]; ok {
+			overlap += 1
+			continue
+		}
+		if len([]rune(t)) >= 4 {
+			for _, tb := range tokensB {
+				if strings.HasPrefix(tb, t) || strings.HasPrefix(t, tb) {
+					overlap += 0.75
+					break
+				}
+			}
+		}
+	}
+	if overlap == 0 {
+		return 0
+	}
+	containment := overlap / float64(min(len(tokensA), len(tokensB)))
+	denom := float64(len(tokensA)+len(tokensB)) - overlap
+	jaccard := 0.0
+	if denom > 0 {
+		jaccard = overlap / denom
+	}
+	score := containment*0.65 + jaccard*0.35
+	return math.Round(score*1000) / 1000
+}
+
+// NormalizeCharNameKey produces a canonical key for deduplicating characters across providers.
+func NormalizeCharNameKey(raw string) string {
+	return strings.ReplaceAll(NormalizeTitle(raw), " ", "")
+}
+
+// SanitizeHTTPSURL converts protocol-relative or http links to clean https URLs when safe.
+func SanitizeHTTPSURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "//") {
+		s = "https:" + s
+	} else if strings.HasPrefix(s, "http://") {
+		s = "https://" + strings.TrimPrefix(s, "http://")
+	}
+	u, err := url.Parse(s)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" {
+		return ""
+	}
+	return u.String()
+}
+
+// DedupeAndRankCatalogItems merges cross-provider duplicates and sorts by query relevance + rich metadata.
+func DedupeAndRankCatalogItems(query string, items []CatalogItem) []CatalogItem {
+	if len(items) <= 1 {
+		return items
+	}
+	deduped := make([]CatalogItem, 0, len(items))
+	for _, item := range items {
+		if known, ok := KnownMALToIMDb[item.MALID]; ok {
+			if item.IMDbID == "" {
+				item.IMDbID = known.IMDbID
+			}
+			if item.TitleRu == "" {
+				item.TitleRu = known.TitleRu
+			}
+		}
+		var dupIdx = -1
+		for i := range deduped {
+			ex := &deduped[i]
+			if (item.MALID > 0 && ex.MALID == item.MALID) ||
+				(item.AniLibriaID > 0 && ex.AniLibriaID == item.AniLibriaID) ||
+				(item.IMDbID != "" && ex.IMDbID == item.IMDbID && item.Type == ex.Type) ||
+				(item.TitleRu != "" && ex.TitleRu != "" && item.Type == ex.Type && ComputeTitleSimilarity(item.TitleRu, ex.TitleRu) >= 0.88) {
+				dupIdx = i
+				break
+			}
+		}
+		if dupIdx >= 0 {
+			ex := &deduped[dupIdx]
+			if ex.MALID == 0 && item.MALID > 0 {
+				ex.MALID = item.MALID
+			}
+			if ex.AniDBID == 0 && item.AniDBID > 0 {
+				ex.AniDBID = item.AniDBID
+			}
+			if ex.AniLibriaID == 0 && item.AniLibriaID > 0 {
+				ex.AniLibriaID = item.AniLibriaID
+			}
+			if ex.IMDbID == "" && item.IMDbID != "" {
+				ex.IMDbID = item.IMDbID
+			}
+			if ex.TitleRu == "" && item.TitleRu != "" {
+				ex.TitleRu = item.TitleRu
+			}
+			if ex.TitleRomaji == "" && item.TitleRomaji != "" {
+				ex.TitleRomaji = item.TitleRomaji
+			}
+			if ex.Poster == "" && item.Poster != "" {
+				ex.Poster = item.Poster
+			}
+			if ex.Score == "" && item.Score != "" {
+				ex.Score = item.Score
+			}
+			if ex.Synopsis == "" && item.Synopsis != "" {
+				ex.Synopsis = item.Synopsis
+			}
+			if item.EpisodesCount > ex.EpisodesCount {
+				ex.EpisodesCount = item.EpisodesCount
+			}
+			if ex.Year == 0 && item.Year > 0 {
+				ex.Year = item.Year
+			}
+			continue
+		}
+		deduped = append(deduped, item)
+	}
+
+	q := strings.TrimSpace(query)
+	scoreOf := func(it CatalogItem) float64 {
+		var rel float64
+		if q != "" {
+			rel = max(ComputeTitleSimilarity(q, it.TitleRu), ComputeTitleSimilarity(q, it.TitleEn)) * 10
+		}
+		if it.AniLibriaID > 0 {
+			rel += 3
+		}
+		if it.IMDbID != "" {
+			rel += 2
+		}
+		if it.TitleRu != "" {
+			rel += 1.5
+		}
+		return rel
+	}
+
+	sort.SliceStable(deduped, func(i, j int) bool {
+		return scoreOf(deduped[i]) > scoreOf(deduped[j])
+	})
+	return deduped
+}

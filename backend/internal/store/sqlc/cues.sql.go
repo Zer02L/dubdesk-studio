@@ -248,6 +248,46 @@ func (q *Queries) GetCue(ctx context.Context, id string) (Cue, error) {
 	return i, err
 }
 
+const getCueTake = `-- name: GetCueTake :one
+SELECT id, cue_id, actor_id, session_id, wav_rel_path, opus_rel_path, peaks_rel_path, start_offset_ms, duration_ms, created_at FROM cue_takes WHERE id = ? LIMIT 1
+`
+
+func (q *Queries) GetCueTake(ctx context.Context, id string) (CueTake, error) {
+	row := q.db.QueryRowContext(ctx, getCueTake, id)
+	var i CueTake
+	err := row.Scan(
+		&i.ID,
+		&i.CueID,
+		&i.ActorID,
+		&i.SessionID,
+		&i.WavRelPath,
+		&i.OpusRelPath,
+		&i.PeaksRelPath,
+		&i.StartOffsetMs,
+		&i.DurationMs,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getSubtitleStyle = `-- name: GetSubtitleStyle :one
+SELECT id, project_id, name, is_active, is_builtin, style_json FROM subtitle_styles WHERE id = ? LIMIT 1
+`
+
+func (q *Queries) GetSubtitleStyle(ctx context.Context, id string) (SubtitleStyle, error) {
+	row := q.db.QueryRowContext(ctx, getSubtitleStyle, id)
+	var i SubtitleStyle
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Name,
+		&i.IsActive,
+		&i.IsBuiltin,
+		&i.StyleJson,
+	)
+	return i, err
+}
+
 const listCuesByProject = `-- name: ListCuesByProject :many
 SELECT id, project_id, character_id, start_ms, end_ms, text, secondary_text, status, active_take_id, review_note, sort_order FROM cues WHERE project_id = ? ORDER BY start_ms ASC, sort_order ASC
 `

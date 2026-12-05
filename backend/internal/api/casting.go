@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/casting"
@@ -18,6 +20,7 @@ func (s *Server) registerCastingRoutes() {
 		Body      struct {
 			Name            string `json:"name" minLength:"1"`
 			VoiceType       string `json:"voice_type,omitempty"`
+			Gender          string `json:"gender,omitempty"`
 			ColorHex        string `json:"color_hex,omitempty"`
 			DeviceLatencyMs int64  `json:"device_latency_ms,omitempty"`
 			DiscordUserID   string `json:"discord_user_id,omitempty"`
@@ -42,6 +45,7 @@ func (s *Server) registerCastingRoutes() {
 			ProjectID:       in.ProjectID,
 			Name:            in.Body.Name,
 			VoiceType:       in.Body.VoiceType,
+			Gender:          casting.NormalizeGender(in.Body.Gender),
 			ColorHex:        color,
 			DeviceLatencyMs: in.Body.DeviceLatencyMs,
 			DiscordUserID:   in.Body.DiscordUserID,
@@ -57,6 +61,7 @@ func (s *Server) registerCastingRoutes() {
 		Body    struct {
 			Name            *string `json:"name,omitempty"`
 			VoiceType       *string `json:"voice_type,omitempty"`
+			Gender          *string `json:"gender,omitempty"`
 			ColorHex        *string `json:"color_hex,omitempty"`
 			DeviceLatencyMs *int64  `json:"device_latency_ms,omitempty"`
 			DiscordUserID   *string `json:"discord_user_id,omitempty"`
@@ -82,6 +87,11 @@ func (s *Server) registerCastingRoutes() {
 		if in.Body.VoiceType != nil {
 			cur.VoiceType = *in.Body.VoiceType
 		}
+		if in.Body.Gender != nil {
+			if g := casting.NormalizeGender(*in.Body.Gender); g != "" || *in.Body.Gender == "" {
+				cur.Gender = g
+			}
+		}
 		if in.Body.ColorHex != nil {
 			cur.ColorHex = *in.Body.ColorHex
 		}
@@ -94,6 +104,7 @@ func (s *Server) registerCastingRoutes() {
 		updated, err := s.deps.DB.WriteQ.UpdateActor(ctx, sqlc.UpdateActorParams{
 			Name:            cur.Name,
 			VoiceType:       cur.VoiceType,
+			Gender:          cur.Gender,
 			ColorHex:        cur.ColorHex,
 			DeviceLatencyMs: cur.DeviceLatencyMs,
 			DiscordUserID:   cur.DiscordUserID,
@@ -124,11 +135,14 @@ func (s *Server) registerCastingRoutes() {
 	type CreateCharIn struct {
 		ProjectID string `path:"id"`
 		Body      struct {
-			Name     string `json:"name" minLength:"1"`
-			Role     string `json:"role,omitempty"`
-			ActorID  string `json:"actor_id,omitempty"`
-			ColorHex string `json:"color_hex,omitempty"`
-			Note     string `json:"note,omitempty"`
+			Name      string   `json:"name" minLength:"1"`
+			Role      string   `json:"role,omitempty"`
+			Gender    string   `json:"gender,omitempty"`
+			ActorID   string   `json:"actor_id,omitempty"`
+			ColorHex  string   `json:"color_hex,omitempty"`
+			Note      string   `json:"note,omitempty"`
+			AvatarURL string   `json:"avatar_url,omitempty"`
+			Aliases   []string `json:"aliases,omitempty"`
 		}
 	}
 	type CharOut struct {
@@ -149,14 +163,18 @@ func (s *Server) registerCastingRoutes() {
 		if color == "" {
 			color = "#3B82F6"
 		}
+		aliasesJSON := encodeAliasesJSON(in.Body.Aliases)
 		row, err := s.deps.DB.WriteQ.CreateCharacter(ctx, sqlc.CreateCharacterParams{
-			ID:        "char-" + uuid.NewString()[:8],
-			ProjectID: in.ProjectID,
-			Name:      in.Body.Name,
-			Role:      role,
-			ActorID:   sql.NullString{String: in.Body.ActorID, Valid: in.Body.ActorID != ""},
-			ColorHex:  color,
-			Note:      in.Body.Note,
+			ID:          "char-" + uuid.NewString()[:8],
+			ProjectID:   in.ProjectID,
+			Name:        in.Body.Name,
+			Role:        role,
+			Gender:      casting.NormalizeGender(in.Body.Gender),
+			ActorID:     sql.NullString{String: in.Body.ActorID, Valid: in.Body.ActorID != ""},
+			ColorHex:    color,
+			Note:        in.Body.Note,
+			AvatarUrl:   in.Body.AvatarURL,
+			AliasesJson: aliasesJSON,
 		})
 		if err != nil {
 			return nil, humaInternal(err)
@@ -164,16 +182,134 @@ func (s *Server) registerCastingRoutes() {
 		return &CharOut{Body: toCharacterDTO(row)}, nil
 	})
 
+	type BatchCharItem struct {
+		Name      string   `json:"name" minLength:"1"`
+		Role      string   `json:"role,omitempty"`
+		Gender    string   `json:"gender,omitempty"`
+		ActorID   string   `json:"actor_id,omitempty"`
+		ColorHex  string   `json:"color_hex,omitempty"`
+		Note      string   `json:"note,omitempty"`
+		AvatarURL string   `json:"avatar_url,omitempty"`
+		Aliases   []string `json:"aliases,omitempty"`
+	}
+	type BatchCreateCharsIn struct {
+		ProjectID string `path:"id"`
+		Body      struct {
+			Characters []BatchCharItem `json:"characters"`
+		}
+	}
+	type BatchCreateCharsOut struct {
+		Body struct {
+			Characters []CharacterDTO `json:"characters"`
+		}
+	}
+	huma.Register(s.huma, huma.Operation{
+		OperationID: "batch-create-characters",
+		Method:      http.MethodPost,
+		Path:        "/api/projects/{id}/characters/batch",
+		Summary:     "Import multiple characters while deduplicating existing names/aliases",
+		Tags:        []string{"Casting"},
+	}, func(ctx context.Context, in *BatchCreateCharsIn) (*BatchCreateCharsOut, error) {
+		if _, err := s.deps.DB.ReadQ.GetProject(ctx, in.ProjectID); err != nil {
+			return nil, humaNotFound("project not found")
+		}
+		existing, err := s.deps.DB.ReadQ.ListCharactersByProject(ctx, in.ProjectID)
+		if err != nil {
+			return nil, humaInternal(err)
+		}
+		known := make(map[string]struct{}, len(existing)*2)
+		for _, ch := range existing {
+			if k := strings.ToLower(strings.TrimSpace(ch.Name)); k != "" {
+				known[k] = struct{}{}
+			}
+			for _, al := range decodeAliasesJSON(ch.AliasesJson) {
+				if k := strings.ToLower(strings.TrimSpace(al)); k != "" {
+					known[k] = struct{}{}
+				}
+			}
+		}
+
+		paletteIdx := len(existing)
+		err = s.deps.DB.ExecTx(ctx, func(q *sqlc.Queries) error {
+			for _, item := range in.Body.Characters {
+				name := strings.TrimSpace(item.Name)
+				if name == "" {
+					continue
+				}
+				nameKey := strings.ToLower(name)
+				if _, exists := known[nameKey]; exists {
+					continue
+				}
+				aliasHit := false
+				for _, al := range item.Aliases {
+					if _, exists := known[strings.ToLower(strings.TrimSpace(al))]; exists {
+						aliasHit = true
+						break
+					}
+				}
+				if aliasHit {
+					continue
+				}
+				role := item.Role
+				if role == "" {
+					role = "Supporting"
+				}
+				color := item.ColorHex
+				if color == "" {
+					color = studioPalette[paletteIdx%len(studioPalette)]
+				}
+				paletteIdx++
+				if _, err := q.CreateCharacter(ctx, sqlc.CreateCharacterParams{
+					ID:          "char-" + uuid.NewString()[:8],
+					ProjectID:   in.ProjectID,
+					Name:        name,
+					Role:        role,
+					Gender:      casting.NormalizeGender(item.Gender),
+					ActorID:     sql.NullString{String: item.ActorID, Valid: item.ActorID != ""},
+					ColorHex:    color,
+					Note:        item.Note,
+					AvatarUrl:   item.AvatarURL,
+					AliasesJson: encodeAliasesJSON(item.Aliases),
+				}); err != nil {
+					return err
+				}
+				known[nameKey] = struct{}{}
+				for _, al := range item.Aliases {
+					if k := strings.ToLower(strings.TrimSpace(al)); k != "" {
+						known[k] = struct{}{}
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, humaInternal(err)
+		}
+		updated, err := s.deps.DB.ReadQ.ListCharactersByProject(ctx, in.ProjectID)
+		if err != nil {
+			return nil, humaInternal(err)
+		}
+		var out BatchCreateCharsOut
+		out.Body.Characters = make([]CharacterDTO, 0, len(updated))
+		for _, ch := range updated {
+			out.Body.Characters = append(out.Body.Characters, toCharacterDTO(ch))
+		}
+		return &out, nil
+	})
+
 	type UpdateCharIn struct {
 		CharID string `path:"charId"`
 		Body   struct {
-			Name     *string `json:"name,omitempty"`
-			Role     *string `json:"role,omitempty"`
-			ActorID  *string `json:"actor_id,omitempty"`
-			ColorHex *string `json:"color_hex,omitempty"`
-			Muted    *bool   `json:"muted,omitempty"`
-			Solo     *bool   `json:"solo,omitempty"`
-			Note     *string `json:"note,omitempty"`
+			Name      *string   `json:"name,omitempty"`
+			Role      *string   `json:"role,omitempty"`
+			Gender    *string   `json:"gender,omitempty"`
+			ActorID   *string   `json:"actor_id,omitempty"`
+			ColorHex  *string   `json:"color_hex,omitempty"`
+			Muted     *bool     `json:"muted,omitempty"`
+			Solo      *bool     `json:"solo,omitempty"`
+			Note      *string   `json:"note,omitempty"`
+			AvatarURL *string   `json:"avatar_url,omitempty"`
+			Aliases   *[]string `json:"aliases,omitempty"`
 		}
 	}
 	huma.Register(s.huma, huma.Operation{
@@ -195,6 +331,11 @@ func (s *Server) registerCastingRoutes() {
 		}
 		if in.Body.Role != nil {
 			cur.Role = *in.Body.Role
+		}
+		if in.Body.Gender != nil {
+			if g := casting.NormalizeGender(*in.Body.Gender); g != "" || *in.Body.Gender == "" {
+				cur.Gender = g
+			}
 		}
 		if in.Body.ActorID != nil {
 			cur.ActorID = sql.NullString{String: *in.Body.ActorID, Valid: *in.Body.ActorID != ""}
@@ -219,15 +360,24 @@ func (s *Server) registerCastingRoutes() {
 		if in.Body.Note != nil {
 			cur.Note = *in.Body.Note
 		}
+		if in.Body.AvatarURL != nil {
+			cur.AvatarUrl = *in.Body.AvatarURL
+		}
+		if in.Body.Aliases != nil {
+			cur.AliasesJson = encodeAliasesJSON(*in.Body.Aliases)
+		}
 		updated, err := s.deps.DB.WriteQ.UpdateCharacter(ctx, sqlc.UpdateCharacterParams{
-			Name:     cur.Name,
-			Role:     cur.Role,
-			ActorID:  cur.ActorID,
-			ColorHex: cur.ColorHex,
-			Muted:    cur.Muted,
-			Solo:     cur.Solo,
-			Note:     cur.Note,
-			ID:       cur.ID,
+			Name:        cur.Name,
+			Role:        cur.Role,
+			Gender:      cur.Gender,
+			ActorID:     cur.ActorID,
+			ColorHex:    cur.ColorHex,
+			Muted:       cur.Muted,
+			Solo:        cur.Solo,
+			Note:        cur.Note,
+			AvatarUrl:   cur.AvatarUrl,
+			AliasesJson: cur.AliasesJson,
+			ID:          cur.ID,
 		})
 		if err != nil {
 			return nil, humaInternal(err)
@@ -303,14 +453,17 @@ func (s *Server) registerCastingRoutes() {
 					return err
 				}
 				if _, err := q.UpdateCharacter(ctx, sqlc.UpdateCharacterParams{
-					Name:     cur.Name,
-					Role:     cur.Role,
-					ActorID:  sql.NullString{String: ch.ActorID, Valid: ch.ActorID != ""},
-					ColorHex: cur.ColorHex,
-					Muted:    cur.Muted,
-					Solo:     cur.Solo,
-					Note:     cur.Note,
-					ID:       cur.ID,
+					Name:        cur.Name,
+					Role:        cur.Role,
+					Gender:      cur.Gender,
+					ActorID:     sql.NullString{String: ch.ActorID, Valid: ch.ActorID != ""},
+					ColorHex:    cur.ColorHex,
+					Muted:       cur.Muted,
+					Solo:        cur.Solo,
+					Note:        cur.Note,
+					AvatarUrl:   cur.AvatarUrl,
+					AliasesJson: cur.AliasesJson,
+					ID:          cur.ID,
 				}); err != nil {
 					return err
 				}
@@ -331,6 +484,79 @@ func (s *Server) registerCastingRoutes() {
 			out.Body.Characters = append(out.Body.Characters, toCharacterDTO(r))
 		}
 		out.Body.Workload = casting.ComputeWorkloads(cues, balanced, actors)
+		return &out, nil
+	})
+
+	type ClassifyGendersIn struct {
+		ProjectID string `path:"id"`
+		Body      struct {
+			ForceRedetect bool `json:"force_redetect,omitempty"`
+		}
+	}
+	type ClassifyGendersOut struct {
+		Body struct {
+			Characters   []CharacterDTO `json:"characters"`
+			MaleCount    int            `json:"male_count"`
+			FemaleCount  int            `json:"female_count"`
+			NeutralCount int            `json:"neutral_count"`
+		}
+	}
+	huma.Register(s.huma, huma.Operation{
+		OperationID: "classify-casting-genders",
+		Method:      http.MethodPost,
+		Path:        "/api/projects/{id}/casting/classify-genders",
+		Summary:     "Auto-classify character voice genders from names, aliases, notes, and dialogue cues",
+		Tags:        []string{"Casting"},
+	}, func(ctx context.Context, in *ClassifyGendersIn) (*ClassifyGendersOut, error) {
+		_, chars, cues, err := s.loadCastingInputs(ctx, in.ProjectID)
+		if err != nil {
+			return nil, humaInternal(err)
+		}
+		res := casting.AutoClassifyCharactersGender(chars, cues, in.Body.ForceRedetect)
+
+		err = s.deps.DB.ExecTx(ctx, func(q *sqlc.Queries) error {
+			for _, ch := range res.Characters {
+				cur, err := q.GetCharacter(ctx, ch.ID)
+				if err != nil {
+					return err
+				}
+				if cur.Gender == ch.Gender {
+					continue
+				}
+				if _, err := q.UpdateCharacter(ctx, sqlc.UpdateCharacterParams{
+					Name:        cur.Name,
+					Role:        cur.Role,
+					Gender:      ch.Gender,
+					ActorID:     cur.ActorID,
+					ColorHex:    cur.ColorHex,
+					Muted:       cur.Muted,
+					Solo:        cur.Solo,
+					Note:        cur.Note,
+					AvatarUrl:   cur.AvatarUrl,
+					AliasesJson: cur.AliasesJson,
+					ID:          cur.ID,
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, humaInternal(err)
+		}
+
+		updatedRows, err := s.deps.DB.ReadQ.ListCharactersByProject(ctx, in.ProjectID)
+		if err != nil {
+			return nil, humaInternal(err)
+		}
+		var out ClassifyGendersOut
+		out.Body.Characters = make([]CharacterDTO, 0, len(updatedRows))
+		for _, r := range updatedRows {
+			out.Body.Characters = append(out.Body.Characters, toCharacterDTO(r))
+		}
+		out.Body.MaleCount = res.MaleCount
+		out.Body.FemaleCount = res.FemaleCount
+		out.Body.NeutralCount = res.NeutralCount
 		return &out, nil
 	})
 }
@@ -364,7 +590,13 @@ func (s *Server) loadCastingInputs(ctx context.Context, projectID string) ([]cas
 
 	actors := make([]casting.Actor, len(actorRows))
 	for i, a := range actorRows {
-		actors[i] = casting.Actor{ID: a.ID, Name: a.Name, VoiceType: a.VoiceType, ColorHex: a.ColorHex}
+		actors[i] = casting.Actor{
+			ID:        a.ID,
+			Name:      a.Name,
+			VoiceType: a.VoiceType,
+			Gender:    a.Gender,
+			ColorHex:  a.ColorHex,
+		}
 	}
 	chars := make([]casting.Character, len(charRows))
 	for i, c := range charRows {
@@ -372,11 +604,13 @@ func (s *Server) loadCastingInputs(ctx context.Context, projectID string) ([]cas
 			ID:       c.ID,
 			Name:     c.Name,
 			Role:     c.Role,
+			Gender:   c.Gender,
 			ActorID:  c.ActorID.String,
 			ColorHex: c.ColorHex,
 			Muted:    c.Muted == 1,
 			Solo:     c.Solo == 1,
 			Note:     c.Note,
+			Aliases:  decodeAliasesJSON(c.AliasesJson),
 		}
 	}
 	cues := make([]casting.Cue, len(cueRows))
@@ -392,4 +626,43 @@ func (s *Server) loadCastingInputs(ctx context.Context, projectID string) ([]cas
 		}
 	}
 	return actors, chars, cues, nil
+}
+
+func encodeAliasesJSON(aliases []string) string {
+	if len(aliases) == 0 {
+		return "[]"
+	}
+	cleaned := make([]string, 0, len(aliases))
+	seen := make(map[string]struct{}, len(aliases))
+	for _, a := range aliases {
+		trimmed := strings.TrimSpace(a)
+		if trimmed == "" {
+			continue
+		}
+		key := strings.ToLower(trimmed)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		cleaned = append(cleaned, trimmed)
+	}
+	if len(cleaned) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(cleaned)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func decodeAliasesJSON(raw string) []string {
+	if raw == "" || raw == "[]" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil
+	}
+	return out
 }

@@ -36,6 +36,7 @@ type EpisodeDTO struct {
 	MALID        int64  `json:"mal_id"`
 	IMDbID       string `json:"imdb_id"`
 	AniLibriaID  int64  `json:"anilibria_id"`
+	AniDBID      int64  `json:"anidb_id"`
 	Season       int64  `json:"season"`
 	EpisodeNum   int64  `json:"episode_num"`
 	EpisodeTitle string `json:"episode_title"`
@@ -59,21 +60,25 @@ type ActorDTO struct {
 	ProjectID       string `json:"project_id"`
 	Name            string `json:"name"`
 	VoiceType       string `json:"voice_type"`
+	Gender          string `json:"gender,omitempty"`
 	ColorHex        string `json:"color_hex"`
 	DeviceLatencyMs int64  `json:"device_latency_ms"`
 	DiscordUserID   string `json:"discord_user_id"`
 }
 
 type CharacterDTO struct {
-	ID        string `json:"id"`
-	ProjectID string `json:"project_id"`
-	Name      string `json:"name"`
-	Role      string `json:"role"`
-	ActorID   string `json:"actor_id,omitempty"`
-	ColorHex  string `json:"color_hex"`
-	Muted     bool   `json:"muted"`
-	Solo      bool   `json:"solo"`
-	Note      string `json:"note"`
+	ID        string   `json:"id"`
+	ProjectID string   `json:"project_id"`
+	Name      string   `json:"name"`
+	Role      string   `json:"role"`
+	Gender    string   `json:"gender,omitempty"`
+	ActorID   string   `json:"actor_id,omitempty"`
+	ColorHex  string   `json:"color_hex"`
+	Muted     bool     `json:"muted"`
+	Solo      bool     `json:"solo"`
+	Note      string   `json:"note"`
+	AvatarURL string   `json:"avatar_url,omitempty"`
+	Aliases   []string `json:"aliases,omitempty"`
 }
 
 type CueTakeDTO struct {
@@ -389,6 +394,7 @@ func (s *Server) registerProjectRoutes() {
 			MALID        *int64  `json:"mal_id,omitempty"`
 			IMDbID       *string `json:"imdb_id,omitempty"`
 			AniLibriaID  *int64  `json:"anilibria_id,omitempty"`
+			AniDBID      *int64  `json:"anidb_id,omitempty"`
 			Season       *int64  `json:"season,omitempty"`
 			EpisodeNum   *int64  `json:"episode_num,omitempty"`
 			EpisodeTitle *string `json:"episode_title,omitempty"`
@@ -452,6 +458,9 @@ func (s *Server) registerProjectRoutes() {
 		if in.Body.AniLibriaID != nil {
 			ep.AnilibriaID = *in.Body.AniLibriaID
 		}
+		if in.Body.AniDBID != nil {
+			ep.AnidbID = *in.Body.AniDBID
+		}
 		if in.Body.Season != nil {
 			ep.Season = *in.Body.Season
 		}
@@ -470,6 +479,7 @@ func (s *Server) registerProjectRoutes() {
 			MalID:        ep.MalID,
 			ImdbID:       ep.ImdbID,
 			AnilibriaID:  ep.AnilibriaID,
+			AnidbID:      ep.AnidbID,
 			Season:       ep.Season,
 			EpisodeNum:   ep.EpisodeNum,
 			EpisodeTitle: ep.EpisodeTitle,
@@ -524,6 +534,7 @@ func (s *Server) loadProjectSnapshot(ctx context.Context, projectID string) (*Pr
 			MALID:        ep.MalID,
 			IMDbID:       ep.ImdbID,
 			AniLibriaID:  ep.AnilibriaID,
+			AniDBID:      ep.AnidbID,
 			Season:       ep.Season,
 			EpisodeNum:   ep.EpisodeNum,
 			EpisodeTitle: ep.EpisodeTitle,
@@ -542,18 +553,7 @@ func (s *Server) loadProjectSnapshot(ctx context.Context, projectID string) (*Pr
 
 	takesByCue := make(map[string][]CueTakeDTO)
 	for _, tk := range takeRows {
-		takesByCue[tk.CueID] = append(takesByCue[tk.CueID], CueTakeDTO{
-			ID:            tk.ID,
-			CueID:         tk.CueID,
-			ActorID:       tk.ActorID.String,
-			SessionID:     tk.SessionID,
-			WAVRelPath:    tk.WavRelPath,
-			OpusRelPath:   tk.OpusRelPath,
-			PeaksRelPath:  tk.PeaksRelPath,
-			StartOffsetMs: tk.StartOffsetMs,
-			DurationMs:    tk.DurationMs,
-			CreatedAt:     tk.CreatedAt,
-		})
+		takesByCue[tk.CueID] = append(takesByCue[tk.CueID], toCueTakeDTO(tk))
 	}
 
 	mediaAssets := make([]MediaAssetDTO, 0, len(mediaRows))
@@ -672,9 +672,9 @@ func seedBuiltinStyles(ctx context.Context, q *sqlc.Queries, projectID string) e
 
 func seedDemoCastAndCues(ctx context.Context, q *sqlc.Queries, projectID string) error {
 	actors := []sqlc.CreateActorParams{
-		{ID: projectID + "-actor-1", ProjectID: projectID, Name: "Алексей В.", VoiceType: "Баритон · главные роли", ColorHex: "#3B82F6"},
-		{ID: projectID + "-actor-2", ProjectID: projectID, Name: "Мария К.", VoiceType: "Меццо-сопрано · женские роли", ColorHex: "#EC4899"},
-		{ID: projectID + "-actor-3", ProjectID: projectID, Name: "Дмитрий Р.", VoiceType: "Характерный · вторые планы", ColorHex: "#F59E0B"},
+		{ID: projectID + "-actor-1", ProjectID: projectID, Name: "Алексей В.", VoiceType: "Баритон · главные роли", Gender: "male", ColorHex: "#3B82F6"},
+		{ID: projectID + "-actor-2", ProjectID: projectID, Name: "Мария К.", VoiceType: "Меццо-сопрано · женские роли", Gender: "female", ColorHex: "#EC4899"},
+		{ID: projectID + "-actor-3", ProjectID: projectID, Name: "Дмитрий Р.", VoiceType: "Характерный · вторые планы", Gender: "male", ColorHex: "#F59E0B"},
 	}
 	for _, a := range actors {
 		if _, err := q.CreateActor(ctx, a); err != nil {
@@ -683,12 +683,12 @@ func seedDemoCastAndCues(ctx context.Context, q *sqlc.Queries, projectID string)
 	}
 
 	chars := []sqlc.CreateCharacterParams{
-		{ID: projectID + "-char-1", ProjectID: projectID, Name: "Spike Spiegel", Role: "Main", ActorID: sql.NullString{String: actors[0].ID, Valid: true}, ColorHex: "#3B82F6", Note: "Спокойный, ироничный тон"},
-		{ID: projectID + "-char-2", ProjectID: projectID, Name: "Jet Black", Role: "Main", ActorID: sql.NullString{String: actors[2].ID, Valid: true}, ColorHex: "#F59E0B", Note: "Низкий хрипловатый голос"},
-		{ID: projectID + "-char-3", ProjectID: projectID, Name: "Faye Valentine", Role: "Main", ActorID: sql.NullString{String: actors[1].ID, Valid: true}, ColorHex: "#EC4899", Note: "Дерзкая, быстрая подача"},
-		{ID: projectID + "-char-4", ProjectID: projectID, Name: "Asimov Solensan", Role: "Supporting", ActorID: sql.NullString{String: actors[0].ID, Valid: true}, ColorHex: "#F97316", Note: "Напряжённый, на взводе"},
-		{ID: projectID + "-char-5", ProjectID: projectID, Name: "Katerina Solensan", Role: "Supporting", ActorID: sql.NullString{String: actors[1].ID, Valid: true}, ColorHex: "#14B8A6", Note: "Тихий, тревожный голос"},
-		{ID: projectID + "-char-6", ProjectID: projectID, Name: "Диктор эфира", Role: "Supporting", ColorHex: "#8B5CF6", Note: "Радио-фильтр, дикторская подача"},
+		{ID: projectID + "-char-1", ProjectID: projectID, Name: "Spike Spiegel", Role: "Main", Gender: "male", ActorID: sql.NullString{String: actors[0].ID, Valid: true}, ColorHex: "#3B82F6", Note: "Спокойный, ироничный тон", AliasesJson: "[]"},
+		{ID: projectID + "-char-2", ProjectID: projectID, Name: "Jet Black", Role: "Main", Gender: "male", ActorID: sql.NullString{String: actors[2].ID, Valid: true}, ColorHex: "#F59E0B", Note: "Низкий хрипловатый голос", AliasesJson: "[]"},
+		{ID: projectID + "-char-3", ProjectID: projectID, Name: "Faye Valentine", Role: "Main", Gender: "female", ActorID: sql.NullString{String: actors[1].ID, Valid: true}, ColorHex: "#EC4899", Note: "Дерзкая, быстрая подача", AliasesJson: "[]"},
+		{ID: projectID + "-char-4", ProjectID: projectID, Name: "Asimov Solensan", Role: "Supporting", Gender: "male", ActorID: sql.NullString{String: actors[0].ID, Valid: true}, ColorHex: "#F97316", Note: "Напряжённый, на взводе", AliasesJson: "[]"},
+		{ID: projectID + "-char-5", ProjectID: projectID, Name: "Katerina Solensan", Role: "Supporting", Gender: "female", ActorID: sql.NullString{String: actors[1].ID, Valid: true}, ColorHex: "#14B8A6", Note: "Тихий, тревожный голос", AliasesJson: "[]"},
+		{ID: projectID + "-char-6", ProjectID: projectID, Name: "Диктор эфира", Role: "Supporting", Gender: "neutral", ColorHex: "#8B5CF6", Note: "Радио-фильтр, дикторская подача", AliasesJson: "[]"},
 	}
 	for _, c := range chars {
 		if _, err := q.CreateCharacter(ctx, c); err != nil {
@@ -757,6 +757,7 @@ func toActorDTO(a sqlc.Actor) ActorDTO {
 		ProjectID:       a.ProjectID,
 		Name:            a.Name,
 		VoiceType:       a.VoiceType,
+		Gender:          a.Gender,
 		ColorHex:        a.ColorHex,
 		DeviceLatencyMs: a.DeviceLatencyMs,
 		DiscordUserID:   a.DiscordUserID,
@@ -764,16 +765,38 @@ func toActorDTO(a sqlc.Actor) ActorDTO {
 }
 
 func toCharacterDTO(c sqlc.Character) CharacterDTO {
+	var aliases []string
+	if c.AliasesJson != "" && c.AliasesJson != "[]" {
+		_ = json.Unmarshal([]byte(c.AliasesJson), &aliases)
+	}
 	return CharacterDTO{
 		ID:        c.ID,
 		ProjectID: c.ProjectID,
 		Name:      c.Name,
 		Role:      c.Role,
+		Gender:    c.Gender,
 		ActorID:   c.ActorID.String,
 		ColorHex:  c.ColorHex,
 		Muted:     c.Muted == 1,
 		Solo:      c.Solo == 1,
 		Note:      c.Note,
+		AvatarURL: c.AvatarUrl,
+		Aliases:   aliases,
+	}
+}
+
+func toCueTakeDTO(tk sqlc.CueTake) CueTakeDTO {
+	return CueTakeDTO{
+		ID:            tk.ID,
+		CueID:         tk.CueID,
+		ActorID:       tk.ActorID.String,
+		SessionID:     tk.SessionID,
+		WAVRelPath:    tk.WavRelPath,
+		OpusRelPath:   tk.OpusRelPath,
+		PeaksRelPath:  tk.PeaksRelPath,
+		StartOffsetMs: tk.StartOffsetMs,
+		DurationMs:    tk.DurationMs,
+		CreatedAt:     tk.CreatedAt,
 	}
 }
 

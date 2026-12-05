@@ -1,0 +1,329 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import {
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  Volume2,
+  VolumeX,
+  Wand2,
+} from '@lucide/vue';
+import { apiClient, normalizeWorkload, proxiedImageUrl } from '../../api/client';
+import { useProjectStore } from '../../stores/project';
+import { useToastStore } from '../../stores/toast';
+import { GENDER_META, STUDIO_PALETTE } from '../../utils/studioConstants';
+import AnidbCharacterSearchPanel from './AnidbCharacterSearchPanel.vue';
+
+const props = withDefaults(
+  defineProps<{
+    compact?: boolean;
+  }>(),
+  {
+    compact: false,
+  }
+);
+
+const projectStore = useProjectStore();
+const toastStore = useToastStore();
+
+const charName = ref('');
+const charRole = ref('Main');
+const charGender = ref('neutral');
+const charNote = ref('');
+const showAddForm = ref(false);
+const showOnlineSearch = ref(false);
+const balancing = ref(false);
+const classifying = ref(false);
+
+const characters = computed(() => projectStore.snapshot?.characters || []);
+const actors = computed(() => projectStore.snapshot?.actors || []);
+const cueCountByChar = computed(() => {
+  const m = new Map<string, number>();
+  for (const cue of projectStore.snapshot?.cues || []) {
+    if (!cue.character_id) continue;
+    m.set(cue.character_id, (m.get(cue.character_id) || 0) + 1);
+  }
+  return m;
+});
+
+async function assignActor(charId: string, actorId: string): Promise<void> {
+  if (!projectStore.projectId) return;
+  await apiClient.PATCH('/api/characters/{charId}', {
+    params: { path: { charId } },
+    body: { actor_id: actorId },
+  });
+  await projectStore.openProject(projectStore.projectId);
+}
+
+async function setCharGender(charId: string, gender: string): Promise<void> {
+  if (!projectStore.projectId) return;
+  await apiClient.PATCH('/api/characters/{charId}', {
+    params: { path: { charId } },
+    body: { gender },
+  });
+  await projectStore.openProject(projectStore.projectId);
+}
+
+async function toggleCharMute(charId: string, muted: boolean): Promise<void> {
+  if (!projectStore.projectId) return;
+  await apiClient.PATCH('/api/characters/{charId}', {
+    params: { path: { charId } },
+    body: { muted },
+  });
+  await projectStore.openProject(projectStore.projectId);
+}
+
+async function createCharacter(): Promise<void> {
+  const name = charName.value.trim();
+  if (!name || !projectStore.projectId) return;
+  const color = STUDIO_PALETTE[characters.value.length % STUDIO_PALETTE.length];
+  await apiClient.POST('/api/projects/{id}/characters', {
+    params: { path: { id: projectStore.projectId } },
+    body: {
+      name,
+      role: charRole.value,
+      gender: charGender.value,
+      color_hex: color,
+      note: charNote.value.trim(),
+    },
+  });
+  charName.value = '';
+  charNote.value = '';
+  showAddForm.value = false;
+  await projectStore.openProject(projectStore.projectId);
+  toastStore.success(`Персонаж «${name}» добавлен`);
+}
+
+async function deleteCharacter(charId: string): Promise<void> {
+  if (!projectStore.projectId) return;
+  await apiClient.DELETE('/api/characters/{charId}', {
+    params: { path: { charId } },
+  });
+  await projectStore.openProject(projectStore.projectId);
+}
+
+async function runAutoClassifyGenders(): Promise<void> {
+  if (classifying.value) return;
+  classifying.value = true;
+  try {
+    const res = await projectStore.classifyGenders(false);
+    toastStore.success(
+      `Пол определён: М ${res.male_count} · Ж ${res.female_count} · Уни ${res.neutral_count}`
+    );
+  } catch (err) {
+    toastStore.error(err instanceof Error ? err.message : 'Ошибка классификации пола');
+  } finally {
+    classifying.value = false;
+  }
+}
+
+async function runAutoBalance(reassignAll: boolean): Promise<void> {
+  if (!projectStore.projectId || balancing.value) return;
+  balancing.value = true;
+  try {
+    const { data } = await apiClient.POST('/api/projects/{id}/casting/autobalance', {
+      params: { path: { id: projectStore.projectId } },
+      body: { reassign_all: reassignAll },
+    });
+    if (data) {
+      projectStore.workload = normalizeWorkload(data.workload);
+      await projectStore.openProject(projectStore.projectId);
+      toastStore.success(
+        `Умный автоподбор: конфл. ${(data.workload.all_conflicts || []).length} (учитывает пол и паузы)`
+      );
+    }
+  } finally {
+    balancing.value = false;
+  }
+}
+</script>
+
+<template>
+  <div class="flex h-full min-h-0 flex-col space-y-2.5 text-xs">
+    <!-- Action toolbar -->
+    <div class="flex flex-wrap items-center justify-between gap-1.5">
+      <div class="flex items-center gap-1.5">
+        <span class="font-display text-xs font-bold tracking-wide text-ink uppercase">
+          Персонажи ({{ characters.length }})
+        </span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1">
+        <button
+          type="button"
+          :disabled="classifying"
+          title="Определить пол персонажей по имени, заметке и репликам"
+          class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-amber/50 hover:text-ink"
+          @click="runAutoClassifyGenders"
+        >
+          <Sparkles class="h-3 w-3 text-amber" />
+          <span>Авто-пол</span>
+        </button>
+
+        <button
+          type="button"
+          :disabled="balancing || !actors.length"
+          title="Распределить неназначенные роли по актёрам с учётом пола и конфликтов <0.8с"
+          class="flex items-center gap-1 rounded bg-amber px-2.5 py-1 text-[11px] font-bold text-canvas hover:bg-amber/90 disabled:opacity-40"
+          @click="runAutoBalance(false)"
+        >
+          <Wand2 class="h-3 w-3" />
+          <span>{{ props.compact ? 'Авто' : 'Автоподбор' }}</span>
+        </button>
+
+        <button
+          v-if="!props.compact"
+          type="button"
+          :disabled="balancing || !actors.length"
+          class="rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:text-ink disabled:opacity-40"
+          @click="runAutoBalance(true)"
+        >
+          Перераспределить всех
+        </button>
+
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-teal/60 hover:text-teal"
+          @click="showOnlineSearch = !showOnlineSearch"
+        >
+          <Search class="h-3 w-3" />
+          <span>{{ props.compact ? 'AniDB' : 'База AniDB / AniList' }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-amber hover:border-amber/60"
+          @click="showAddForm = !showAddForm"
+        >
+          <Plus class="h-3 w-3" />
+          <span>Роль</span>
+        </button>
+      </div>
+    </div>
+
+    <AnidbCharacterSearchPanel
+      :open="showOnlineSearch"
+      @close="showOnlineSearch = false"
+      @imported="showOnlineSearch = false"
+    />
+
+    <!-- Quick create role form -->
+    <form
+      v-if="showAddForm"
+      class="flex flex-wrap items-center gap-1.5 rounded-lg border border-border-strong bg-elevated p-2.5"
+      @submit.prevent="createCharacter"
+    >
+      <input
+        v-model="charName"
+        type="text"
+        placeholder="Имя персонажа..."
+        class="min-w-[140px] flex-1 rounded border border-hairline bg-canvas px-2 py-1 text-xs text-ink"
+      />
+      <select v-model="charRole" class="rounded border border-hairline bg-canvas px-2 py-1 text-xs text-ink">
+        <option value="Main">Main</option>
+        <option value="Supporting">Supporting</option>
+      </select>
+      <select v-model="charGender" class="rounded border border-hairline bg-canvas px-2 py-1 text-xs text-ink">
+        <option value="male">Муж (М)</option>
+        <option value="female">Жен (Ж)</option>
+        <option value="neutral">Уни</option>
+      </select>
+      <input
+        v-model="charNote"
+        type="text"
+        placeholder="Подача / заметка..."
+        class="min-w-[130px] flex-1 rounded border border-hairline bg-canvas px-2 py-1 text-xs text-ink"
+      />
+      <button type="submit" class="rounded bg-amber px-3 py-1 text-xs font-bold text-canvas">
+        Создать
+      </button>
+    </form>
+
+    <!-- Characters list -->
+    <div class="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+      <div
+        v-for="ch in characters"
+        :key="ch.id"
+        class="flex flex-wrap items-center gap-2 rounded-md border border-hairline bg-elevated/80 px-2.5 py-2 transition-colors hover:border-border-strong"
+      >
+        <div
+          class="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded border border-hairline bg-canvas"
+          :style="{ borderLeftColor: ch.color_hex || '#3B82F6', borderLeftWidth: '3px' }"
+        >
+          <img
+            v-if="ch.avatar_url"
+            :src="proxiedImageUrl(ch.avatar_url)"
+            :alt="ch.name"
+            class="h-full w-full object-cover"
+          />
+          <span v-else class="text-[10px] font-bold text-ink-muted">{{ ch.name.slice(0, 2).toUpperCase() }}</span>
+        </div>
+
+        <div class="min-w-[120px] flex-1">
+          <div class="flex items-center gap-1.5">
+            <span class="truncate font-semibold text-ink">{{ ch.name }}</span>
+            <span class="rounded bg-surface px-1 py-0.2 font-mono-tabular text-[9px] text-ink-subtle">
+              {{ cueCountByChar.get(ch.id) || 0 }} репл.
+            </span>
+          </div>
+          <p v-if="ch.note || (ch.aliases && ch.aliases.length)" class="truncate text-[10px] text-ink-muted">
+            {{ ch.note || ch.aliases?.join(' · ') }}
+          </p>
+        </div>
+
+        <!-- Compact M / F / U gender buttons -->
+        <div class="flex items-center overflow-hidden rounded border border-hairline bg-canvas">
+          <button
+            v-for="g in ['male', 'female', 'neutral']"
+            :key="g"
+            type="button"
+            :title="GENDER_META[g].label"
+            class="px-1.5 py-0.5 text-[10px] font-bold transition-colors"
+            :class="(ch.gender || 'neutral') === g ? GENDER_META[g].cls : 'text-ink-subtle hover:text-ink'"
+            @click="setCharGender(ch.id, g)"
+          >
+            {{ GENDER_META[g].short }}
+          </button>
+        </div>
+
+        <!-- Actor selector -->
+        <select
+          :value="ch.actor_id || ''"
+          :aria-label="`Актёр для ${ch.name}`"
+          class="max-w-[155px] rounded border border-hairline bg-canvas px-2 py-1 text-[11px] text-ink"
+          @change="assignActor(ch.id, ($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">— Не назначен —</option>
+          <option v-for="act in actors" :key="act.id" :value="act.id">
+            {{ act.name }}
+          </option>
+        </select>
+
+        <button
+          type="button"
+          :title="ch.muted ? 'Включить реплики персонажа' : 'Приглушить персонажа'"
+          class="rounded border border-hairline bg-canvas p-1 text-ink-muted hover:text-ink"
+          @click="toggleCharMute(ch.id, !ch.muted)"
+        >
+          <VolumeX v-if="ch.muted" class="h-3.5 w-3.5 text-rose-400" />
+          <Volume2 v-else class="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          title="Удалить персонажа"
+          class="rounded border border-hairline bg-canvas p-1 text-ink-subtle hover:border-record/50 hover:text-record"
+          @click="deleteCharacter(ch.id)"
+        >
+          <Trash2 class="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div v-if="characters.length === 0" class="rounded-lg border border-dashed border-hairline p-6 text-center text-ink-muted">
+        Список ролей пуст. Импортируйте субтитры или найдите персонажей через базу AniDB / AniList.
+      </div>
+    </div>
+  </div>
+</template>

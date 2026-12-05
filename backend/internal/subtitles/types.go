@@ -24,6 +24,7 @@ type SubtitleStyle struct {
 	LetterSpacing         float64 `json:"letterSpacing"`
 	LineHeight            float64 `json:"lineHeight"`
 	TextColor             string  `json:"textColor"`
+	TextColorFromActor    *bool   `json:"textColorFromActor,omitempty"`
 	TextAlign             string  `json:"textAlign"`
 	BottomOffset          float64 `json:"bottomOffset"`
 	MaxWidthPercent       float64 `json:"maxWidthPercent"`
@@ -35,6 +36,7 @@ type SubtitleStyle struct {
 	OutlineColor          string  `json:"outlineColor"`
 	ShadowEnabled         bool    `json:"shadowEnabled"`
 	ShadowColor           string  `json:"shadowColor"`
+	ShadowColorFromActor  *bool   `json:"shadowColorFromActor,omitempty"`
 	ShadowOpacity         float64 `json:"shadowOpacity"`
 	ShadowOffsetX         float64 `json:"shadowOffsetX"`
 	ShadowOffsetY         float64 `json:"shadowOffsetY"`
@@ -56,6 +58,8 @@ type SubtitlePreset struct {
 	Style   SubtitleStyle `json:"style"`
 }
 
+func boolPtr(v bool) *bool { return &v }
+
 // BuiltinPresets returns the four standard DubDesk Studio subtitle presets.
 func BuiltinPresets() []SubtitlePreset {
 	return []SubtitlePreset{
@@ -70,6 +74,7 @@ func BuiltinPresets() []SubtitlePreset {
 				LetterSpacing:         0.2,
 				LineHeight:            1.28,
 				TextColor:             "#FFFFFF",
+				TextColorFromActor:    boolPtr(true),
 				TextAlign:             "center",
 				BottomOffset:          8,
 				MaxWidthPercent:       82,
@@ -81,6 +86,7 @@ func BuiltinPresets() []SubtitlePreset {
 				OutlineColor:          "#0A0C10",
 				ShadowEnabled:         true,
 				ShadowColor:           "#000000",
+				ShadowColorFromActor:  boolPtr(false),
 				ShadowOpacity:         0.9,
 				ShadowOffsetX:         0,
 				ShadowOffsetY:         3,
@@ -105,6 +111,7 @@ func BuiltinPresets() []SubtitlePreset {
 				LetterSpacing:         0.3,
 				LineHeight:            1.35,
 				TextColor:             "#FEF3C7",
+				TextColorFromActor:    boolPtr(true),
 				TextAlign:             "center",
 				BottomOffset:          9,
 				MaxWidthPercent:       78,
@@ -116,6 +123,7 @@ func BuiltinPresets() []SubtitlePreset {
 				OutlineColor:          "#0D0F13",
 				ShadowEnabled:         true,
 				ShadowColor:           "#000000",
+				ShadowColorFromActor:  boolPtr(false),
 				ShadowOpacity:         0.95,
 				ShadowOffsetX:         1,
 				ShadowOffsetY:         2,
@@ -140,6 +148,7 @@ func BuiltinPresets() []SubtitlePreset {
 				LetterSpacing:         0.1,
 				LineHeight:            1.38,
 				TextColor:             "#F8FAFC",
+				TextColorFromActor:    boolPtr(true),
 				TextAlign:             "center",
 				BottomOffset:          7,
 				MaxWidthPercent:       80,
@@ -151,6 +160,7 @@ func BuiltinPresets() []SubtitlePreset {
 				OutlineColor:          "#000000",
 				ShadowEnabled:         true,
 				ShadowColor:           "#000000",
+				ShadowColorFromActor:  boolPtr(false),
 				ShadowOpacity:         0.5,
 				ShadowOffsetX:         0,
 				ShadowOffsetY:         1,
@@ -175,6 +185,7 @@ func BuiltinPresets() []SubtitlePreset {
 				LetterSpacing:         0.3,
 				LineHeight:            1.32,
 				TextColor:             "#FFFFFF",
+				TextColorFromActor:    boolPtr(true),
 				TextAlign:             "center",
 				BottomOffset:          10,
 				MaxWidthPercent:       88,
@@ -186,6 +197,7 @@ func BuiltinPresets() []SubtitlePreset {
 				OutlineColor:          "#000000",
 				ShadowEnabled:         false,
 				ShadowColor:           "#000000",
+				ShadowColorFromActor:  boolPtr(false),
 				ShadowOpacity:         0.4,
 				ShadowOffsetX:         0,
 				ShadowOffsetY:         2,

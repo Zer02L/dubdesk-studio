@@ -102,3 +102,45 @@ func TestComputeWorkloadsAndAutoBalance(t *testing.T) {
 		t.Fatalf("expected Villain assigned to a2, got %s", balanced[1].ActorID)
 	}
 }
+
+func TestGenderInferenceAndSmartAutoBalance(t *testing.T) {
+	actors := []Actor{
+		{ID: "a-m", Name: "Алексей", VoiceType: "Баритон"},
+		{ID: "a-f", Name: "Мария", VoiceType: "Сопрано"},
+	}
+	if got := InferActorGender(actors[0]); got != "male" {
+		t.Fatalf("InferActorGender male = %s", got)
+	}
+	if got := InferActorGender(actors[1]); got != "female" {
+		t.Fatalf("InferActorGender female = %s", got)
+	}
+
+	chars := []Character{
+		{ID: "c1", Name: "Spike Spiegel"},
+		{ID: "c2", Name: "Faye Valentine"},
+		{ID: "c3", Name: "Неизвестный голос"},
+		{ID: "c4", Name: "Аноним", Note: "Озвучивает девушка"},
+	}
+	cues := []Cue{
+		{ID: "q1", CharacterID: "c1", StartMs: 1000, EndMs: 4000, Text: "Я пошёл вперёд."},
+		{ID: "q2", CharacterID: "c2", StartMs: 5000, EndMs: 8000, Text: "Привет!"},
+		{ID: "q3", CharacterID: "c3", StartMs: 9000, EndMs: 12000, Text: "Я была уверена в этом!"},
+		{ID: "q4", CharacterID: "c4", StartMs: 13000, EndMs: 16000, Text: "Привет."},
+	}
+
+	classified := AutoClassifyCharactersGender(chars, cues, false)
+	if classified.MaleCount != 1 || classified.FemaleCount != 3 || classified.NeutralCount != 0 {
+		t.Fatalf("unexpected gender classify counts: %+v", classified)
+	}
+
+	balanced := AutoBalance(cues, chars, actors, ConflictMinGapMs, true)
+	if balanced[0].ActorID != "a-m" {
+		t.Fatalf("expected Spike assigned to male actor a-m, got %s", balanced[0].ActorID)
+	}
+	if balanced[1].ActorID != "a-f" {
+		t.Fatalf("expected Faye assigned to female actor a-f, got %s", balanced[1].ActorID)
+	}
+	if balanced[2].ActorID != "a-f" || balanced[3].ActorID != "a-f" {
+		t.Fatalf("expected female roles assigned to a-f, got c3=%s c4=%s", balanced[2].ActorID, balanced[3].ActorID)
+	}
+}

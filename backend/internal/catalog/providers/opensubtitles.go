@@ -89,6 +89,7 @@ func (o *OpenSubtitles) Subtitles(ctx context.Context, q catalog.SubtitleQuery) 
 			SubDownloadsCnt int   `json:"SubDownloadsCnt,string"`
 		}
 		headers := map[string]string{
+			"User-Agent":   "TemporaryUserAgent",
 			"X-User-Agent": "TemporaryUserAgent",
 		}
 		if err := doGetJSON(ctx, o.Client, endpoint, headers, &rows); err == nil {

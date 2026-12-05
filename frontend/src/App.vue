@@ -2,24 +2,30 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { AlertTriangle, X } from '@lucide/vue';
 import TopBar, { type StudioTab } from './components/TopBar.vue';
-import VideoMonitor from './components/VideoMonitor.vue';
-import CanvasTimeline from './components/CanvasTimeline.vue';
-import StudioDock from './components/StudioDock.vue';
+import EditorWorkspace from './components/EditorWorkspace.vue';
+import CatalogView from './components/CatalogView.vue';
 import CastingPanel from './components/CastingPanel.vue';
 import ActorRoomView from './components/ActorRoomView.vue';
-import CatalogView from './components/CatalogView.vue';
 import ExportDawPanel from './components/ExportDawPanel.vue';
+import VideoUrlModal from './components/VideoUrlModal.vue';
+import OnlineAudioModal from './components/OnlineAudioModal.vue';
+import ExportModal from './components/ExportModal.vue';
 import SystemModal from './components/SystemModal.vue';
 import HotkeysModal from './components/HotkeysModal.vue';
 import ToastHost from './components/ToastHost.vue';
+import { apiClient } from './api/client';
 import { useProjectStore } from './stores/project';
 import { useRoomStore } from './stores/room';
 import { useSystemStore } from './stores/system';
+import { useToastStore } from './stores/toast';
 import { useTransportStore } from './stores/transport';
 
-const validTabs: StudioTab[] = ['studio', 'casting', 'room', 'catalog', 'export'];
+const validTabs: StudioTab[] = ['studio', 'catalog', 'casting', 'room', 'export'];
 
 const activeTab = ref<StudioTab>('studio');
+const videoUrlModalOpen = ref(false);
+const onlineAudioModalOpen = ref(false);
+const exportModalOpen = ref(false);
 const systemModalOpen = ref(false);
 const systemModalTab = ref<'network' | 'ffmpeg'>('network');
 const hotkeysModalOpen = ref(false);
@@ -28,15 +34,12 @@ const ffmpegBannerDismissed = ref(false);
 const projectStore = useProjectStore();
 const roomStore = useRoomStore();
 const systemStore = useSystemStore();
+const toastStore = useToastStore();
 const transport = useTransportStore();
 
 function openSystemModal(tab: 'network' | 'ffmpeg'): void {
   systemModalTab.value = tab;
   systemModalOpen.value = true;
-}
-
-function handleTimelineSeek(sec: number): void {
-  transport.requestSeek(sec);
 }
 
 function stepSelectedCue(delta: number): void {
@@ -47,7 +50,48 @@ function stepSelectedCue(delta: number): void {
   const cue = cues[nextIdx];
   if (cue) {
     projectStore.selectedCueId = cue.id;
-    handleTimelineSeek(cue.start_ms / 1000);
+    transport.requestSeek(cue.start_ms / 1000);
+  }
+}
+
+async function createCueAtPlayhead(): Promise<void> {
+  if (!projectStore.projectId) return;
+  const s = Math.round(transport.currentTimeSec * 1000);
+  const { data } = await apiClient.POST('/api/projects/{id}/cues', {
+    params: { path: { id: projectStore.projectId } },
+    body: {
+      character_id: projectStore.snapshot?.characters[0]?.id || '',
+      start_ms: s,
+      end_ms: s + 2500,
+      text: 'Новая реплика',
+    },
+  });
+  if (data) {
+    await projectStore.openProject(projectStore.projectId);
+    projectStore.selectedCueId = data.id;
+    toastStore.info('Реплика добавлена');
+  }
+}
+
+async function duplicateSelectedCue(): Promise<void> {
+  const id = projectStore.selectedCueId;
+  const cue = id ? projectStore.snapshot?.cues.find((c) => c.id === id) : null;
+  if (!cue || !projectStore.projectId) return;
+  const dur = Math.max(400, cue.end_ms - cue.start_ms);
+  const { data } = await apiClient.POST('/api/projects/{id}/cues', {
+    params: { path: { id: projectStore.projectId } },
+    body: {
+      character_id: cue.character_id || '',
+      start_ms: cue.end_ms + 100,
+      end_ms: cue.end_ms + 100 + dur,
+      text: cue.text,
+      secondary_text: cue.secondary_text,
+    },
+  });
+  if (data) {
+    await projectStore.openProject(projectStore.projectId);
+    projectStore.selectedCueId = data.id;
+    toastStore.info('Реплика продублирована');
   }
 }
 
@@ -58,16 +102,52 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 function handleGlobalKeyDown(e: KeyboardEvent): void {
-  if (systemModalOpen.value || hotkeysModalOpen.value) return;
+  if (e.key === 'Escape') {
+    if (videoUrlModalOpen.value) {
+      videoUrlModalOpen.value = false;
+      return;
+    }
+    if (onlineAudioModalOpen.value) {
+      onlineAudioModalOpen.value = false;
+      return;
+    }
+    if (exportModalOpen.value) {
+      exportModalOpen.value = false;
+      return;
+    }
+  }
+
+  if (
+    systemModalOpen.value ||
+    hotkeysModalOpen.value ||
+    videoUrlModalOpen.value ||
+    onlineAudioModalOpen.value ||
+    exportModalOpen.value
+  ) {
+    return;
+  }
   if (isEditableTarget(e.target)) return;
 
   if (e.key === '?') {
     e.preventDefault();
-    hotkeysModalOpen.value = !hotkeysModalOpen.value;
+    hotkeysModalOpen.value = true;
     return;
   }
 
   if (e.altKey) {
+    const tabMap: Record<string, StudioTab> = {
+      Digit1: 'studio',
+      Digit2: 'catalog',
+      Digit3: 'casting',
+      Digit4: 'room',
+      Digit5: 'export',
+    };
+    const nextTab = tabMap[e.code];
+    if (nextTab) {
+      e.preventDefault();
+      activeTab.value = nextTab;
+      return;
+    }
     if (e.code === 'ArrowUp') {
       e.preventDefault();
       stepSelectedCue(-1);
@@ -78,80 +158,87 @@ function handleGlobalKeyDown(e: KeyboardEvent): void {
       stepSelectedCue(1);
       return;
     }
-    const tabIdxMap: Record<string, StudioTab> = {
-      Digit1: 'studio',
-      Digit2: 'casting',
-      Digit3: 'room',
-      Digit4: 'catalog',
-      Digit5: 'export',
-    };
-    const nextTab = tabIdxMap[e.code];
-    if (nextTab) {
-      e.preventDefault();
-      activeTab.value = nextTab;
-      return;
-    }
   }
 
   if (e.ctrlKey || e.metaKey || e.altKey) return;
 
+  // Layout-independent KeyboardEvent.code bindings (identical across EN & RU keyboards)
   switch (e.code) {
     case 'Space':
       e.preventDefault();
       transport.requestTogglePlay();
       break;
-    case 'ArrowLeft':
-      e.preventDefault();
-      handleTimelineSeek(transport.currentTimeSec - (e.shiftKey ? 5 : 2));
-      break;
-    case 'ArrowRight':
-      e.preventDefault();
-      handleTimelineSeek(transport.currentTimeSec + (e.shiftKey ? 5 : 2));
-      break;
     case 'KeyJ':
       e.preventDefault();
-      handleTimelineSeek(transport.currentTimeSec - 5);
+      transport.requestSeek(transport.currentTimeSec - 2);
       break;
     case 'KeyK':
       e.preventDefault();
-      transport.requestTogglePlay();
+      if (transport.playing) transport.requestTogglePlay();
       break;
     case 'KeyL':
       e.preventDefault();
-      handleTimelineSeek(transport.currentTimeSec + 5);
+      transport.requestSeek(transport.currentTimeSec + 2);
+      break;
+    case 'ArrowLeft':
+      e.preventDefault();
+      transport.requestSeek(transport.currentTimeSec - (e.shiftKey ? 1 : 0.1));
+      break;
+    case 'ArrowRight':
+      e.preventDefault();
+      transport.requestSeek(transport.currentTimeSec + (e.shiftKey ? 1 : 0.1));
+      break;
+    case 'BracketLeft':
+      e.preventDefault();
+      stepSelectedCue(-1);
+      break;
+    case 'BracketRight':
+      e.preventDefault();
+      stepSelectedCue(1);
+      break;
+    case 'KeyN':
+      e.preventDefault();
+      void createCueAtPlayhead();
+      break;
+    case 'KeyD':
+      e.preventDefault();
+      void duplicateSelectedCue();
+      break;
+    case 'KeyM':
+      e.preventDefault();
+      transport.toggleMuted();
+      break;
+    case 'KeyS':
+      e.preventDefault();
+      transport.showSubtitles = !transport.showSubtitles;
+      break;
+    case 'KeyR':
+      e.preventDefault();
+      if (projectStore.selectedCueId) {
+        transport.toggleLoopCue(projectStore.selectedCueId);
+      }
       break;
   }
 }
 
-function syncUrlQuery(): void {
-  if (typeof window === 'undefined') return;
-  const url = new URL(window.location.href);
-  if (projectStore.projectId) {
-    url.searchParams.set('project', projectStore.projectId);
-  } else {
-    url.searchParams.delete('project');
+watch(
+  () => projectStore.projectId,
+  (pid) => {
+    if (pid) roomStore.connectRoom(pid);
   }
-  if (activeTab.value !== 'studio') {
-    url.searchParams.set('tab', activeTab.value);
-  } else {
-    url.searchParams.delete('tab');
-  }
-  window.history.replaceState(null, '', url.toString());
-}
-
-watch([activeTab, () => projectStore.projectId], syncUrlQuery);
+);
 
 onMounted(async () => {
   window.addEventListener('keydown', handleGlobalKeyDown);
+  await Promise.all([systemStore.refresh(), projectStore.fetchProjectsList()]);
 
-  const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-  const requestedTab = params?.get('tab') as StudioTab | null;
+  const params = new URLSearchParams(window.location.search);
+  const requestedProject = params.get('project');
+  const requestedTab = params.get('tab') as StudioTab | null;
   if (requestedTab && validTabs.includes(requestedTab)) {
     activeTab.value = requestedTab;
   }
-  const requestedProject = params?.get('project') || '';
 
-  await Promise.all([systemStore.refresh(), projectStore.fetchProjectsList().catch(() => {})]);
   if (requestedProject && projectStore.projectsList.some((p) => p.id === requestedProject)) {
     await projectStore.openProject(requestedProject);
   } else {
@@ -168,54 +255,55 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex min-h-screen flex-col bg-canvas text-ink">
+  <div class="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink">
     <TopBar
       v-model:activeTab="activeTab"
+      @open-video-url="videoUrlModalOpen = true"
+      @open-online-audio="onlineAudioModalOpen = true"
+      @open-export="exportModalOpen = true"
       @open-system="openSystemModal"
       @open-hotkeys="hotkeysModalOpen = true"
     />
 
-    <main class="mx-auto w-full max-w-[1680px] flex-1 space-y-3 p-4">
-      <!-- Compact actionable banner when FFmpeg is missing -->
-      <div
-        v-if="systemStore.health && !systemStore.health.ffmpeg.available && !ffmpegBannerDismissed"
-        class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber/50 bg-surface px-3.5 py-2 text-xs"
-      >
-        <div class="flex items-center gap-2 text-amber">
-          <AlertTriangle class="h-4 w-4 shrink-0" />
-          <span>
-            FFmpeg не обнаружен: HLS-прокси, извлечение шрифтов MKV и финальный рендер отключены.
-          </span>
-        </div>
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            class="rounded bg-amber px-3 py-1 font-bold text-canvas hover:opacity-90"
-            @click="openSystemModal('ffmpeg')"
-          >
-            Настроить FFmpeg
-          </button>
-          <button
-            type="button"
-            aria-label="Скрыть предупреждение о FFmpeg"
-            class="rounded p-1 text-ink-subtle hover:bg-hover hover:text-ink"
-            @click="ffmpegBannerDismissed = true"
-          >
-            <X class="h-3.5 w-3.5" />
-          </button>
-        </div>
+    <!-- Compact FFmpeg missing warning strip -->
+    <div
+      v-if="systemStore.health && !systemStore.health.ffmpeg.available && !ffmpegBannerDismissed"
+      class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber/30 bg-[#18150E] px-4 py-1.5 text-xs"
+    >
+      <div class="flex items-center gap-2 text-amber">
+        <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
+        <span>
+          FFmpeg не найден: перекодировка аудио, нарезка HLS и рендер видео отключены. Работает прямой онлайн-просмотр и запись дублей.
+        </span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          class="rounded bg-amber px-2.5 py-0.5 text-[11px] font-bold text-canvas hover:opacity-90"
+          @click="openSystemModal('ffmpeg')"
+        >
+          Настроить FFmpeg
+        </button>
+        <button
+          type="button"
+          aria-label="Скрыть предупреждение"
+          class="rounded p-0.5 text-ink-muted hover:text-ink"
+          @click="ffmpegBannerDismissed = true"
+        >
+          <X class="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Full-Viewport Workspace -->
+    <main class="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div v-if="projectStore.loading && !projectStore.snapshot" class="flex flex-1 items-center justify-center p-8 text-xs text-ink-muted">
+        Загрузка студии и проектов...
       </div>
 
-      <!-- Loading skeleton -->
-      <div v-if="projectStore.loading && !projectStore.snapshot" class="grid gap-4 lg:grid-cols-12">
-        <div class="h-80 rounded-lg border border-hairline bg-surface lg:col-span-8" />
-        <div class="h-80 rounded-lg border border-hairline bg-surface lg:col-span-4" />
-      </div>
-
-      <!-- Error state with explicit retry -->
       <div
         v-else-if="projectStore.error"
-        class="flex flex-col items-center justify-center gap-3 rounded-lg border border-record/40 bg-surface p-8 text-center"
+        class="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
       >
         <p class="text-sm text-record">{{ projectStore.error }}</p>
         <button
@@ -227,14 +315,13 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <!-- Empty project state -->
       <div
         v-else-if="!projectStore.snapshot"
-        class="flex flex-col items-center justify-center gap-3 rounded-lg border border-hairline bg-surface p-10 text-center"
+        class="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
       >
         <h1 class="font-display text-lg font-bold text-ink">Добро пожаловать в DubDesk Studio</h1>
         <p class="max-w-md text-xs text-ink-muted">
-          Создайте новый проект или откройте демонстрационный эпизод «Ковбой Бибоп» для работы с таймлайном, кастингом и Double-Ender комнатой.
+          Создайте новый проект или откройте демонстрационный эпизод «Ковбой Бибоп» с предзагруженными ролями и субтитрами.
         </p>
         <button
           type="button"
@@ -245,54 +332,43 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <!-- Studio Workspace -->
       <template v-else>
-        <div v-if="activeTab === 'studio'" class="space-y-3">
-          <div class="grid items-start gap-3 lg:grid-cols-12">
-            <div class="lg:col-span-8">
-              <VideoMonitor />
-            </div>
-            <div class="lg:col-span-4">
-              <StudioDock @seek="handleTimelineSeek" />
-            </div>
-          </div>
+        <EditorWorkspace
+          v-if="activeTab === 'studio'"
+          @open-video-url="videoUrlModalOpen = true"
+          @open-online-audio="onlineAudioModalOpen = true"
+        />
 
-          <CanvasTimeline @seek="handleTimelineSeek" />
-        </div>
+        <CatalogView
+          v-else-if="activeTab === 'catalog'"
+          @applied-to-studio="activeTab = 'studio'"
+        />
 
         <CastingPanel
           v-else-if="activeTab === 'casting'"
-          @seek="
-            (s) => {
-              handleTimelineSeek(s);
+          @jump-to-time="
+            (sec) => {
+              transport.requestSeek(sec);
               activeTab = 'studio';
             }
           "
         />
 
-        <ActorRoomView v-else-if="activeTab === 'room'" />
+        <div v-else-if="activeTab === 'room'" class="min-h-0 flex-1 overflow-y-auto p-4">
+          <ActorRoomView />
+        </div>
 
-        <CatalogView
-          v-else-if="activeTab === 'catalog'"
-          @open-studio="activeTab = 'studio'"
-        />
-
-        <ExportDawPanel
-          v-else-if="activeTab === 'export'"
-          @open-settings="openSystemModal"
-        />
+        <div v-else-if="activeTab === 'export'" class="min-h-0 flex-1 overflow-y-auto p-4">
+          <ExportDawPanel @open-settings="openSystemModal" />
+        </div>
       </template>
     </main>
 
-    <SystemModal
-      :open="systemModalOpen"
-      :initial-tab="systemModalTab"
-      @close="systemModalOpen = false"
-    />
-    <HotkeysModal
-      :open="hotkeysModalOpen"
-      @close="hotkeysModalOpen = false"
-    />
+    <VideoUrlModal :open="videoUrlModalOpen" @close="videoUrlModalOpen = false" />
+    <OnlineAudioModal :open="onlineAudioModalOpen" @close="onlineAudioModalOpen = false" />
+    <ExportModal :open="exportModalOpen" @close="exportModalOpen = false" @open-daw="activeTab = 'export'" />
+    <SystemModal :open="systemModalOpen" :initial-tab="systemModalTab" @close="systemModalOpen = false" />
+    <HotkeysModal :open="hotkeysModalOpen" @close="hotkeysModalOpen = false" />
     <ToastHost />
   </div>
 </template>

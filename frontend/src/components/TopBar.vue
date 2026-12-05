@@ -2,27 +2,28 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
   Activity,
+  AudioLines,
+  Clapperboard,
+  Download,
   Film,
   FolderPlus,
-  MonitorPlay,
-  Sparkles,
-  Users,
-  Download,
-  Search,
-  Radio,
-  Share2,
+  Globe,
   Keyboard,
+  Link2,
+  Radio,
+  Search,
+  Share2,
+  Sparkles,
   Trash2,
+  Users,
   X,
 } from '@lucide/vue';
-import { apiClient } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useRoomStore } from '../stores/room';
 import { useSystemStore } from '../stores/system';
 import { useToastStore } from '../stores/toast';
-import { useTransportStore } from '../stores/transport';
 
-export type StudioTab = 'studio' | 'casting' | 'room' | 'catalog' | 'export';
+export type StudioTab = 'studio' | 'catalog' | 'casting' | 'room' | 'export';
 
 defineProps<{
   activeTab: StudioTab;
@@ -30,6 +31,9 @@ defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:activeTab', tab: StudioTab): void;
+  (e: 'open-video-url'): void;
+  (e: 'open-online-audio'): void;
+  (e: 'open-export'): void;
   (e: 'open-system', tab: 'network' | 'ffmpeg'): void;
   (e: 'open-hotkeys'): void;
 }>();
@@ -38,24 +42,29 @@ const projectStore = useProjectStore();
 const roomStore = useRoomStore();
 const systemStore = useSystemStore();
 const toastStore = useToastStore();
-const transport = useTransportStore();
 
 const projectMenuOpen = ref(false);
 const newTitleRu = ref('');
 const newTitleEn = ref('');
 const confirmDelete = ref(false);
 const projectBusy = ref(false);
-const mpvBusy = ref(false);
 
 const conflictCount = computed(() => projectStore.workload?.all_conflicts.length || 0);
+const cueCount = computed(() => projectStore.snapshot?.cues.length || 0);
+const charCount = computed(() => projectStore.snapshot?.characters.length || 0);
 const participantCount = computed(() => roomStore.participants.length);
+const episodeBadge = computed(() => {
+  const ep = projectStore.snapshot?.episode;
+  if (!ep) return '';
+  return `S${String(ep.season || 1).padStart(2, '0')}E${String(ep.episode_num || 1).padStart(2, '0')}`;
+});
 
-const tabs: { id: StudioTab; label: string; icon: typeof Film }[] = [
+const tabs: Array<{ id: StudioTab; label: string; icon: typeof Film }> = [
   { id: 'studio', label: 'Студия', icon: Film },
-  { id: 'casting', label: 'Кастинг', icon: Users },
-  { id: 'room', label: 'Комната', icon: Radio },
   { id: 'catalog', label: 'Каталог', icon: Search },
-  { id: 'export', label: 'Экспорт', icon: Download },
+  { id: 'casting', label: 'Роли', icon: Users },
+  { id: 'room', label: 'Комната', icon: Radio },
+  { id: 'export', label: 'DAW', icon: Clapperboard },
 ];
 
 async function handleCreateProject(): Promise<void> {
@@ -63,9 +72,7 @@ async function handleCreateProject(): Promise<void> {
   projectBusy.value = true;
   try {
     await projectStore.createNewProject(newTitleRu.value.trim(), newTitleEn.value.trim());
-    if (projectStore.projectId) {
-      roomStore.connectRoom(projectStore.projectId);
-    }
+    if (projectStore.projectId) roomStore.connectRoom(projectStore.projectId);
     toastStore.success(`Проект «${newTitleRu.value.trim()}» создан`);
     newTitleRu.value = '';
     newTitleEn.value = '';
@@ -82,9 +89,7 @@ async function handleCreateDemo(): Promise<void> {
   projectBusy.value = true;
   try {
     await projectStore.createDemoProject();
-    if (projectStore.projectId) {
-      roomStore.connectRoom(projectStore.projectId);
-    }
+    if (projectStore.projectId) roomStore.connectRoom(projectStore.projectId);
     toastStore.success('Демо-проект «Ковбой Бибоп» открыт');
     projectMenuOpen.value = false;
   } finally {
@@ -102,9 +107,7 @@ async function handleDeleteCurrentProject(): Promise<void> {
   projectBusy.value = true;
   try {
     await projectStore.deleteProject(proj.id);
-    if (projectStore.projectId) {
-      roomStore.connectRoom(projectStore.projectId);
-    }
+    if (projectStore.projectId) roomStore.connectRoom(projectStore.projectId);
     toastStore.info(`Проект «${proj.title_ru || proj.title_en}» удалён`);
     confirmDelete.value = false;
     projectMenuOpen.value = false;
@@ -123,39 +126,20 @@ async function handleSelectProject(e: Event): Promise<void> {
   }
 }
 
-async function toggleMpv(): Promise<void> {
-  if (!projectStore.projectId || mpvBusy.value) return;
-  mpvBusy.value = true;
+async function copyLanInvite(): Promise<void> {
+  const lan = systemStore.health?.lan_urls?.[0] || window.location.origin;
+  const pid = projectStore.projectId;
+  const invite = pid ? `${lan}/?project=${encodeURIComponent(pid)}&tab=room` : lan;
   try {
-    if (transport.externalMpvActive) {
-      await apiClient.POST('/api/projects/{id}/mpv/command', {
-        params: { path: { id: projectStore.projectId } },
-        body: { action: 'stop' },
-      });
-      transport.externalMpvActive = false;
-      toastStore.info('Внешний экран mpv остановлен');
-    } else {
-      const { error } = await apiClient.POST('/api/projects/{id}/mpv/start', {
-        params: { path: { id: projectStore.projectId } },
-        body: {},
-      });
-      if (error) {
-        toastStore.error('mpv не найден или не удалось открыть окно');
-      } else {
-        transport.externalMpvActive = true;
-        toastStore.success('Внешний экран mpv запущен');
-      }
-    }
-  } finally {
-    mpvBusy.value = false;
+    await navigator.clipboard.writeText(invite);
+    toastStore.success('Ссылка для входа актёров в LAN скопирована');
+  } catch {
+    emit('open-system', 'network');
   }
 }
 
 function onKeyDown(e: KeyboardEvent): void {
-  if (projectMenuOpen.value && e.key === 'Escape') {
-    projectMenuOpen.value = false;
-    confirmDelete.value = false;
-  }
+  if (projectMenuOpen.value && e.key === 'Escape') projectMenuOpen.value = false;
 }
 
 onMounted(() => window.addEventListener('keydown', onKeyDown));
@@ -163,225 +147,208 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
 </script>
 
 <template>
-  <header class="sticky top-0 z-30 border-b border-hairline bg-surface px-4 py-2">
-    <div class="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-2.5">
-      <div class="flex items-center gap-2.5">
-        <div class="flex items-center gap-2">
-          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-border-strong bg-elevated text-amber">
-            <Film class="h-4 w-4" />
-          </div>
-          <div class="hidden sm:block">
-            <div class="font-display text-sm font-bold tracking-tight text-ink">DubDesk Studio</div>
-            <div class="text-[11px] text-ink-muted">Local Studio Hub</div>
-          </div>
+  <header class="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-[#111318] px-3 select-none">
+    <!-- Left Zone: Brand + Project Switcher + Episode Badge -->
+    <div class="flex min-w-0 items-center gap-2">
+      <div class="flex items-center gap-1.5 pr-1">
+        <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-amber text-canvas shadow">
+          <Clapperboard class="h-4 w-4" />
         </div>
-
-        <div class="flex items-center gap-1.5 border-l border-hairline pl-2.5">
-          <label for="project-switcher" class="sr-only">Выбор проекта</label>
-          <select
-            id="project-switcher"
-            :value="projectStore.projectId"
-            class="max-w-44 rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-xs font-medium text-ink sm:max-w-56"
-            @change="handleSelectProject"
-          >
-            <option v-if="projectStore.projectsList.length === 0" value="">Нет проектов</option>
-            <option v-for="p in projectStore.projectsList" :key="p.id" :value="p.id">
-              {{ p.title_ru || p.title_en }}
-            </option>
-          </select>
-
-          <button
-            type="button"
-            aria-label="Управление проектами"
-            class="inline-flex items-center gap-1 rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-hover"
-            @click="
-              confirmDelete = false;
-              projectMenuOpen = true;
-            "
-          >
-            <FolderPlus class="h-3.5 w-3.5 shrink-0 text-amber" />
-            <span class="hidden md:inline">Проекты</span>
-          </button>
-        </div>
+        <span class="hidden font-display text-sm font-extrabold tracking-tight text-ink sm:inline">
+          DubDesk
+        </span>
       </div>
 
-      <nav aria-label="Разделы студии" class="flex flex-wrap items-center gap-1">
-        <button
-          v-for="tab in tabs"
-          :key="tab.id"
-          type="button"
-          class="inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold transition-colors"
-          :class="
-            activeTab === tab.id
-              ? 'bg-amber text-canvas'
-              : 'text-ink-muted hover:bg-hover hover:text-ink'
-          "
-          @click="emit('update:activeTab', tab.id)"
-        >
-          <component :is="tab.icon" class="h-3.5 w-3.5 shrink-0" />
-          <span>{{ tab.label }}</span>
-          <span
-            v-if="tab.id === 'casting' && conflictCount > 0"
-            class="font-mono-tabular rounded px-1.5 py-0.2 text-[10px] font-bold"
-            :class="activeTab === 'casting' ? 'bg-canvas/20 text-canvas' : 'bg-record/20 text-record'"
-          >
-            {{ conflictCount }}
-          </span>
-          <span
-            v-else-if="tab.id === 'room' && participantCount > 0"
-            class="font-mono-tabular rounded px-1.5 py-0.2 text-[10px] font-bold"
-            :class="activeTab === 'room' ? 'bg-canvas/20 text-canvas' : 'bg-ready/20 text-ready'"
-          >
-            {{ participantCount }}
-          </span>
-        </button>
-      </nav>
+      <select
+        :value="projectStore.projectId"
+        aria-label="Активный проект"
+        class="max-w-[170px] truncate rounded border border-hairline bg-elevated px-2 py-1 text-xs font-medium text-ink sm:max-w-[210px]"
+        @change="handleSelectProject"
+      >
+        <option v-for="p in projectStore.projectsList" :key="p.id" :value="p.id">
+          {{ p.title_ru || p.title_en }}
+        </option>
+      </select>
 
-      <div class="flex flex-wrap items-center gap-1.5 text-xs">
-        <button
-          type="button"
-          class="inline-flex items-center gap-1.5 rounded border border-border-strong bg-elevated px-2.5 py-1.5 font-medium text-ink hover:bg-hover"
-          :title="roomStore.connected ? 'Сетевые ссылки и статус комнаты' : 'Настройка LAN-доступа и приглашение'"
-          @click="emit('open-system', 'network')"
-        >
-          <Share2 class="h-3.5 w-3.5 shrink-0 text-amber" />
-          <span>Пригласить</span>
-          <span class="font-mono-tabular text-[11px]" :class="roomStore.connected ? 'text-ready' : 'text-ink-subtle'">
-            {{ roomStore.connected ? `${roomStore.rttMs} мс` : 'LAN' }}
-          </span>
-        </button>
+      <span
+        v-if="episodeBadge"
+        class="hidden rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber xl:inline-block"
+      >
+        {{ episodeBadge }}
+      </span>
 
-        <button
-          v-if="systemStore.health"
-          type="button"
-          class="inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 font-medium transition-colors"
-          :class="
-            systemStore.health.ffmpeg.available
-              ? 'border-hairline bg-elevated text-ink-muted hover:bg-hover hover:text-ink'
-              : 'border-amber/60 bg-elevated text-amber hover:bg-hover'
-          "
-          :title="systemStore.health.ffmpeg.install_hint || systemStore.health.ffmpeg.version || 'Настроить FFmpeg'"
-          @click="emit('open-system', 'ffmpeg')"
-        >
-          <Activity class="h-3.5 w-3.5 shrink-0" :class="systemStore.health.ffmpeg.available ? 'text-ready' : 'text-amber'" />
-          <span v-if="systemStore.health.ffmpeg.available" class="font-mono-tabular hidden sm:inline">
-            {{ systemStore.health.ffmpeg.hw_encoder }}
-          </span>
-          <span v-else>Нет FFmpeg</span>
-        </button>
-
-        <button
-          type="button"
-          :disabled="mpvBusy || !projectStore.projectId"
-          class="inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 font-medium transition-colors disabled:opacity-50"
-          :class="
-            transport.externalMpvActive
-              ? 'border-amber bg-elevated text-amber'
-              : 'border-border-strong bg-elevated text-ink-muted hover:bg-hover hover:text-ink'
-          "
-          @click="toggleMpv"
-        >
-          <MonitorPlay class="h-3.5 w-3.5 shrink-0" />
-          <span class="hidden md:inline">{{ transport.externalMpvActive ? 'mpv вкл' : 'mpv' }}</span>
-        </button>
-
-        <button
-          type="button"
-          aria-label="Горячие клавиши"
-          title="Горячие клавиши (?)"
-          class="rounded border border-border-strong bg-elevated p-1.5 text-ink-muted hover:bg-hover hover:text-ink"
-          @click="emit('open-hotkeys')"
-        >
-          <Keyboard class="h-3.5 w-3.5" />
-        </button>
-      </div>
+      <button
+        type="button"
+        title="Создать / удалить проект"
+        class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-amber/60 hover:text-amber transition-colors"
+        @click="projectMenuOpen = !projectMenuOpen; confirmDelete = false"
+      >
+        <FolderPlus class="h-3.5 w-3.5" />
+      </button>
     </div>
-  </header>
 
-  <!-- Project Manager Modal -->
-  <div
-    v-if="projectMenuOpen"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-canvas/80 p-4"
-    @click.self="projectMenuOpen = false"
-  >
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="projects-modal-title"
-      class="w-full max-w-md space-y-4 rounded-lg border border-border-strong bg-surface p-4 text-xs shadow-2xl"
-    >
-      <div class="flex items-center justify-between border-b border-hairline pb-2.5">
-        <h2 id="projects-modal-title" class="font-display text-sm font-bold text-ink">
-          Управление проектами
-        </h2>
-        <button
-          type="button"
-          aria-label="Закрыть управление проектами"
-          class="rounded p-1 text-ink-subtle hover:bg-hover hover:text-ink"
-          @click="projectMenuOpen = false"
+    <!-- Center Zone: DubStudio Underline Navigation Tabs -->
+    <nav class="flex h-full items-stretch gap-1 overflow-x-auto">
+      <button
+        v-for="tab in tabs"
+        :key="tab.id"
+        type="button"
+        class="relative flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-xs font-semibold transition-colors sm:px-3"
+        :class="
+          activeTab === tab.id
+            ? 'border-amber text-amber'
+            : 'border-transparent text-ink-muted hover:text-ink'
+        "
+        @click="emit('update:activeTab', tab.id)"
+      >
+        <component :is="tab.icon" class="h-3.5 w-3.5" />
+        <span>{{ tab.label }}</span>
+
+        <span
+          v-if="tab.id === 'studio' && cueCount > 0"
+          class="hidden rounded bg-elevated px-1 py-0.2 font-mono-tabular text-[9px] text-ink-muted lg:inline"
         >
+          {{ cueCount }}
+        </span>
+        <span
+          v-else-if="tab.id === 'casting'"
+          class="hidden items-center gap-1 rounded bg-elevated px-1 py-0.2 font-mono-tabular text-[9px] lg:inline-flex"
+          :class="conflictCount > 0 ? 'text-record' : 'text-ink-muted'"
+        >
+          {{ charCount }}
+        </span>
+        <span
+          v-else-if="tab.id === 'room' && participantCount > 0"
+          class="rounded bg-teal/20 px-1 py-0.2 font-mono-tabular text-[9px] text-teal"
+        >
+          {{ participantCount }}
+        </span>
+      </button>
+    </nav>
+
+    <!-- Right Zone: Tools & Amber Export CTA -->
+    <div class="flex shrink-0 items-center gap-1.5">
+      <button
+        type="button"
+        title="Подключить видео по URL или файлу"
+        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-amber/60 hover:text-ink sm:flex"
+        @click="emit('open-video-url')"
+      >
+        <Link2 class="h-3.5 w-3.5 text-amber" />
+        <span class="hidden xl:inline">Видео URL</span>
+      </button>
+
+      <button
+        type="button"
+        title="Онлайн-аудио и сдвиг таймингов"
+        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-teal/60 hover:text-teal sm:flex"
+        @click="emit('open-online-audio')"
+      >
+        <AudioLines class="h-3.5 w-3.5 text-teal" />
+        <span class="hidden xl:inline">Аудио</span>
+      </button>
+
+      <button
+        type="button"
+        title="Скопировать LAN-приглашение для актёров"
+        class="hidden rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-teal/60 hover:text-teal md:block"
+        @click="copyLanInvite"
+      >
+        <Share2 class="h-3.5 w-3.5" />
+      </button>
+
+      <button
+        type="button"
+        title="Сеть, FFmpeg и диагностика системы"
+        class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink"
+        @click="emit('open-system', 'network')"
+      >
+        <Activity
+          class="h-3.5 w-3.5"
+          :class="systemStore.health?.ffmpeg.available ? 'text-ready' : 'text-amber'"
+        />
+      </button>
+
+      <button
+        type="button"
+        title="Справка по горячим клавишам (?)"
+        class="hidden rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink sm:block"
+        @click="emit('open-hotkeys')"
+      >
+        <Keyboard class="h-3.5 w-3.5" />
+      </button>
+
+      <button
+        type="button"
+        class="flex items-center gap-1.5 rounded bg-amber px-3 py-1 text-xs font-bold text-canvas transition-colors hover:bg-amber/90"
+        @click="emit('open-export')"
+      >
+        <Download class="h-3.5 w-3.5" />
+        <span>Экспорт</span>
+      </button>
+    </div>
+
+    <!-- Project Create / Manage Popover -->
+    <div
+      v-if="projectMenuOpen"
+      class="absolute top-full left-3 z-50 mt-1.5 w-80 rounded-xl border border-border-strong bg-surface p-3.5 text-xs shadow-2xl"
+    >
+      <div class="mb-2.5 flex items-center justify-between border-b border-hairline pb-2">
+        <span class="font-display font-bold text-ink">Управление проектами</span>
+        <button type="button" class="text-ink-muted hover:text-ink" @click="projectMenuOpen = false">
           <X class="h-4 w-4" />
         </button>
       </div>
 
-      <form class="space-y-2.5" @submit.prevent="handleCreateProject">
-        <div class="font-semibold text-ink">Создать новый проект</div>
+      <form class="space-y-2" @submit.prevent="handleCreateProject">
         <input
           v-model="newTitleRu"
           type="text"
-          placeholder="Название (RU), например: Ковбой Бибоп — эп. 1"
-          class="w-full rounded border border-border-strong bg-elevated px-3 py-1.5 text-ink placeholder:text-ink-subtle"
+          placeholder="Название (напр. Дандадан — 1 серия)"
+          class="w-full rounded border border-hairline bg-elevated px-2.5 py-1.5 text-xs text-ink"
         />
         <input
           v-model="newTitleEn"
           type="text"
-          placeholder="Оригинальное название (EN / Romaji)"
-          class="w-full rounded border border-border-strong bg-elevated px-3 py-1.5 text-ink placeholder:text-ink-subtle"
+          placeholder="English / Romaji (для каталога и сабов)"
+          class="w-full rounded border border-hairline bg-elevated px-2.5 py-1.5 text-xs text-ink"
         />
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <button
-            type="button"
-            :disabled="projectBusy"
-            class="inline-flex items-center gap-1.5 rounded border border-border-strong bg-elevated px-3 py-1.5 font-medium text-ink hover:bg-hover disabled:opacity-50"
-            @click="handleCreateDemo"
-          >
-            <Sparkles class="h-3.5 w-3.5 shrink-0 text-teal" />
-            <span>Открыть демо-проект</span>
-          </button>
+        <div class="flex gap-1.5 pt-1">
           <button
             type="submit"
             :disabled="projectBusy || !newTitleRu.trim()"
-            class="rounded bg-amber px-3.5 py-1.5 font-bold text-canvas hover:opacity-90 disabled:opacity-50"
+            class="flex-1 rounded bg-amber py-1.5 font-bold text-canvas hover:bg-amber/90 disabled:opacity-40"
           >
             Создать
+          </button>
+          <button
+            type="button"
+            :disabled="projectBusy"
+            class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2.5 py-1.5 text-ink hover:border-amber/60"
+            @click="handleCreateDemo"
+          >
+            <Sparkles class="h-3.5 w-3.5 text-amber" />
+            <span>Демо</span>
           </button>
         </div>
       </form>
 
-      <div v-if="projectStore.snapshot" class="border-t border-hairline pt-3">
-        <div class="flex items-center justify-between gap-2">
-          <div class="min-w-0">
-            <div class="text-ink-subtle">Текущий проект</div>
-            <div class="truncate font-semibold text-ink">
-              {{ projectStore.snapshot.project.title_ru || projectStore.snapshot.project.title_en }}
-            </div>
-          </div>
-          <button
-            type="button"
-            :disabled="projectBusy"
-            class="inline-flex shrink-0 items-center gap-1 rounded border px-2.5 py-1.5 font-semibold transition-colors disabled:opacity-50"
-            :class="
-              confirmDelete
-                ? 'border-record bg-record text-ink'
-                : 'border-record/40 text-record hover:bg-hover'
-            "
-            @click="handleDeleteCurrentProject"
-          >
-            <Trash2 class="h-3.5 w-3.5 shrink-0" />
-            <span>{{ confirmDelete ? 'Подтвердить удаление' : 'Удалить' }}</span>
-          </button>
-        </div>
+      <div v-if="projectStore.snapshot" class="mt-3 border-t border-hairline pt-2.5">
+        <button
+          type="button"
+          :disabled="projectBusy"
+          class="flex w-full items-center justify-center gap-1.5 rounded border py-1.5 text-[11px] font-semibold transition-colors"
+          :class="
+            confirmDelete
+              ? 'border-record bg-record text-white'
+              : 'border-hairline bg-elevated text-rose-400 hover:border-record/50'
+          "
+          @click="handleDeleteCurrentProject"
+        >
+          <Trash2 class="h-3.5 w-3.5" />
+          <span>{{ confirmDelete ? 'Нажмите ещё раз для удаления' : 'Удалить текущий проект' }}</span>
+        </button>
       </div>
     </div>
-  </div>
+  </header>
 </template>

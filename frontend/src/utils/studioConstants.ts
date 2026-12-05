@@ -1,0 +1,105 @@
+import bridgeCockpitImg from '../assets/images/anime_scene_bridge_cockpit_1796198122881.jpg';
+import neonAlleyImg from '../assets/images/anime_scene_neon_alley_1796198126228.jpg';
+import noirStationImg from '../assets/images/anime_scene_noir_station_1796198124503.jpg';
+
+export const STUDIO_PALETTE = [
+  '#3B82F6',
+  '#14B8A6',
+  '#F59E0B',
+  '#EC4899',
+  '#8B5CF6',
+  '#10B981',
+  '#F97316',
+  '#06B6D4',
+] as const;
+
+export const SUBTITLE_FONTS = [
+  { id: 'Manrope', label: 'Manrope (Современный UI)' },
+  { id: 'Montserrat', label: 'Montserrat (Кино / Фансаб)' },
+  { id: 'Rubik', label: 'Rubik (Мягкий экранный)' },
+  { id: 'Plus Jakarta Sans', label: 'Plus Jakarta Sans' },
+  { id: 'Oswald', label: 'Oswald (Плакатный титр)' },
+  { id: 'PT Serif', label: 'PT Serif (Драма / Титры)' },
+  { id: 'JetBrains Mono', label: 'JetBrains Mono (Технический)' },
+] as const;
+
+export const GENDER_META: Record<string, { label: string; short: string; cls: string }> = {
+  male: {
+    label: 'Мужской голос',
+    short: 'М',
+    cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  },
+  female: {
+    label: 'Женский голос',
+    short: 'Ж',
+    cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+  },
+  neutral: {
+    label: 'Универсальный',
+    short: 'Уни',
+    cls: 'bg-zinc-700/40 text-zinc-300 border-zinc-600/50',
+  },
+};
+
+export const CUE_STATUS_META: Record<string, { label: string; badgeCls: string; dotCls: string }> = {
+  pending: {
+    label: 'Ожидает',
+    badgeCls: 'bg-zinc-800/80 text-zinc-300 border-zinc-700',
+    dotCls: 'bg-zinc-400',
+  },
+  recorded: {
+    label: 'Записана',
+    badgeCls: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+    dotCls: 'bg-amber-400',
+  },
+  approved: {
+    label: 'Утверждена',
+    badgeCls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+    dotCls: 'bg-emerald-400',
+  },
+  retake: {
+    label: 'Переснять',
+    badgeCls: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+    dotCls: 'bg-rose-400',
+  },
+};
+
+export const STORYBOARD_FALLBACK_FRAMES = [
+  { startMs: 0, src: neonAlleyImg, caption: 'Кадр 01 · Городской сектор · Ориентир синхронизации' },
+  { startMs: 24000, src: bridgeCockpitImg, caption: 'Кадр 02 · Мостик корабля · Диалоговая сцена' },
+  { startMs: 48000, src: noirStationImg, caption: 'Кадр 03 · Орбитальный терминал · Финал сцены' },
+] as const;
+
+export function pickStoryboardFrame(timeMs: number) {
+  for (let i = STORYBOARD_FALLBACK_FRAMES.length - 1; i >= 0; i--) {
+    if (timeMs >= STORYBOARD_FALLBACK_FRAMES[i].startMs) {
+      return STORYBOARD_FALLBACK_FRAMES[i];
+    }
+  }
+  return STORYBOARD_FALLBACK_FRAMES[0];
+}
+
+export function formatTimecode(ms: number): string {
+  const safe = Math.max(0, Math.round(ms));
+  const totalSec = Math.floor(safe / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  const tenths = Math.floor((safe % 1000) / 100);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
+
+export function formatFullTimecode(ms: number): string {
+  const safe = Math.max(0, Math.round(ms));
+  const mins = Math.floor(safe / 60000);
+  const secs = Math.floor((safe % 60000) / 1000);
+  const millis = safe % 1000;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
+}
+
+export function formatDurationShort(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m === 0) return `${rem}с`;
+  return `${m}м ${rem}с`;
+}

@@ -16,6 +16,7 @@ type Actor struct {
 	ColorHex        string `json:"color_hex"`
 	DeviceLatencyMs int64  `json:"device_latency_ms"`
 	DiscordUserID   string `json:"discord_user_id"`
+	Gender          string `json:"gender"`
 }
 
 type AudioTrack struct {
@@ -45,15 +46,18 @@ type CatalogCache struct {
 }
 
 type Character struct {
-	ID        string         `json:"id"`
-	ProjectID string         `json:"project_id"`
-	Name      string         `json:"name"`
-	Role      string         `json:"role"`
-	ActorID   sql.NullString `json:"actor_id"`
-	ColorHex  string         `json:"color_hex"`
-	Muted     int64          `json:"muted"`
-	Solo      int64          `json:"solo"`
-	Note      string         `json:"note"`
+	ID          string         `json:"id"`
+	ProjectID   string         `json:"project_id"`
+	Name        string         `json:"name"`
+	Role        string         `json:"role"`
+	ActorID     sql.NullString `json:"actor_id"`
+	ColorHex    string         `json:"color_hex"`
+	Muted       int64          `json:"muted"`
+	Solo        int64          `json:"solo"`
+	Note        string         `json:"note"`
+	Gender      string         `json:"gender"`
+	AvatarUrl   string         `json:"avatar_url"`
+	AliasesJson string         `json:"aliases_json"`
 }
 
 type Cue struct {
@@ -93,6 +97,7 @@ type Episode struct {
 	EpisodeNum   int64  `json:"episode_num"`
 	EpisodeTitle string `json:"episode_title"`
 	PosterUrl    string `json:"poster_url"`
+	AnidbID      int64  `json:"anidb_id"`
 }
 
 type MediaAsset struct {

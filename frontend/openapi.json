@@ -236,6 +236,9 @@
           "proxy_required": {
             "type": "boolean"
           },
+          "source_site": {
+            "type": "string"
+          },
           "url": {
             "minLength": 1,
             "type": "string"
@@ -477,6 +480,9 @@
               "array",
               "null"
             ]
+          },
+          "replace": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -607,6 +613,10 @@
             "type": "string"
           },
           "number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "season": {
             "format": "int64",
             "type": "integer"
           },
@@ -1395,6 +1405,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "media_type": {
+            "type": "string"
+          },
           "poster_url": {
             "type": "string"
           },
@@ -2079,6 +2092,9 @@
           "source_label": {
             "type": "string"
           },
+          "source_site": {
+            "type": "string"
+          },
           "stream_type": {
             "type": "string"
           },
@@ -2607,6 +2623,9 @@
           },
           "title_ru": {
             "type": "string"
+          },
+          "type": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -3092,6 +3111,9 @@
           "mal_id": {
             "format": "int64",
             "type": "integer"
+          },
+          "media_type": {
+            "type": "string"
           },
           "poster_url": {
             "type": "string"
@@ -3635,6 +3657,40 @@
           {
             "explode": false,
             "in": "query",
+            "name": "imdb_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "season",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "episode",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
             "name": "title",
             "schema": {
               "type": "string"
@@ -3671,7 +3727,7 @@
             "description": "Error"
           }
         },
-        "summary": "Search online characters across AniDB, AniList, and Shikimori",
+        "summary": "Search online characters across AniDB, AniList, Shikimori, TVmaze, and Wikidata",
         "tags": [
           "Catalog"
         ]
@@ -3825,6 +3881,14 @@
           {
             "explode": false,
             "in": "query",
+            "name": "type",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
             "name": "mal_id",
             "schema": {
               "format": "int64",
@@ -3927,6 +3991,22 @@
             "explode": false,
             "in": "query",
             "name": "title_ru",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title_romaji",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title_ja",
             "schema": {
               "type": "string"
             }

@@ -77,7 +77,7 @@ func SearchAnisubTvEpisode(ctx context.Context, client *http.Client, titleEn, ti
 
 	seenQ := make(map[string]struct{})
 	var queries []string
-	for _, q := range []string{clean(titleEn), shortEn, clean(titleRu), clean(titleRomaji)} {
+	for _, q := range []string{clean(titleRomaji), shortEn, clean(titleEn), clean(titleRu)} {
 		if len([]rune(q)) < 3 {
 			continue
 		}
@@ -91,8 +91,8 @@ func SearchAnisubTvEpisode(ctx context.Context, client *http.Client, titleEn, ti
 	if len(queries) == 0 {
 		return nil
 	}
-	if len(queries) > 2 {
-		queries = queries[:2]
+	if len(queries) > 3 {
+		queries = queries[:3]
 	}
 
 	var compareTerms []string

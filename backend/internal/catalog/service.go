@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -173,13 +174,13 @@ func (s *Service) Details(ctx context.Context, providerName, externalID string) 
 		return nil, fmt.Errorf("catalog: unknown provider %q", providerName)
 	}
 
-	cacheKey := fmt.Sprintf("details:%s:%s", prov.Name(), externalID)
+	cacheKey := fmt.Sprintf("details:v2:%s:%s", prov.Name(), externalID)
 	var cached CatalogDetails
 	if s.cache != nil && s.cache.Get(ctx, cacheKey, &cached) {
 		return &cached, nil
 	}
 
-	pctx, cancel := context.WithTimeout(ctx, s.timeout)
+	pctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	if err := s.limiter.Wait(pctx, prov.Name()); err != nil {
 		return nil, err
@@ -190,13 +191,13 @@ func (s *Service) Details(ctx context.Context, providerName, externalID string) 
 		return nil, err
 	}
 	if s.detailsEnricher != nil && details != nil {
-		ectx, ecancel := context.WithTimeout(ctx, 8*time.Second)
+		ectx, ecancel := context.WithTimeout(ctx, 10*time.Second)
 		if enriched, eerr := s.detailsEnricher.EnrichDetails(ectx, prov.Name(), externalID, details); eerr == nil && enriched != nil {
 			details = enriched
 		}
 		ecancel()
 	}
-	if s.cache != nil && details != nil {
+	if s.cache != nil && details != nil && len(details.Characters) > 0 {
 		s.cache.Set(ctx, cacheKey, prov.Name(), details, s.cacheTTL)
 	}
 	return details, nil
@@ -229,7 +230,7 @@ func (s *Service) Subtitles(ctx context.Context, q SubtitleQuery) SubtitlesRespo
 		go func(idx int, prov CatalogProvider) {
 			defer wg.Done()
 			started := time.Now()
-			cacheKey := fmt.Sprintf("subs:%s:%s:%s:%s:%d:%d:%d", prov.Name(), strings.ToLower(q.Title), strings.ToLower(q.TitleEn), q.IMDbID, q.MALID, q.Season, q.Episode)
+			cacheKey := fmt.Sprintf("subs:v2:%s:%s:%s:%s:%s:%d:%d:%d", prov.Name(), strings.ToLower(q.Title), strings.ToLower(q.TitleEn), q.IMDbID, q.Type, q.MALID, q.Season, q.Episode)
 			var cached []SubtitleTrack
 			if s.cache != nil && s.cache.Get(ctx, cacheKey, &cached) {
 				results[idx] = subRes{
@@ -307,6 +308,19 @@ func (s *Service) Subtitles(ctx context.Context, q SubtitleQuery) SubtitlesRespo
 		seenURLs[t.URL] = struct{}{}
 		resp.Tracks = append(resp.Tracks, t)
 	}
+	subLangRank := func(lang string) int {
+		switch strings.ToLower(lang) {
+		case "ru":
+			return 0
+		case "en":
+			return 1
+		default:
+			return 2
+		}
+	}
+	sort.SliceStable(resp.Tracks, func(i, j int) bool {
+		return subLangRank(resp.Tracks[i].Lang) < subLangRank(resp.Tracks[j].Lang)
+	})
 	return resp
 }
 
@@ -315,17 +329,21 @@ func (s *Service) SearchVideos(ctx context.Context, q VideoQuery) VideosResponse
 	if s.videoDiscoverer == nil {
 		return VideosResponse{Sources: []OnlineVideoSource{}, Statuses: []ProviderStatus{}}
 	}
-	if q.Season <= 0 {
-		q.Season = 1
+	if q.Type != "movie" {
+		if q.Season <= 0 {
+			q.Season = 1
+		}
+		if q.Episode <= 0 {
+			q.Episode = 1
+		}
 	}
-	if q.Episode <= 0 {
-		q.Episode = 1
-	}
-	cacheKey := fmt.Sprintf("videos:v2:%s:%s:%s:%d:%d:%d:%d:%v",
+	cacheKey := fmt.Sprintf("videos:v4:%s:%s:%s:%s:%s:%s:%s:%d:%d:%d:%d:%v",
 		strings.ToLower(strings.TrimSpace(q.Title)),
 		strings.ToLower(strings.TrimSpace(q.TitleEn)),
 		strings.ToLower(strings.TrimSpace(q.TitleRu)),
-		q.MALID, q.AniLibriaID, q.Season, q.Episode, q.OriginalOnly,
+		strings.ToLower(strings.TrimSpace(q.TitleRomaji)),
+		strings.ToLower(strings.TrimSpace(q.TitleJa)),
+		q.IMDbID, q.Type, q.MALID, q.AniLibriaID, q.Season, q.Episode, q.OriginalOnly,
 	)
 	var cached VideosResponse
 	if s.cache != nil && s.cache.Get(ctx, cacheKey, &cached) {
@@ -409,9 +427,10 @@ func (s *Service) SearchCharacters(ctx context.Context, q CharacterSearchQuery) 
 	if s.charSearcher == nil {
 		return CharacterSearchResponse{Characters: []CharacterSearchResult{}, Source: "disabled"}
 	}
-	cacheKey := fmt.Sprintf("chars:v2:%s:%d:%d:%s",
+	cacheKey := fmt.Sprintf("chars:v4:%s:%d:%d:%s:%d:%d:%s:%s",
 		strings.ToLower(strings.TrimSpace(q.Query)),
 		q.MALID, q.AniDBID,
+		q.IMDbID, q.Season, q.Episode, q.Type,
 		strings.ToLower(strings.TrimSpace(q.Title)),
 	)
 	var cached CharacterSearchResponse

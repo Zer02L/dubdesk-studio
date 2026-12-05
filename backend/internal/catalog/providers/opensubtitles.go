@@ -46,17 +46,21 @@ func (o *OpenSubtitles) Subtitles(ctx context.Context, q catalog.SubtitleQuery) 
 
 	if q.IMDbID != "" {
 		target := q.IMDbID
+		isMovie := q.Type == "movie" || (q.Season <= 0 && q.Episode <= 0)
 		mediaType := "movie"
-		if q.Season > 0 && q.Episode > 0 {
+		if !isMovie {
 			mediaType = "series"
-			target = fmt.Sprintf("%s:%d:%d", q.IMDbID, q.Season, q.Episode)
+			season := max(1, q.Season)
+			episode := max(1, q.Episode)
+			target = fmt.Sprintf("%s:%d:%d", q.IMDbID, season, episode)
 		}
 		endpoint := fmt.Sprintf("%s/subtitles/%s/%s.json", o.StremBase, mediaType, url.PathEscape(target))
 		var resp struct {
 			Subtitles []struct {
-				ID   string `json:"id"`
-				URL  string `json:"url"`
-				Lang string `json:"lang"`
+				ID               string `json:"id"`
+				URL              string `json:"url"`
+				Lang             string `json:"lang"`
+				SubtitleFileName string `json:"subtitleFileName"`
 			} `json:"subtitles"`
 		}
 		if err := doGetJSON(ctx, o.Client, endpoint, nil, &resp); err == nil {
@@ -65,12 +69,16 @@ func (o *OpenSubtitles) Subtitles(ctx context.Context, q catalog.SubtitleQuery) 
 				if lang != "ru" && lang != "en" {
 					continue
 				}
+				fname := strings.TrimSpace(sub.SubtitleFileName)
+				if fname == "" {
+					fname = fmt.Sprintf("%s_%s.srt", target, lang)
+				}
 				tracks = append(tracks, catalog.SubtitleTrack{
 					ID:        "os3:" + sub.ID,
 					Lang:      lang,
 					LangLabel: langLabel(lang),
 					URL:       sub.URL,
-					Filename:  fmt.Sprintf("%s_%s.srt", target, lang),
+					Filename:  fname,
 					Source:    "OpenSubtitles v3",
 					Format:    "srt",
 				})

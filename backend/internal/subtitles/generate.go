@@ -57,7 +57,15 @@ func ExportASS(title string, cues []Cue, style SubtitleStyle) string {
 	case "right":
 		alignment = 3
 	}
-	marginV := int(math.Round((style.BottomOffset / 100.0) * 1080.0))
+	bottomPct := style.BottomOffset
+	if bottomPct <= 0 {
+		bottomPct = 8
+	} else if bottomPct > 40 {
+		bottomPct = math.Min(35, math.Max(2, math.Round(bottomPct*0.25)))
+	} else if bottomPct < 2 {
+		bottomPct = 2
+	}
+	marginV := int(math.Round((bottomPct / 100.0) * 1080.0))
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "[Script Info]\nTitle: %s\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nScaledBorderAndShadow: yes\n\n", strings.ReplaceAll(title, "\n", " "))
@@ -78,6 +86,10 @@ func ExportASS(title string, cues []Cue, style SubtitleStyle) string {
 			speaker = "Unknown"
 		}
 		safeText := strings.ReplaceAll(strings.ReplaceAll(c.Text, "\r", ""), "\n", `\N`)
+		if style.ShowSecondaryLang && strings.TrimSpace(c.SecondaryText) != "" {
+			sec := strings.ReplaceAll(strings.ReplaceAll(c.SecondaryText, "\r", ""), "\n", `\N`)
+			safeText += `\N` + sec
+		}
 		fmt.Fprintf(&b, "Dialogue: 0,%s,%s,Default,%s,0,0,0,,%s\n", formatAssTimeMs(c.StartMs), formatAssTimeMs(c.EndMs), speaker, safeText)
 	}
 	return b.String()

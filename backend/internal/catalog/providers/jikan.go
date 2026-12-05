@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
+	"sync"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 )
@@ -92,6 +94,18 @@ func (j *Jikan) Search(ctx context.Context, q catalog.SearchQuery) ([]catalog.Ca
 	return items, nil
 }
 
+// NormalizeJikanCharName converts Jikan's "Last, First" format to "First Last" while keeping both as aliases.
+func NormalizeJikanCharName(raw string) (string, []string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if flipped := flipCommaName(trimmed); flipped != "" {
+		return flipped, buildCharacterAliases(flipped, trimmed)
+	}
+	return trimmed, buildCharacterAliases(trimmed)
+}
+
 func (j *Jikan) Details(ctx context.Context, externalID string) (*catalog.CatalogDetails, error) {
 	idStr := strings.TrimPrefix(externalID, "jikan:")
 	var animeResp struct {
@@ -129,22 +143,6 @@ func (j *Jikan) Details(ctx context.Context, externalID string) (*catalog.Catalo
 			} `json:"character"`
 		} `json:"data"`
 	}
-	_ = doGetJSON(ctx, j.Client, fmt.Sprintf("%s/anime/%s/characters", j.BaseURL, url.PathEscape(idStr)), nil, &charsResp)
-
-	chars := make([]catalog.CatalogCharacter, 0, len(charsResp.Data))
-	for _, c := range charsResp.Data {
-		role := "Supporting"
-		if strings.EqualFold(c.Role, "Main") {
-			role = "Main"
-		}
-		chars = append(chars, catalog.CatalogCharacter{
-			ID:     fmt.Sprintf("jikan-char-%d", c.Character.MalID),
-			Name:   c.Character.Name,
-			Role:   role,
-			Avatar: c.Character.Images.JPG.ImageURL,
-		})
-	}
-
 	var epsResp struct {
 		Data []struct {
 			MalID int    `json:"mal_id"`
@@ -152,7 +150,43 @@ func (j *Jikan) Details(ctx context.Context, externalID string) (*catalog.Catalo
 			Aired string `json:"aired"`
 		} `json:"data"`
 	}
-	_ = doGetJSON(ctx, j.Client, fmt.Sprintf("%s/anime/%s/episodes?page=1", j.BaseURL, url.PathEscape(idStr)), nil, &epsResp)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_ = doGetJSON(ctx, j.Client, fmt.Sprintf("%s/anime/%s/characters", j.BaseURL, url.PathEscape(idStr)), nil, &charsResp)
+	}()
+	go func() {
+		defer wg.Done()
+		_ = doGetJSON(ctx, j.Client, fmt.Sprintf("%s/anime/%s/episodes?page=1", j.BaseURL, url.PathEscape(idStr)), nil, &epsResp)
+	}()
+	wg.Wait()
+
+	chars := make([]catalog.CatalogCharacter, 0, len(charsResp.Data))
+	for _, c := range charsResp.Data {
+		name, aliases := NormalizeJikanCharName(c.Character.Name)
+		if name == "" {
+			continue
+		}
+		role := "Supporting"
+		if strings.EqualFold(c.Role, "Main") {
+			role = "Main"
+		}
+		chars = append(chars, catalog.CatalogCharacter{
+			ID:      fmt.Sprintf("jikan-char-%d", c.Character.MalID),
+			Name:    name,
+			Role:    role,
+			Aliases: aliases,
+			Avatar:  catalog.SanitizeHTTPSURL(c.Character.Images.JPG.ImageURL),
+		})
+	}
+	sort.SliceStable(chars, func(i, j int) bool {
+		return chars[i].Role == "Main" && chars[j].Role != "Main"
+	})
+	if len(chars) > 60 {
+		chars = chars[:60]
+	}
 
 	eps := make([]catalog.CatalogEpisode, 0, len(epsResp.Data))
 	for _, e := range epsResp.Data {

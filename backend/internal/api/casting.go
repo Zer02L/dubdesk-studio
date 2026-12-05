@@ -196,6 +196,7 @@ func (s *Server) registerCastingRoutes() {
 		ProjectID string `path:"id"`
 		Body      struct {
 			Characters []BatchCharItem `json:"characters"`
+			Replace    bool            `json:"replace,omitempty"`
 		}
 	}
 	type BatchCreateCharsOut struct {
@@ -218,19 +219,28 @@ func (s *Server) registerCastingRoutes() {
 			return nil, humaInternal(err)
 		}
 		known := make(map[string]struct{}, len(existing)*2)
-		for _, ch := range existing {
-			if k := strings.ToLower(strings.TrimSpace(ch.Name)); k != "" {
-				known[k] = struct{}{}
-			}
-			for _, al := range decodeAliasesJSON(ch.AliasesJson) {
-				if k := strings.ToLower(strings.TrimSpace(al)); k != "" {
+		paletteIdx := len(existing)
+		if in.Body.Replace {
+			paletteIdx = 0
+		} else {
+			for _, ch := range existing {
+				if k := strings.ToLower(strings.TrimSpace(ch.Name)); k != "" {
 					known[k] = struct{}{}
+				}
+				for _, al := range decodeAliasesJSON(ch.AliasesJson) {
+					if k := strings.ToLower(strings.TrimSpace(al)); k != "" {
+						known[k] = struct{}{}
+					}
 				}
 			}
 		}
 
-		paletteIdx := len(existing)
 		err = s.deps.DB.ExecTx(ctx, func(q *sqlc.Queries) error {
+			if in.Body.Replace {
+				if err := q.DeleteCharactersByProject(ctx, in.ProjectID); err != nil {
+					return err
+				}
+			}
 			for _, item := range in.Body.Characters {
 				name := strings.TrimSpace(item.Name)
 				if name == "" {
@@ -258,13 +268,21 @@ func (s *Server) registerCastingRoutes() {
 				if color == "" {
 					color = studioPalette[paletteIdx%len(studioPalette)]
 				}
+				gender := casting.NormalizeGender(item.Gender)
+				if gender == "" {
+					gender = casting.InferCharacterGender(casting.Character{
+						Name:    name,
+						Note:    item.Note,
+						Aliases: item.Aliases,
+					}, nil)
+				}
 				paletteIdx++
 				if _, err := q.CreateCharacter(ctx, sqlc.CreateCharacterParams{
 					ID:          "char-" + uuid.NewString()[:8],
 					ProjectID:   in.ProjectID,
 					Name:        name,
 					Role:        role,
-					Gender:      casting.NormalizeGender(item.Gender),
+					Gender:      gender,
 					ActorID:     sql.NullString{String: item.ActorID, Valid: item.ActorID != ""},
 					ColorHex:    color,
 					Note:        item.Note,

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import {
+  ArrowRight,
   CheckCircle2,
   Download,
   Film,
   Loader2,
   Play,
+  RefreshCw,
   Sparkles,
   Subtitles,
   Tv,
@@ -13,6 +15,7 @@ import {
 } from '@lucide/vue';
 import {
   apiClient,
+  normalizeCharacterSearchResponse,
   normalizeSnapshot,
   normalizeSubtitlesResponse,
   normalizeVideosResponse,
@@ -25,7 +28,12 @@ import {
 import { useCatalogStore } from '../../stores/catalog';
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
-import { GENDER_META, STUDIO_PALETTE } from '../../utils/studioConstants';
+import {
+  formatVideoSourceSite,
+  GENDER_META,
+  isPriorityVideoSource,
+  STUDIO_PALETTE,
+} from '../../utils/studioConstants';
 
 type DetailsTab = 'episodes' | 'videos' | 'subtitles' | 'characters';
 
@@ -35,6 +43,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  (e: 'go-to-casting'): void;
   (e: 'applied-to-studio'): void;
 }>();
 
@@ -46,6 +55,7 @@ const tab = ref<DetailsTab>('episodes');
 const selectedSeason = ref(1);
 const selectedEpisode = ref(1);
 const originalOnly = ref(true);
+const onlyNoSubtitles = ref(false);
 
 const videosLoading = ref(false);
 const videos = ref<OnlineVideoSource[]>([]);
@@ -55,17 +65,60 @@ const subsLoading = ref(false);
 const subtitles = ref<SubtitleTrack[]>([]);
 const subStatuses = ref<ProviderStatus[]>([]);
 const importingSub = ref(false);
+const charsPulling = ref(false);
 const applyingAll = computed(() => projectStore.catalogLoading);
 
 const item = computed(() => props.details?.item || null);
+const isMovie = computed(() => item.value?.type === 'movie');
 const episodes = computed(() => props.details?.episodes || []);
 const characters = computed(() => props.details?.characters || []);
+
+const seasons = computed(() => {
+  const set = new Set<number>();
+  for (const ep of episodes.value) {
+    set.add(ep.season && ep.season > 0 ? ep.season : 1);
+  }
+  const arr = [...set].sort((a, b) => a - b);
+  return arr.length > 0 ? arr : [1];
+});
+
+const filteredEpisodes = computed(() => {
+  if (isMovie.value) return [];
+  const targetSeason = selectedSeason.value || 1;
+  return episodes.value.filter((ep) => (ep.season && ep.season > 0 ? ep.season : 1) === targetSeason);
+});
+
+const filteredVideos = computed(() => {
+  if (!onlyNoSubtitles.value) return videos.value;
+  return videos.value.filter(
+    (src) => src.is_original_audio && (!src.subtitle_mode || src.subtitle_mode === 'none')
+  );
+});
+
+const selectionTag = computed(() =>
+  isMovie.value
+    ? 'Фильм'
+    : `S${String(selectedSeason.value || 1).padStart(2, '0')}E${String(selectedEpisode.value || 1).padStart(2, '0')}`
+);
 
 watch(
   () => props.details?.item.id,
   () => {
-    selectedSeason.value = 1;
-    selectedEpisode.value = episodes.value[0]?.number || 1;
+    if (item.value?.type === 'movie') {
+      selectedSeason.value = 0;
+      selectedEpisode.value = 0;
+      if (tab.value === 'episodes') {
+        tab.value = 'characters';
+      }
+    } else {
+      const firstSeason = seasons.value[0] || 1;
+      selectedSeason.value = firstSeason;
+      const firstInSeason = episodes.value.find((e) => (e.season || 1) === firstSeason);
+      selectedEpisode.value = firstInSeason?.number || episodes.value[0]?.number || 1;
+      if (tab.value === 'characters' && episodes.value.length > 0) {
+        tab.value = 'episodes';
+      }
+    }
     videos.value = [];
     subtitles.value = [];
     if (tab.value === 'videos') void loadVideos();
@@ -78,6 +131,16 @@ watch(tab, (nextTab) => {
   if (nextTab === 'subtitles' && subtitles.value.length === 0) void loadSubtitles();
 });
 
+function selectSeason(seasonNum: number): void {
+  selectedSeason.value = seasonNum;
+  const first = episodes.value.find((ep) => (ep.season || 1) === seasonNum);
+  selectedEpisode.value = first?.number || 1;
+  videos.value = [];
+  subtitles.value = [];
+  if (tab.value === 'videos') void loadVideos();
+  if (tab.value === 'subtitles') void loadSubtitles();
+}
+
 async function loadVideos(): Promise<void> {
   if (!item.value) return;
   videosLoading.value = true;
@@ -88,11 +151,13 @@ async function loadVideos(): Promise<void> {
           title: item.value.title_en || item.value.title_ru,
           title_en: item.value.title_en,
           title_ru: item.value.title_ru,
+          title_romaji: item.value.title_romaji,
+          title_ja: item.value.title_ja,
           imdb_id: item.value.imdb_id,
           mal_id: item.value.mal_id,
           anilibria_id: item.value.anilibria_id,
-          season: selectedSeason.value,
-          episode: selectedEpisode.value,
+          season: isMovie.value ? 0 : selectedSeason.value,
+          episode: isMovie.value ? 0 : selectedEpisode.value,
           type: item.value.type,
           original_only: originalOnly.value,
         },
@@ -119,10 +184,11 @@ async function loadSubtitles(): Promise<void> {
           title_en: item.value.title_en,
           title_ru: item.value.title_ru,
           imdb_id: item.value.imdb_id,
+          type: item.value.type,
           mal_id: item.value.mal_id,
           anilibria_id: item.value.anilibria_id,
-          season: selectedSeason.value,
-          episode: selectedEpisode.value,
+          season: isMovie.value ? 0 : selectedSeason.value,
+          episode: isMovie.value ? 0 : selectedEpisode.value,
         },
       },
     });
@@ -136,13 +202,25 @@ async function loadSubtitles(): Promise<void> {
   }
 }
 
-function selectEpisode(epNum: number): void {
+function startEpisodeCasting(epNum: number): void {
+  selectedEpisode.value = epNum;
+  if (!item.value) return;
+  emit('go-to-casting');
+  void catalogStore.openItemInStudio(item.value, {
+    season: isMovie.value ? 0 : selectedSeason.value,
+    episodeNum: isMovie.value ? 0 : epNum,
+    existingDetails: props.details,
+    originalOnly: originalOnly.value,
+  });
+}
+
+function openEpisodeInPlayer(epNum: number): void {
   selectedEpisode.value = epNum;
   if (!item.value) return;
   emit('applied-to-studio');
   void catalogStore.openItemInStudio(item.value, {
-    season: selectedSeason.value,
-    episodeNum: epNum,
+    season: isMovie.value ? 0 : selectedSeason.value,
+    episodeNum: isMovie.value ? 0 : epNum,
     existingDetails: props.details,
     originalOnly: originalOnly.value,
   });
@@ -152,8 +230,8 @@ function loadVideoIntoMonitor(src: OnlineVideoSource): void {
   if (!item.value) return;
   emit('applied-to-studio');
   void catalogStore.openItemInStudio(item.value, {
-    season: selectedSeason.value,
-    episodeNum: selectedEpisode.value,
+    season: isMovie.value ? 0 : selectedSeason.value,
+    episodeNum: isMovie.value ? 0 : selectedEpisode.value,
     existingDetails: props.details,
     preferredVideo: src,
     knownSources: videos.value,
@@ -201,10 +279,11 @@ async function autoImportBestSubtitles(): Promise<void> {
       title_en: item.value.title_en,
       title_ru: item.value.title_ru,
       imdb_id: item.value.imdb_id,
+      type: item.value.type,
       mal_id: item.value.mal_id,
       anilibria_id: item.value.anilibria_id,
-      season: selectedSeason.value,
-      episode: selectedEpisode.value,
+      season: isMovie.value ? 0 : selectedSeason.value,
+      episode: isMovie.value ? 0 : selectedEpisode.value,
     });
     toastStore.success(
       `Загружено ${res.count} строк (${(res.primary_lang || 'sub').toUpperCase()}${res.secondary_lang ? ` + ${res.secondary_lang.toUpperCase()}` : ''})`
@@ -213,6 +292,59 @@ async function autoImportBestSubtitles(): Promise<void> {
     toastStore.error(err instanceof Error ? err.message : 'Лучшие субтитры не найдены');
   } finally {
     importingSub.value = false;
+  }
+}
+
+async function pullDetailsCharacters(): Promise<void> {
+  if (!item.value || charsPulling.value) return;
+  charsPulling.value = true;
+  try {
+    const { data, error } = await apiClient.GET('/api/catalog/characters/search', {
+      params: {
+        query: {
+          mal_id: item.value.mal_id || undefined,
+          anidb_id: item.value.anidb_id || undefined,
+          imdb_id: item.value.imdb_id || undefined,
+          season: isMovie.value ? 0 : selectedSeason.value,
+          episode: isMovie.value ? 0 : selectedEpisode.value,
+          type: item.value.type,
+          title: item.value.title_en || item.value.title_ru,
+        },
+      },
+    });
+    if (error || !data) {
+      toastStore.error('Не удалось подтянуть персонажей из онлайн-баз');
+      return;
+    }
+    const found = normalizeCharacterSearchResponse(data).characters;
+    if (found.length === 0) {
+      toastStore.info('Персонажи для этого тайтла не найдены');
+      return;
+    }
+    const existing = props.details?.characters || [];
+    const seen = new Set(existing.map((c) => c.name.trim().toLowerCase()));
+    const merged = [...existing];
+    let added = 0;
+    for (const g of found) {
+      const k = g.name.trim().toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      merged.push({
+        id: g.id,
+        name: g.name,
+        role: g.role || 'Supporting',
+        gender: g.gender || '',
+        aliases: g.aliases || [],
+        avatar: g.avatar || '',
+      });
+      added++;
+    }
+    if (catalogStore.details && catalogStore.details.item.id === item.value.id) {
+      catalogStore.details = { ...catalogStore.details, characters: merged };
+    }
+    toastStore.success(added > 0 ? `Подтянуто персонажей: ${added}` : 'Все доступные персонажи уже в списке');
+  } finally {
+    charsPulling.value = false;
   }
 }
 
@@ -231,20 +363,48 @@ async function importCharactersToCast(): Promise<void> {
       }))
     );
     toastStore.success(`Каст дополнен персонажами (${characters.value.length})`);
+    emit('go-to-casting');
   } catch (err) {
     toastStore.error(err instanceof Error ? err.message : 'Ошибка импорта персонажей');
   }
+}
+
+function goToCastingStep(): void {
+  if (!item.value) return;
+  emit('go-to-casting');
+  void catalogStore.openItemInStudio(item.value, {
+    season: isMovie.value ? 0 : selectedSeason.value,
+    episodeNum: isMovie.value ? 0 : selectedEpisode.value,
+    existingDetails: props.details,
+    originalOnly: originalOnly.value,
+  });
 }
 
 function applyFullEpisodeToProject(): void {
   if (!item.value) return;
   emit('applied-to-studio');
   void catalogStore.openItemInStudio(item.value, {
-    season: selectedSeason.value,
-    episodeNum: selectedEpisode.value,
+    season: isMovie.value ? 0 : selectedSeason.value,
+    episodeNum: isMovie.value ? 0 : selectedEpisode.value,
     existingDetails: props.details,
     originalOnly: originalOnly.value,
   });
+}
+
+function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string } {
+  if (src.is_original_audio) {
+    if (!src.subtitle_mode || src.subtitle_mode === 'none') {
+      return { label: 'Оригинал · Без субтитров', cls: 'bg-teal/15 text-teal' };
+    }
+    if (src.subtitle_mode === 'ru') {
+      return { label: 'Оригинал · Вшитые RU сабы', cls: 'bg-amber/15 text-amber' };
+    }
+    return { label: `Оригинал · Вшитые ${src.subtitle_mode.toUpperCase()} сабы`, cls: 'bg-cobalt/15 text-cobalt' };
+  }
+  if (src.has_russian_dub) {
+    return { label: 'RU Озвучка', cls: 'bg-rose/15 text-rose' };
+  }
+  return { label: src.audio_label || 'Поток', cls: 'bg-elevated text-ink-muted' };
 }
 </script>
 
@@ -252,14 +412,14 @@ function applyFullEpisodeToProject(): void {
   <section class="flex h-full min-h-0 flex-col overflow-hidden bg-canvas text-xs">
     <div v-if="props.loading" class="flex flex-1 items-center justify-center gap-2 text-ink-muted">
       <Loader2 class="h-5 w-5 animate-spin text-amber" />
-      <span>Обогащение данных (AniList · AniDB · AniLibria · Cinemeta)...</span>
+      <span>Загрузка серий, персонажей (AniList · AniDB · TVmaze · Wikidata) и потоков...</span>
     </div>
 
     <div v-else-if="!item" class="flex flex-1 flex-col items-center justify-center p-8 text-center text-ink-muted">
       <Tv class="mb-2 h-8 w-8 text-ink-subtle" />
-      <p class="font-display text-sm font-semibold text-ink">Выберите тайтл в списке слева</p>
+      <p class="font-display text-sm font-semibold text-ink">Шаг 1 · Выберите аниме, сериал или фильм слева</p>
       <p class="mt-1 max-w-md text-xs text-ink-muted">
-        Здесь доступны прямые HLS/MP4 потоки с 6 источников, автоматический подбор RU + EN субтитров и база ролей с полом.
+        После выбора серии автоматически подтянутся персонажи для распределения ролей, субтитры и чистый видеопоток в оригинальной озвучке без вшитых субтитров.
       </p>
     </div>
 
@@ -270,7 +430,9 @@ function applyFullEpisodeToProject(): void {
           <img
             v-if="item.poster"
             :src="proxiedImageUrl(item.poster)"
-            :alt="item.title_en"
+            :alt="item.title_ru || item.title_en"
+            loading="lazy"
+            decoding="async"
             class="h-32 w-22 shrink-0 rounded-lg border border-hairline object-cover shadow"
           />
 
@@ -286,15 +448,27 @@ function applyFullEpisodeToProject(): void {
                 </p>
               </div>
 
-              <button
-                type="button"
-                :disabled="applyingAll"
-                class="flex items-center gap-1.5 rounded bg-amber px-3.5 py-1.5 text-xs font-bold text-canvas hover:bg-amber/90 disabled:opacity-50"
-                @click="applyFullEpisodeToProject"
-              >
-                <Sparkles class="h-3.5 w-3.5" />
-                <span>{{ applyingAll ? 'Загрузка...' : `В студию · S${String(selectedSeason).padStart(2, '0')}E${String(selectedEpisode).padStart(2, '0')}` }}</span>
-              </button>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  :disabled="applyingAll"
+                  class="flex items-center gap-1.5 rounded bg-amber px-3.5 py-1.5 text-xs font-bold text-canvas hover:bg-amber/90 disabled:opacity-50"
+                  @click="goToCastingStep"
+                >
+                  <Users class="h-3.5 w-3.5" />
+                  <span>{{ applyingAll ? 'Загрузка...' : `Распределить роли · ${selectionTag}` }}</span>
+                  <ArrowRight class="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  :disabled="applyingAll"
+                  class="flex items-center gap-1 rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-xs font-medium text-ink hover:border-amber/60"
+                  @click="applyFullEpisodeToProject"
+                >
+                  <Play class="h-3.5 w-3.5 text-amber" />
+                  <span>Сразу в плеер</span>
+                </button>
+              </div>
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5 font-mono-tabular text-[10px] text-ink-muted">
@@ -316,10 +490,10 @@ function applyFullEpisodeToProject(): void {
           <div class="flex flex-wrap gap-1">
             <button
               v-for="t in [
-                { id: 'episodes', label: `Серии (${episodes.length})`, icon: Tv },
-                { id: 'videos', label: 'Видео (6 провайдеров)', icon: Film },
-                { id: 'subtitles', label: 'Субтитры RU/EN', icon: Subtitles },
+                ...(!isMovie ? [{ id: 'episodes', label: `Серии (${episodes.length})`, icon: Tv }] : []),
                 { id: 'characters', label: `Персонажи (${characters.length})`, icon: Users },
+                { id: 'videos', label: 'Видеопотоки', icon: Film },
+                { id: 'subtitles', label: 'Субтитры RU/EN', icon: Subtitles },
               ]"
               :key="t.id"
               type="button"
@@ -336,7 +510,7 @@ function applyFullEpisodeToProject(): void {
             </button>
           </div>
 
-          <div class="flex items-center gap-1.5 font-mono-tabular text-[11px]">
+          <div v-if="!isMovie" class="flex items-center gap-1.5 font-mono-tabular text-[11px]">
             <label class="flex items-center gap-1 text-ink-muted">
               <span>Сезон</span>
               <input
@@ -356,58 +530,99 @@ function applyFullEpisodeToProject(): void {
               />
             </label>
           </div>
+          <span v-else class="rounded bg-elevated px-2 py-0.5 text-[11px] font-medium text-teal">
+            Полнометражный фильм
+          </span>
         </div>
       </div>
 
       <!-- Tab content body -->
       <div class="min-h-0 flex-1 overflow-y-auto p-4">
         <!-- EPISODES TAB -->
-        <div v-if="tab === 'episodes'" class="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-          <div
-            v-for="ep in episodes"
-            :key="ep.number"
-            class="flex items-center justify-between gap-2 rounded-lg border p-2.5 transition-colors"
-            :class="
-              selectedEpisode === ep.number
-                ? 'border-amber bg-amber/10'
-                : 'border-hairline bg-surface hover:border-border-strong'
-            "
-          >
+        <div v-if="tab === 'episodes' && !isMovie" class="space-y-3">
+          <div v-if="seasons.length > 1" class="flex flex-wrap items-center gap-1.5">
             <button
+              v-for="s in seasons"
+              :key="s"
               type="button"
-              class="min-w-0 flex-1 text-left"
-              @click="selectEpisode(ep.number)"
+              class="rounded border px-2.5 py-1 font-mono-tabular text-[11px] font-semibold transition-colors"
+              :class="
+                selectedSeason === s
+                  ? 'border-amber bg-amber/20 text-amber'
+                  : 'border-hairline bg-surface text-ink-muted hover:text-ink'
+              "
+              @click="selectSeason(s)"
             >
-              <div class="flex items-center gap-1.5">
-                <span class="font-mono-tabular font-bold text-amber">E{{ String(ep.number).padStart(2, '0') }}</span>
-                <span class="truncate font-medium text-ink">{{ ep.title || `Серия ${ep.number}` }}</span>
-              </div>
-              <div class="mt-0.5 flex gap-2 text-[10px] text-ink-subtle">
-                <span v-if="ep.aired">{{ ep.aired }}</span>
-                <span v-if="ep.duration_sec">{{ Math.round(ep.duration_sec / 60) }} мин</span>
-              </div>
+              Сезон {{ s }}
             </button>
+          </div>
 
-            <button
-              v-if="ep.hls_url"
-              type="button"
-              title="Открыть HLS поток в мониторе"
-              class="flex shrink-0 items-center gap-1 rounded bg-teal/20 px-2 py-1 text-[10px] font-semibold text-teal hover:bg-teal/30"
-              @click="loadAniLibriaEpisodeDirect(ep.hls_url, ep.number)"
+          <div v-if="filteredEpisodes.length === 0" class="rounded-lg border border-dashed border-hairline p-6 text-center text-ink-muted">
+            В этом сезоне список серий не найден. Укажите номер серии вверху и нажмите «Распределить роли».
+          </div>
+
+          <div v-else class="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+            <div
+              v-for="ep in filteredEpisodes"
+              :key="`${ep.season || 1}-${ep.number}`"
+              class="flex items-center justify-between gap-2 rounded-lg border p-2.5 transition-colors"
+              :class="
+                selectedEpisode === ep.number
+                  ? 'border-amber bg-amber/10'
+                  : 'border-hairline bg-surface hover:border-border-strong'
+              "
             >
-              <Play class="h-3 w-3" />
-              <span>HLS</span>
-            </button>
+              <button
+                type="button"
+                class="min-w-0 flex-1 text-left"
+                @click="startEpisodeCasting(ep.number)"
+              >
+                <div class="flex items-center gap-1.5">
+                  <span class="font-mono-tabular font-bold text-amber">E{{ String(ep.number).padStart(2, '0') }}</span>
+                  <span class="truncate font-medium text-ink">{{ ep.title || `Серия ${ep.number}` }}</span>
+                </div>
+                <div class="mt-0.5 flex gap-2 text-[10px] text-ink-subtle">
+                  <span v-if="ep.aired">{{ ep.aired }}</span>
+                  <span v-if="ep.duration_sec">{{ Math.round(ep.duration_sec / 60) }} мин</span>
+                  <span class="text-amber/80">→ Роли</span>
+                </div>
+              </button>
+
+              <div class="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  title="Открыть серию сразу в плеере"
+                  aria-label="Открыть серию сразу в плеере"
+                  class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-amber/60 hover:text-amber"
+                  @click="openEpisodeInPlayer(ep.number)"
+                >
+                  <Play class="h-3 w-3" />
+                </button>
+                <button
+                  v-if="ep.hls_url"
+                  type="button"
+                  title="Открыть резервный HLS поток (RU озвучка) с anilibria.top"
+                  class="flex items-center gap-1 rounded bg-teal/20 px-2 py-1 text-[10px] font-semibold text-teal hover:bg-teal/30"
+                  @click="loadAniLibriaEpisodeDirect(ep.hls_url, ep.number)"
+                >
+                  <span>anilibria.top</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
-        <!-- VIDEOS TAB (6 PROVIDERS) -->
+        <!-- VIDEOS TAB -->
         <div v-else-if="tab === 'videos'" class="space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-2">
               <label class="flex cursor-pointer items-center gap-1.5 rounded border border-hairline bg-surface px-2.5 py-1 text-ink">
                 <input v-model="originalOnly" type="checkbox" class="accent-amber" @change="loadVideos" />
-                <span>Только оригинальная озвучка (JP/Orig)</span>
+                <span>Только оригинальная озвучка</span>
+              </label>
+              <label class="flex cursor-pointer items-center gap-1.5 rounded border border-hairline bg-surface px-2.5 py-1 text-ink">
+                <input v-model="onlyNoSubtitles" type="checkbox" class="accent-teal" />
+                <span>Только без вшитых субтитров</span>
               </label>
               <button
                 type="button"
@@ -423,43 +638,51 @@ function applyFullEpisodeToProject(): void {
               <span
                 v-for="st in videoStatuses"
                 :key="st.provider"
-                class="rounded border border-hairline bg-surface px-1.5 py-0.5 font-mono-tabular text-[9px] text-ink-muted"
+                class="rounded border px-1.5 py-0.5 font-mono-tabular text-[9px]"
+                :class="
+                  isPriorityVideoSource(st.provider) && st.count > 0
+                    ? 'border-teal/40 bg-teal/10 text-teal font-semibold'
+                    : 'border-hairline bg-surface text-ink-muted'
+                "
               >
-                {{ st.provider }}: {{ st.count }}
+                {{ formatVideoSourceSite(st.provider) }}: {{ st.count }}
               </span>
             </div>
           </div>
 
           <div v-if="videosLoading" class="flex items-center justify-center gap-2 py-10 text-ink-muted">
             <Loader2 class="h-4 w-4 animate-spin text-amber" />
-            <span>Поиск на AniSub.tv, Internet Archive, Kodik, OtakuJoy, AnimeJoy, Rutube...</span>
+            <span>Поиск на yummyanime.tv, old.yummyani.me, anisub.tv (оригинал без субтитров)...</span>
           </div>
-          <div v-else-if="videos.length === 0" class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted">
-            Потоки для серии {{ selectedEpisode }} не найдены.
+          <div v-else-if="filteredVideos.length === 0" class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted">
+            Потоки для {{ selectionTag }} по выбранным фильтрам не найдены.
           </div>
           <div v-else class="space-y-2">
             <div
-              v-for="src in videos"
+              v-for="src in filteredVideos"
               :key="src.id"
               class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-hairline bg-surface p-3 hover:border-amber/50"
             >
               <div class="min-w-0 flex-1 space-y-1">
                 <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber">
+                    Источник: {{ formatVideoSourceSite(src.provider, src.source_site, src.stream_url) }}
+                  </span>
+                  <span
+                    v-if="isPriorityVideoSource(src.provider, src.source_site)"
+                    class="rounded bg-teal/15 px-1.5 py-0.5 text-[10px] font-semibold text-teal"
+                  >
+                    Приоритет
+                  </span>
                   <span class="font-semibold text-ink">{{ src.source_label }}</span>
                   <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber">
                     {{ src.quality || src.stream_type.toUpperCase() }}
                   </span>
                   <span
-                    v-if="src.is_original_audio"
-                    class="rounded bg-teal/15 px-1.5 py-0.5 text-[10px] font-semibold text-teal"
+                    class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                    :class="streamBadgeMeta(src).cls"
                   >
-                    {{ src.audio_label || 'Оригинал' }}
-                  </span>
-                  <span
-                    v-else-if="src.has_russian_dub"
-                    class="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300"
-                  >
-                    RU Дубляж
+                    {{ streamBadgeMeta(src).label }}
                   </span>
                   <span v-if="src.codec" class="rounded bg-elevated px-1.5 py-0.5 text-[10px] text-ink-muted">
                     {{ src.codec }}
@@ -474,7 +697,7 @@ function applyFullEpisodeToProject(): void {
                 @click="loadVideoIntoMonitor(src)"
               >
                 <Play class="h-3.5 w-3.5" />
-                <span>В монитор</span>
+                <span>В плеер</span>
               </button>
             </div>
           </div>
@@ -519,7 +742,7 @@ function applyFullEpisodeToProject(): void {
             <span>Поиск на Anime365, AniSub.tv, OpenSubtitles, SubtitleCat...</span>
           </div>
           <div v-else-if="subtitles.length === 0" class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted">
-            Внешние субтитры для серии {{ selectedEpisode }} не найдены.
+            Внешние субтитры для {{ selectionTag }} не найдены.
           </div>
           <div v-else class="space-y-1.5">
             <div
@@ -565,20 +788,35 @@ function applyFullEpisodeToProject(): void {
 
         <!-- CHARACTERS TAB -->
         <div v-else-if="tab === 'characters'" class="space-y-3">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-ink-muted">Найдено персонажей с профилем пола и псевдонимами: {{ characters.length }}</span>
-            <button
-              type="button"
-              :disabled="characters.length === 0"
-              class="flex items-center gap-1.5 rounded bg-teal px-3 py-1.5 font-bold text-canvas hover:opacity-90 disabled:opacity-40"
-              @click="importCharactersToCast"
-            >
-              <CheckCircle2 class="h-3.5 w-3.5" />
-              <span>Импортировать всех в кастинг</span>
-            </button>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                :disabled="charsPulling"
+                class="flex items-center gap-1.5 rounded border border-hairline bg-elevated px-2.5 py-1.5 font-semibold text-ink hover:border-amber/60 disabled:opacity-50"
+                @click="pullDetailsCharacters"
+              >
+                <RefreshCw class="h-3.5 w-3.5 text-amber" :class="charsPulling ? 'animate-spin' : ''" />
+                <span>{{ charsPulling ? 'Поиск...' : 'Подтянуть из баз' }}</span>
+              </button>
+              <button
+                type="button"
+                :disabled="characters.length === 0"
+                class="flex items-center gap-1.5 rounded bg-teal px-3 py-1.5 font-bold text-canvas hover:opacity-90 disabled:opacity-40"
+                @click="importCharactersToCast"
+              >
+                <CheckCircle2 class="h-3.5 w-3.5" />
+                <span>Импортировать и перейти к ролям</span>
+              </button>
+            </div>
           </div>
 
-          <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div v-if="characters.length === 0" class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted">
+            Персонажи для этого тайтла пока не найдены в базах. Вы можете добавить роли вручную на шаге «Роли» или импортировать их из файла субтитров.
+          </div>
+
+          <div v-else class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             <div
               v-for="ch in characters"
               :key="ch.id"
@@ -588,6 +826,8 @@ function applyFullEpisodeToProject(): void {
                 v-if="ch.avatar"
                 :src="proxiedImageUrl(ch.avatar)"
                 :alt="ch.name"
+                loading="lazy"
+                decoding="async"
                 class="h-10 w-10 shrink-0 rounded object-cover"
               />
               <div class="min-w-0 flex-1">

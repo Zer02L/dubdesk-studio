@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -89,14 +90,18 @@ func (c *Cinemeta) Details(ctx context.Context, externalID string) (*catalog.Cat
 
 	var resp struct {
 		Meta struct {
-			ID          string `json:"id"`
-			Name        string `json:"name"`
-			Poster      string `json:"poster"`
-			Description string `json:"description"`
+			ID          string   `json:"id"`
+			Name        string   `json:"name"`
+			Poster      string   `json:"poster"`
+			Description string   `json:"description"`
+			Cast        []string `json:"cast"`
 			Videos      []struct {
-				Season  int    `json:"season"`
-				Episode int    `json:"episode"`
-				Title   string `json:"title"`
+				Season     int    `json:"season"`
+				Episode    int    `json:"episode"`
+				Name       string `json:"name"`
+				Title      string `json:"title"`
+				FirstAired string `json:"firstAired"`
+				Released   string `json:"released"`
 			} `json:"videos"`
 		} `json:"meta"`
 	}
@@ -104,13 +109,69 @@ func (c *Cinemeta) Details(ctx context.Context, externalID string) (*catalog.Cat
 	if err := doGetJSON(ctx, c.Client, endpoint, nil, &resp); err != nil {
 		return nil, err
 	}
+
 	eps := make([]catalog.CatalogEpisode, 0, len(resp.Meta.Videos))
-	for _, v := range resp.Meta.Videos {
-		eps = append(eps, catalog.CatalogEpisode{
-			Number: v.Episode,
-			Title:  fmt.Sprintf("S%02dE%02d · %s", v.Season, v.Episode, v.Title),
+	if cType != "movie" {
+		hasRegularSeason := false
+		for _, v := range resp.Meta.Videos {
+			if v.Season >= 1 && v.Episode >= 1 {
+				hasRegularSeason = true
+				break
+			}
+		}
+		for _, v := range resp.Meta.Videos {
+			if v.Episode <= 0 {
+				continue
+			}
+			if hasRegularSeason && v.Season == 0 {
+				continue
+			}
+			epTitle := strings.TrimSpace(v.Name)
+			if epTitle == "" {
+				epTitle = strings.TrimSpace(v.Title)
+			}
+			if epTitle == "" {
+				epTitle = fmt.Sprintf("Серия %d", v.Episode)
+			}
+			aired := strings.TrimSpace(v.FirstAired)
+			if aired == "" {
+				aired = strings.TrimSpace(v.Released)
+			}
+			if len(aired) > 10 {
+				aired = aired[:10]
+			}
+			season := v.Season
+			if season <= 0 {
+				season = 1
+			}
+			eps = append(eps, catalog.CatalogEpisode{
+				Season: season,
+				Number: v.Episode,
+				Title:  epTitle,
+				Aired:  aired,
+			})
+		}
+		sort.SliceStable(eps, func(i, j int) bool {
+			if eps[i].Season != eps[j].Season {
+				return eps[i].Season < eps[j].Season
+			}
+			return eps[i].Number < eps[j].Number
 		})
 	}
+
+	chars := make([]catalog.CatalogCharacter, 0, len(resp.Meta.Cast))
+	for i, actorName := range resp.Meta.Cast {
+		trimmed := strings.TrimSpace(actorName)
+		if trimmed == "" {
+			continue
+		}
+		chars = append(chars, catalog.CatalogCharacter{
+			ID:   fmt.Sprintf("cinemeta-cast-%d", i),
+			Name: trimmed,
+			Role: "Main",
+		})
+	}
+
 	return &catalog.CatalogDetails{
 		Item: catalog.CatalogItem{
 			ID:       fmt.Sprintf("cinemeta:%s:%s", cType, imdbID),
@@ -121,7 +182,7 @@ func (c *Cinemeta) Details(ctx context.Context, externalID string) (*catalog.Cat
 			Poster:   resp.Meta.Poster,
 			Synopsis: resp.Meta.Description,
 		},
-		Characters: []catalog.CatalogCharacter{},
+		Characters: chars,
 		Episodes:   eps,
 	}, nil
 }

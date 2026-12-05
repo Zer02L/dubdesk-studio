@@ -31,6 +31,7 @@ type EpisodeDTO struct {
 	EpisodeNum   int64  `json:"episode_num"`
 	EpisodeTitle string `json:"episode_title"`
 	PosterURL    string `json:"poster_url"`
+	MediaType    string `json:"media_type,omitempty"`
 }
 
 type MediaAssetDTO struct {

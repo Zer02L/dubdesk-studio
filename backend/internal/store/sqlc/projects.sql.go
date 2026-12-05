@@ -68,7 +68,7 @@ func (q *Queries) DeleteProject(ctx context.Context, id string) error {
 }
 
 const getEpisodeByProject = `-- name: GetEpisodeByProject :one
-SELECT id, project_id, mal_id, imdb_id, anilibria_id, season, episode_num, episode_title, poster_url, anidb_id FROM episodes WHERE project_id = ? LIMIT 1
+SELECT id, project_id, mal_id, imdb_id, anilibria_id, season, episode_num, episode_title, poster_url, anidb_id, media_type FROM episodes WHERE project_id = ? LIMIT 1
 `
 
 func (q *Queries) GetEpisodeByProject(ctx context.Context, projectID string) (Episode, error) {
@@ -85,6 +85,7 @@ func (q *Queries) GetEpisodeByProject(ctx context.Context, projectID string) (Ep
 		&i.EpisodeTitle,
 		&i.PosterUrl,
 		&i.AnidbID,
+		&i.MediaType,
 	)
 	return i, err
 }
@@ -194,8 +195,8 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 
 const upsertEpisode = `-- name: UpsertEpisode :one
 INSERT INTO episodes (
-    id, project_id, mal_id, imdb_id, anilibria_id, anidb_id, season, episode_num, episode_title, poster_url
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    id, project_id, mal_id, imdb_id, anilibria_id, anidb_id, season, episode_num, episode_title, poster_url, media_type
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(project_id) DO UPDATE SET
     mal_id = excluded.mal_id,
     imdb_id = excluded.imdb_id,
@@ -204,8 +205,9 @@ ON CONFLICT(project_id) DO UPDATE SET
     season = excluded.season,
     episode_num = excluded.episode_num,
     episode_title = excluded.episode_title,
-    poster_url = excluded.poster_url
-RETURNING id, project_id, mal_id, imdb_id, anilibria_id, season, episode_num, episode_title, poster_url, anidb_id
+    poster_url = excluded.poster_url,
+    media_type = excluded.media_type
+RETURNING id, project_id, mal_id, imdb_id, anilibria_id, season, episode_num, episode_title, poster_url, anidb_id, media_type
 `
 
 type UpsertEpisodeParams struct {
@@ -219,6 +221,7 @@ type UpsertEpisodeParams struct {
 	EpisodeNum   int64  `json:"episode_num"`
 	EpisodeTitle string `json:"episode_title"`
 	PosterUrl    string `json:"poster_url"`
+	MediaType    string `json:"media_type"`
 }
 
 func (q *Queries) UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (Episode, error) {
@@ -233,6 +236,7 @@ func (q *Queries) UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (E
 		arg.EpisodeNum,
 		arg.EpisodeTitle,
 		arg.PosterUrl,
+		arg.MediaType,
 	)
 	var i Episode
 	err := row.Scan(
@@ -246,6 +250,7 @@ func (q *Queries) UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (E
 		&i.EpisodeTitle,
 		&i.PosterUrl,
 		&i.AnidbID,
+		&i.MediaType,
 	)
 	return i, err
 }

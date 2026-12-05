@@ -101,6 +101,7 @@ func (s *Server) registerProjectRoutes() {
 				ProjectID:  id,
 				Season:     1,
 				EpisodeNum: 1,
+				MediaType:  "anime",
 			}); err != nil {
 				return err
 			}
@@ -180,6 +181,7 @@ func (s *Server) registerProjectRoutes() {
 				Season:       1,
 				EpisodeNum:   1,
 				EpisodeTitle: "Asteroid Blues",
+				MediaType:    "anime",
 			}); err != nil {
 				return err
 			}
@@ -251,6 +253,7 @@ func (s *Server) registerProjectRoutes() {
 			EpisodeNum   *int64  `json:"episode_num,omitempty"`
 			EpisodeTitle *string `json:"episode_title,omitempty"`
 			PosterURL    *string `json:"poster_url,omitempty"`
+			MediaType    *string `json:"media_type,omitempty"`
 		}
 	}
 	huma.Register(s.huma, huma.Operation{
@@ -299,7 +302,7 @@ func (s *Server) registerProjectRoutes() {
 
 		ep, epErr := s.deps.DB.ReadQ.GetEpisodeByProject(ctx, proj.ID)
 		if errors.Is(epErr, sql.ErrNoRows) {
-			ep = sqlc.Episode{ID: "ep-" + uuid.NewString()[:8], ProjectID: proj.ID, Season: 1, EpisodeNum: 1}
+			ep = sqlc.Episode{ID: "ep-" + uuid.NewString()[:8], ProjectID: proj.ID, Season: 1, EpisodeNum: 1, MediaType: "anime"}
 		}
 		if in.Body.MALID != nil {
 			ep.MalID = *in.Body.MALID
@@ -325,6 +328,16 @@ func (s *Server) registerProjectRoutes() {
 		if in.Body.PosterURL != nil {
 			ep.PosterUrl = *in.Body.PosterURL
 		}
+		if in.Body.MediaType != nil {
+			switch *in.Body.MediaType {
+			case "anime", "series", "movie":
+				ep.MediaType = *in.Body.MediaType
+			default:
+				ep.MediaType = "anime"
+			}
+		} else if ep.MediaType == "" {
+			ep.MediaType = "anime"
+		}
 		_, _ = s.deps.DB.WriteQ.UpsertEpisode(ctx, sqlc.UpsertEpisodeParams{
 			ID:           ep.ID,
 			ProjectID:    proj.ID,
@@ -336,6 +349,7 @@ func (s *Server) registerProjectRoutes() {
 			EpisodeNum:   ep.EpisodeNum,
 			EpisodeTitle: ep.EpisodeTitle,
 			PosterUrl:    ep.PosterUrl,
+			MediaType:    ep.MediaType,
 		})
 
 		_ = s.deps.ProjectFS.WriteManifest(updatedProj.FolderName, store.ProjectManifest{

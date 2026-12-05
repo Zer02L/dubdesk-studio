@@ -23,6 +23,49 @@ export const SUBTITLE_FONTS = [
   { id: 'JetBrains Mono', label: 'JetBrains Mono (Технический)' },
 ] as const;
 
+export function normalizeSubtitleFontFamily(raw?: string): string {
+  const s = (raw || '').toLowerCase();
+  for (const f of SUBTITLE_FONTS) {
+    if (s.includes(f.id.toLowerCase())) {
+      return f.id;
+    }
+  }
+  return 'Manrope';
+}
+
+export function normalizeSubtitleBgMode(raw?: string): 'none' | 'per-line' | 'box' {
+  switch ((raw || '').toLowerCase()) {
+    case 'per-line':
+    case 'pill':
+      return 'per-line';
+    case 'box':
+    case 'bar':
+      return 'box';
+    default:
+      return 'none';
+  }
+}
+
+export function normalizeSubtitleBottomOffset(raw?: number): number {
+  if (raw == null || Number.isNaN(raw)) return 8;
+  if (raw > 40) {
+    return Math.min(35, Math.max(2, Math.round(raw * 0.25)));
+  }
+  return Math.min(35, Math.max(2, Math.round(raw)));
+}
+
+export function hexToRgba(hex: string, opacity: number): string {
+  const clean = (hex || '').replace('#', '').trim();
+  const full = clean.length === 3
+    ? clean.split('').map((c) => c + c).join('')
+    : clean.padEnd(6, '0').slice(0, 6);
+  const r = Number.parseInt(full.slice(0, 2), 16) || 0;
+  const g = Number.parseInt(full.slice(2, 4), 16) || 0;
+  const b = Number.parseInt(full.slice(4, 6), 16) || 0;
+  const a = Math.max(0, Math.min(1, opacity));
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
 export const GENDER_META: Record<string, { label: string; short: string; cls: string }> = {
   male: {
     label: 'Мужской голос',
@@ -110,4 +153,39 @@ export function formatDurationShort(sec: number): string {
   const rem = s % 60;
   if (m === 0) return `${rem}с`;
   return `${m}м ${rem}с`;
+}
+
+export const VIDEO_PROVIDER_SITE_MAP: Record<string, string> = {
+  yummyanime_tv: 'yummyanime.tv',
+  kodik_yummy: 'old.yummyani.me',
+  anisubtv: 'anisub.tv',
+  internet_archive: 'archive.org',
+  otakujoy: 'otakujoy.fun',
+  animejoy: 'animejoy.ru',
+  rutube: 'rutube.ru',
+  anilibria: 'anilibria.top',
+};
+
+export const PRIORITY_VIDEO_PROVIDERS = new Set(['yummyanime_tv', 'kodik_yummy', 'anisubtv']);
+
+export function formatVideoSourceSite(provider?: string, sourceSite?: string, fallbackUrl?: string): string {
+  const explicit = (sourceSite || '').trim();
+  if (explicit) return explicit;
+  const prov = (provider || '').trim();
+  if (prov && VIDEO_PROVIDER_SITE_MAP[prov]) return VIDEO_PROVIDER_SITE_MAP[prov];
+  if (fallbackUrl) {
+    try {
+      const host = new URL(fallbackUrl).hostname.replace(/^www\./, '');
+      if (host) return host;
+    } catch {
+      // Ignore relative or invalid URLs
+    }
+  }
+  return prov;
+}
+
+export function isPriorityVideoSource(provider?: string, sourceSite?: string): boolean {
+  if (provider && PRIORITY_VIDEO_PROVIDERS.has(provider)) return true;
+  const site = (sourceSite || '').toLowerCase();
+  return site === 'yummyanime.tv' || site === 'old.yummyani.me' || site === 'anisub.tv';
 }

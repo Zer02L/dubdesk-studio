@@ -14,6 +14,7 @@ import {
   Maximize2,
   MonitorPlay,
   Radio,
+  SlidersHorizontal,
   Sparkles,
   Upload,
 } from '@lucide/vue';
@@ -21,6 +22,7 @@ import { apiClient, normalizeVideosResponse, type OnlineVideoSource } from '../.
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
 import { useTransportStore } from '../../stores/transport';
+import { formatVideoSourceSite, isPriorityVideoSource } from '../../utils/studioConstants';
 
 export type EditorLayoutPreset = 'montage' | 'balanced' | 'watch';
 
@@ -52,6 +54,7 @@ const emit = defineEmits<{
   (e: 'trigger-syncplay-local'): void;
   (e: 'toggle-mpv'): void;
   (e: 'select-audio-stream', idx: number): void;
+  (e: 'open-subtitle-styler'): void;
 }>();
 
 const projectStore = useProjectStore();
@@ -61,11 +64,48 @@ const toastStore = useToastStore();
 const onlineMenuOpen = ref(false);
 const loadingOnline = ref(false);
 const originalOnly = ref(true);
+const withoutSubsOnly = ref(false);
 const onlineSources = ref<OnlineVideoSource[]>([]);
 const menuRootEl = ref<HTMLElement | null>(null);
-const displayedSources = computed(() =>
+const rawSources = computed(() =>
   onlineSources.value.length > 0 ? onlineSources.value : projectStore.catalogVideoSources
 );
+const displayedSources = computed(() => {
+  if (!withoutSubsOnly.value) return rawSources.value;
+  return rawSources.value.filter(
+    (src) => !src.has_subtitles && (!src.subtitle_mode || src.subtitle_mode === 'none')
+  );
+});
+const activeOnlineSource = computed(() =>
+  rawSources.value.find((src) => src.stream_url === projectStore.activeVideoUrl) || null
+);
+
+const videoSourceSite = computed(() => {
+  if (projectStore.activeVideoKind === 'syncplay') return 'Syncplay';
+  if (projectStore.activeVideoSourceSite) return projectStore.activeVideoSourceSite;
+  if (activeOnlineSource.value) {
+    return formatVideoSourceSite(
+      activeOnlineSource.value.provider,
+      activeOnlineSource.value.source_site,
+      activeOnlineSource.value.stream_url
+    );
+  }
+  if (projectStore.activeVideoUrl) {
+    return formatVideoSourceSite(undefined, undefined, projectStore.activeVideoUrl) || 'Видеофайл';
+  }
+  return '';
+});
+
+function streamCleanBadge(src: OnlineVideoSource): { label: string; cls: string } {
+  if (src.is_original_audio && (!src.subtitle_mode || src.subtitle_mode === 'none') && !src.has_subtitles) {
+    return { label: 'Оригинал без сабов', cls: 'border-ready/40 bg-ready/15 text-ready' };
+  }
+  if (src.is_original_audio) {
+    const lang = src.subtitle_mode && src.subtitle_mode !== 'none' ? ` (${src.subtitle_mode.toUpperCase()})` : '';
+    return { label: `Вшитые сабы${lang}`, cls: 'border-amber/40 bg-amber/15 text-amber' };
+  }
+  return { label: 'Озвучка', cls: 'border-hairline bg-canvas text-ink-muted' };
+}
 
 watch(
   () => [
@@ -99,6 +139,10 @@ async function fetchOnlineVideos(): Promise<void> {
   loadingOnline.value = true;
   try {
     const ep = snap.episode;
+    const mediaType =
+      ep?.media_type || (ep?.mal_id || ep?.anilibria_id ? 'anime' : ep?.imdb_id ? 'series' : 'anime');
+    const season = mediaType === 'movie' ? 0 : ep?.season || 1;
+    const episode = mediaType === 'movie' ? 0 : ep?.episode_num || 1;
     const { data } = await apiClient.GET('/api/catalog/videos', {
       params: {
         query: {
@@ -108,9 +152,9 @@ async function fetchOnlineVideos(): Promise<void> {
           imdb_id: ep?.imdb_id,
           mal_id: ep?.mal_id,
           anilibria_id: ep?.anilibria_id,
-          season: ep?.season || 1,
-          episode: ep?.episode_num || 1,
-          type: 'anime',
+          season,
+          episode,
+          type: mediaType,
           original_only: originalOnly.value,
         },
       },
@@ -133,15 +177,17 @@ function toggleOnlineMenu(): void {
 }
 
 function chooseOnlineSource(src: OnlineVideoSource): void {
+  const site = formatVideoSourceSite(src.provider, src.source_site, src.stream_url);
   void projectStore.persistOnlineVideoSource(
     src.stream_url,
     src.stream_type === 'hls' ? 'hls' : 'mp4',
-    `${src.source_label} · ${src.quality || src.stream_type.toUpperCase()}`,
+    `${site || src.source_label} · ${src.quality || src.stream_type.toUpperCase()}`,
     src.proxy_required,
-    src.duration_sec ? src.duration_sec * 1000 : undefined
+    src.duration_sec ? src.duration_sec * 1000 : undefined,
+    site
   );
   onlineMenuOpen.value = false;
-  toastStore.success(`Загружен поток: ${src.source_label}`);
+  toastStore.success(`Загружен поток: ${site || src.source_label}`);
 }
 
 function handleDocClick(e: MouseEvent): void {
@@ -155,13 +201,32 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
 </script>
 
 <template>
-  <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-[#111318] px-3 py-1.5 text-xs">
+  <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-canvas px-3 py-1.5 text-xs">
     <!-- Left: source status & picker -->
     <div class="flex min-w-0 items-center gap-2">
-      <div class="flex items-center gap-1.5 rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] text-ink">
+      <div
+        :title="sourceBadge"
+        class="flex items-center gap-1.5 rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] text-ink"
+      >
         <Film class="h-3.5 w-3.5 shrink-0 text-amber" />
         <span class="max-w-[200px] truncate">{{ sourceBadge }}</span>
       </div>
+
+      <span
+        v-if="videoSourceSite"
+        :title="`Видео взято с источника: ${videoSourceSite}`"
+        class="shrink-0 rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber"
+      >
+        Источник: {{ videoSourceSite }}
+      </span>
+
+      <span
+        v-if="activeOnlineSource"
+        class="hidden rounded border px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold sm:inline-block"
+        :class="streamCleanBadge(activeOnlineSource).cls"
+      >
+        {{ streamCleanBadge(activeOnlineSource).label }}
+      </span>
 
       <span
         v-if="syncStatusNote"
@@ -206,7 +271,15 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
               <Sparkles class="h-3.5 w-3.5 text-amber" />
               Источники серии
             </span>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center justify-end gap-2">
+              <label class="flex cursor-pointer items-center gap-1 text-[11px] text-ink-muted">
+                <input
+                  v-model="withoutSubsOnly"
+                  type="checkbox"
+                  class="accent-ready"
+                />
+                <span>Без вшитых сабов</span>
+              </label>
               <label class="flex cursor-pointer items-center gap-1 text-[11px] text-ink-muted">
                 <input
                   v-model="originalOnly"
@@ -228,10 +301,10 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
 
           <div v-if="loadingOnline" class="flex items-center justify-center gap-2 py-6 text-xs text-ink-muted">
             <Loader2 class="h-4 w-4 animate-spin text-amber" />
-            <span>Поиск на AniSub, IA, Kodik, Joy, Rutube...</span>
+            <span>Поиск на yummyanime.tv, old.yummyani.me, anisub.tv...</span>
           </div>
           <div v-else-if="displayedSources.length === 0" class="py-5 text-center text-xs text-ink-muted">
-            Потоки не найдены. Попробуйте снять фильтр «Только оригинал» или вставьте URL вручную.
+            Потоки не найдены. Попробуйте снять фильтр «Без вшитых сабов» / «Только оригинал» или вставьте URL вручную.
           </div>
           <div v-else class="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
             <button
@@ -246,13 +319,31 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
               "
               @click="chooseOnlineSource(src)"
             >
-              <div class="flex items-center justify-between gap-2">
-                <span class="truncate text-[11px] font-semibold text-ink">{{ src.source_label }}</span>
-                <span class="shrink-0 rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber">
-                  {{ src.quality || src.stream_type.toUpperCase() }}
-                </span>
+              <div class="flex flex-wrap items-center justify-between gap-1.5">
+                <div class="flex min-w-0 items-center gap-1">
+                  <span class="shrink-0 rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-amber">
+                    Источник: {{ formatVideoSourceSite(src.provider, src.source_site, src.stream_url) }}
+                  </span>
+                  <span
+                    v-if="isPriorityVideoSource(src.provider, src.source_site)"
+                    class="shrink-0 rounded bg-teal/15 px-1 py-0.5 text-[9px] font-semibold text-teal"
+                  >
+                    Приоритет
+                  </span>
+                </div>
+                <div class="flex shrink-0 items-center gap-1">
+                  <span
+                    class="rounded border px-1.5 py-0.5 font-mono-tabular text-[9px] font-semibold"
+                    :class="streamCleanBadge(src).cls"
+                  >
+                    {{ streamCleanBadge(src).label }}
+                  </span>
+                  <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber">
+                    {{ src.quality || src.stream_type.toUpperCase() }}
+                  </span>
+                </div>
               </div>
-              <p class="mt-0.5 line-clamp-2 text-[11px] text-ink-muted">{{ src.title }}</p>
+              <p class="mt-1 line-clamp-2 text-[11px] text-ink-muted">{{ src.title }}</p>
             </button>
           </div>
         </div>
@@ -304,6 +395,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
       <button
         type="button"
         :title="transport.showSubtitles ? 'Скрыть субтитры (S)' : 'Показать субтитры (S)'"
+        :aria-label="transport.showSubtitles ? 'Скрыть субтитры' : 'Показать субтитры'"
         class="rounded border px-1.5 py-1 transition-colors"
         :class="transport.showSubtitles ? 'border-amber/50 bg-amber/15 text-amber' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
         @click="transport.showSubtitles = !transport.showSubtitles"
@@ -313,8 +405,21 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
       </button>
 
       <button
+        v-if="!compactRoomMode"
+        type="button"
+        title="Настроить шрифт, цвет и фон субтитров"
+        aria-label="Настроить субтитры"
+        class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted transition-colors hover:border-amber/50 hover:text-ink"
+        @click="emit('open-subtitle-styler')"
+      >
+        <SlidersHorizontal class="h-3.5 w-3.5 text-amber" />
+        <span class="hidden xl:inline">Настроить титры</span>
+      </button>
+
+      <button
         type="button"
         title="Ритмо-лента (Rythmo-Band)"
+        aria-label="Ритмо-лента"
         class="rounded border px-1.5 py-1 transition-colors"
         :class="transport.showRythmo ? 'border-teal/60 bg-teal/15 text-teal' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
         @click="transport.showRythmo = !transport.showRythmo"
@@ -327,6 +432,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
         <button
           type="button"
           title="Монтаж (скрипт + монитор + инспектор + таймлайн)"
+          aria-label="Режим Монтаж"
           class="px-1.5 py-1 text-[10px] transition-colors"
           :class="layoutPreset === 'montage' ? 'bg-amber text-canvas font-bold' : 'text-ink-muted hover:text-ink'"
           @click="emit('update:layoutPreset', 'montage')"
@@ -336,6 +442,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
         <button
           type="button"
           title="Большой монитор + компактный таймлайн"
+          aria-label="Режим Баланс"
           class="px-1.5 py-1 text-[10px] transition-colors"
           :class="layoutPreset === 'balanced' ? 'bg-amber text-canvas font-bold' : 'text-ink-muted hover:text-ink'"
           @click="emit('update:layoutPreset', 'balanced')"
@@ -345,6 +452,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
         <button
           type="button"
           title="Кинорежим (только монитор)"
+          aria-label="Режим Кино"
           class="px-1.5 py-1 text-[10px] transition-colors"
           :class="layoutPreset === 'watch' ? 'bg-amber text-canvas font-bold' : 'text-ink-muted hover:text-ink'"
           @click="emit('update:layoutPreset', 'watch')"

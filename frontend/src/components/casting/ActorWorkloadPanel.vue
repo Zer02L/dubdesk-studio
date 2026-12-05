@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { AlertTriangle, Plus, Trash2, Users } from '@lucide/vue';
 import { apiClient } from '../../api/client';
 import { useProjectStore } from '../../stores/project';
@@ -16,9 +16,15 @@ const toastStore = useToastStore();
 const actorName = ref('');
 const actorVoice = ref('Тенор · универсальный');
 const actorGender = ref('male');
-const showAddActor = ref(false);
-
 const actors = computed(() => projectStore.snapshot?.actors || []);
+const showAddActor = ref(actors.value.length === 0);
+
+watch(
+  () => actors.value.length,
+  (len) => {
+    if (len === 0) showAddActor.value = true;
+  }
+);
 const workloadsByActor = computed(() => {
   const m = new Map<string, NonNullable<typeof projectStore.workload>['workloads'][number]>();
   for (const w of projectStore.workload?.workloads || []) {
@@ -50,7 +56,7 @@ async function createActor(): Promise<void> {
   });
   actorName.value = '';
   showAddActor.value = false;
-  await projectStore.openProject(projectStore.projectId);
+  await projectStore.refreshProjectSnapshot();
   toastStore.success(`Актёр «${name}» добавлен`);
 }
 
@@ -60,7 +66,7 @@ async function setActorGender(actorId: string, gender: string): Promise<void> {
     params: { path: { actorId } },
     body: { gender },
   });
-  await projectStore.openProject(projectStore.projectId);
+  await projectStore.refreshProjectSnapshot();
 }
 
 async function updateLatency(actorId: string, latencyMs: number): Promise<void> {
@@ -69,7 +75,7 @@ async function updateLatency(actorId: string, latencyMs: number): Promise<void> 
     params: { path: { actorId } },
     body: { device_latency_ms: Math.round(latencyMs) },
   });
-  await projectStore.openProject(projectStore.projectId);
+  await projectStore.refreshProjectSnapshot();
 }
 
 async function deleteActor(actorId: string): Promise<void> {
@@ -77,7 +83,7 @@ async function deleteActor(actorId: string): Promise<void> {
   await apiClient.DELETE('/api/actors/{actorId}', {
     params: { path: { actorId } },
   });
-  await projectStore.openProject(projectStore.projectId);
+  await projectStore.refreshProjectSnapshot();
 }
 </script>
 
@@ -185,6 +191,7 @@ async function deleteActor(actorId: string): Promise<void> {
           <button
             type="button"
             title="Удалить актёра"
+            :aria-label="`Удалить актёра ${act.name}`"
             class="rounded border border-hairline bg-canvas p-1 text-ink-subtle hover:border-record/50 hover:text-record"
             @click="deleteActor(act.id)"
           >
@@ -207,7 +214,7 @@ async function deleteActor(actorId: string): Promise<void> {
 
             <div class="h-1.5 w-full overflow-hidden rounded-full bg-canvas">
               <div
-                class="h-full rounded-full transition-all"
+                class="h-full rounded-full transition-[width] duration-150"
                 :style="{
                   width: `${Math.min(100, Math.round((workloadsByActor.get(act.id)!.cue_count / maxCues) * 100))}%`,
                   backgroundColor: act.color_hex || '#F59E0B',

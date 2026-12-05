@@ -7,14 +7,10 @@ import EpisodeDetailsPane from './catalog/EpisodeDetailsPane.vue';
 
 const emit = defineEmits<{
   (e: 'applied-to-studio'): void;
+  (e: 'go-to-casting'): void;
 }>();
 
 const catalogStore = useCatalogStore();
-
-function selectAndOpenInStudio(item: CatalogItem): void {
-  emit('applied-to-studio');
-  void catalogStore.openItemInStudio(item);
-}
 
 function inspectItem(item: CatalogItem): void {
   void catalogStore.inspectItem(item);
@@ -38,7 +34,6 @@ onMounted(() => {
         :statuses="catalogStore.statuses"
         :selected-id="catalogStore.selectedId"
         @search="catalogStore.runSearch()"
-        @select="selectAndOpenInStudio"
         @inspect="inspectItem"
       />
     </div>
@@ -46,6 +41,7 @@ onMounted(() => {
       <EpisodeDetailsPane
         :details="catalogStore.details"
         :loading="catalogStore.detailsLoading"
+        @go-to-casting="emit('go-to-casting')"
         @applied-to-studio="emit('applied-to-studio')"
       />
     </div>

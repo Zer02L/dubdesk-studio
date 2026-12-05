@@ -47,12 +47,13 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 		titleEn = strings.TrimSpace(q.Title)
 	}
 	titleRu := strings.TrimSpace(q.TitleRu)
-	titleRomaji := ""
-	titleJa := ""
+	titleRomaji := strings.TrimSpace(q.TitleRomaji)
+	titleJa := strings.TrimSpace(q.TitleJa)
 	season := max(1, q.Season)
 	episode := max(1, q.Episode)
-	isAnime := q.Type == "anime" || q.MALID > 0 || q.AniLibriaID > 0 || titleEn != "" || titleRu != ""
 	isMovie := q.Type == "movie"
+	isSeries := q.Type == "series"
+	isAnime := q.Type == "anime" || q.MALID > 0 || q.AniLibriaID > 0 || (!isMovie && !isSeries && q.IMDbID == "")
 
 	cleanEn := strings.Join(strings.Fields(reTitleCleanPunct.ReplaceAllString(titleEn, " ")), " ")
 	shortEn := cleanEn
@@ -80,16 +81,18 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 	}
 
 	type providerRun struct {
-		name  string
-		fn    func(pctx context.Context) []RankedVideoCandidate
+		name    string
+		timeout time.Duration
+		fn      func(pctx context.Context) []RankedVideoCandidate
 	}
 
 	runs := make([]providerRun, 0, 8)
 
 	// 0. AniLibria direct HLS (reference RU dub + clean HLS streams)
-	if !q.OriginalOnly && (q.AniLibriaID > 0 || titleRu != "" || titleEn != "") {
+	if !q.OriginalOnly && isAnime && (q.AniLibriaID > 0 || titleRu != "" || titleEn != "") {
 		runs = append(runs, providerRun{
-			name: "anilibria",
+			name:    "anilibria",
+			timeout: 6 * time.Second,
 			fn: func(pctx context.Context) []RankedVideoCandidate {
 				var rel *AniLibriaRelease
 				if q.AniLibriaID > 0 {
@@ -129,7 +132,8 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 							ID:              fmt.Sprintf("anilibria-%d-e%d", rel.ID, epNum),
 							Title:           fmt.Sprintf("Озвучка RU (AniLibria %s HLS) · %s · %s", qual, rel.Name.Main, epTitle),
 							Provider:        "anilibria",
-							SourceLabel:     "AniLibria (RU Озвучка · Референс)",
+							SourceSite:      "anilibria.top",
+							SourceLabel:     "anilibria.top (AniLibria · RU озвучка)",
 							StreamURL:       streamURL,
 							StreamType:      "hls",
 							Quality:         qual,
@@ -153,9 +157,10 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 	}
 
 	// 1. AniSub.tv — Clean RAW H.264 / HLS + synced VTT
-	if isAnime || isMovie {
+	if isAnime {
 		runs = append(runs, providerRun{
-			name: "anisubtv",
+			name:    "anisubtv",
+			timeout: 9 * time.Second,
 			fn: func(pctx context.Context) []RankedVideoCandidate {
 				res := SearchAnisubTvEpisode(pctx, v.Client, titleEn, titleRomaji, titleRu, titleJa, season, episode, isAnime, isMovie)
 				if res == nil {
@@ -180,12 +185,13 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 					codec = "HLS"
 				}
 				return []RankedVideoCandidate{{
-					Rank: 6,
+					Rank: 8,
 					Source: catalog.OnlineVideoSource{
 						ID:              fmt.Sprintf("anisubtv-%s-e%d", res.Slug, episode),
-						Title:           fmt.Sprintf("Без субтитров (AniSub.tv) · Оригинал JP (%s %s) · %s%s", res.Quality, strings.ToUpper(res.Kind), res.Title, epSuffix),
+						Title:           fmt.Sprintf("Без субтитров (anisub.tv) · Оригинал JP (%s %s) · %s%s", res.Quality, strings.ToUpper(res.Kind), res.Title, epSuffix),
 						Provider:        "anisubtv",
-						SourceLabel:     "AniSub.tv (Оригинал JP, без субт.)",
+						SourceSite:      "anisub.tv",
+						SourceLabel:     "anisub.tv (Оригинал JP, без субт.)",
 						StreamURL:       res.VideoURL,
 						StreamType:      res.Kind,
 						Quality:         res.Quality,
@@ -198,7 +204,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 						Codec:           codec,
 						ExactMatch:      true,
 						IsOriginalAudio: true,
-						HasSubtitles:    subURL != "",
+						HasSubtitles:    false,
 						ProxyRequired:   true,
 					},
 				}}
@@ -209,15 +215,16 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 	// 2. Internet Archive
 	if len(coreTerms) > 0 || len([]rune(cleanJa)) >= 2 {
 		runs = append(runs, providerRun{
-			name: "internet_archive",
+			name:    "internet_archive",
+			timeout: 6 * time.Second,
 			fn: func(pctx context.Context) []RankedVideoCandidate {
-				return SearchInternetArchiveEpisodes(pctx, v.Client, v.FFprobePath, coreTerms, cleanJa, season, episode, isAnime)
+				return SearchInternetArchiveEpisodes(pctx, v.Client, v.FFprobePath, coreTerms, cleanJa, season, episode, isAnime, isMovie)
 			},
 		})
 	}
 
 	// 3 & 4. OtakuJoy & AnimeJoy
-	if isAnime && (titleRu != "" || titleEn != "") {
+	if isAnime && (titleRu != "" || titleEn != "" || titleRomaji != "") {
 		for _, site := range []struct {
 			key  string
 			host string
@@ -228,7 +235,8 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 		} {
 			s := site
 			runs = append(runs, providerRun{
-				name: s.key,
+				name:    s.key,
+				timeout: 6 * time.Second,
 				fn: func(pctx context.Context) []RankedVideoCandidate {
 					list := SearchJoySiteEpisodes(pctx, v.Client, s.host, s.name, titleEn, titleRomaji, titleRu, season, episode, isAnime)
 					out := make([]RankedVideoCandidate, 0, len(list))
@@ -247,7 +255,8 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 								ID:              item.ID,
 								Title:           fmt.Sprintf("RU субтитры · Оригинал JP (%s) · %s", fmtBadge, item.PlayerLabel),
 								Provider:        s.key,
-								SourceLabel:     fmt.Sprintf("%s (Оригинал JP + RU субт.)", s.name),
+								SourceSite:      s.host,
+								SourceLabel:     fmt.Sprintf("%s (Оригинал JP + RU субт.)", s.host),
 								StreamURL:       item.URL,
 								StreamType:      item.Kind,
 								Quality:         item.Quality,
@@ -260,7 +269,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 								ExactMatch:      true,
 								IsOriginalAudio: true,
 								HasSubtitles:    true,
-								ProxyRequired:   item.Kind == "mp4",
+								ProxyRequired:   true,
 							},
 						})
 					}
@@ -271,31 +280,34 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 	}
 
 	// 5. Old YummyAnime (Kodik)
-	if isAnime && (titleEn != "" || titleRu != "") {
+	if (isAnime || isMovie) && (titleEn != "" || titleRu != "" || titleRomaji != "") {
 		runs = append(runs, providerRun{
-			name: "kodik_yummy",
+			name:    "kodik_yummy",
+			timeout: 9 * time.Second,
 			fn: func(pctx context.Context) []RankedVideoCandidate {
-				list := SearchYummyKodikEpisodes(pctx, v.Client, titleEn, titleRomaji, titleRu, q.MALID, season, episode, isAnime)
-				return yummyListToCandidates("kodik_yummy", "Old YummyAnime (Kodik HLS)", "old.yummyani.me", list)
+				list := SearchYummyKodikEpisodes(pctx, v.Client, titleEn, titleRomaji, titleRu, q.MALID, season, episode, isAnime, isMovie)
+				return yummyListToCandidates("kodik_yummy", "old.yummyani.me", list)
 			},
 		})
 	}
 
 	// 6. YummyAnime.tv (Kodik)
-	if (isAnime || isMovie) && (titleRu != "" || titleEn != "") {
+	if (isAnime || isMovie) && (titleRu != "" || titleEn != "" || titleRomaji != "") {
 		runs = append(runs, providerRun{
-			name: "yummyanime_tv",
+			name:    "yummyanime_tv",
+			timeout: 9 * time.Second,
 			fn: func(pctx context.Context) []RankedVideoCandidate {
 				list := SearchYummyAnimeTVEpisodes(pctx, v.Client, titleEn, titleRomaji, titleRu, season, episode, isAnime, isMovie)
-				return yummyListToCandidates("yummyanime_tv", "YummyAnime.tv (Kodik HLS)", "yummyanime.tv", list)
+				return yummyListToCandidates("yummyanime_tv", "yummyanime.tv", list)
 			},
 		})
 	}
 
 	// 7. Rutube HLS
-	if titleRu != "" || titleEn != "" {
+	if !isMovie && (titleRu != "" || titleEn != "") {
 		runs = append(runs, providerRun{
-			name: "rutube",
+			name:    "rutube",
+			timeout: 6 * time.Second,
 			fn: func(pctx context.Context) []RankedVideoCandidate {
 				list := SearchRutubeOriginalSubbedEpisodes(pctx, v.Client, titleRu, titleEn, season, episode, isAnime)
 				out := make([]RankedVideoCandidate, 0, len(list))
@@ -306,7 +318,8 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 							ID:              "rutube-" + rt.ID,
 							Title:           fmt.Sprintf("%s · Оригинал JP (HLS) · %s", rt.LabelTag, rt.Title),
 							Provider:        "rutube",
-							SourceLabel:     "Rutube HLS (Оригинал)",
+							SourceSite:      "rutube.ru",
+							SourceLabel:     "rutube.ru (Rutube HLS)",
 							StreamURL:       rt.M3U8URL,
 							StreamType:      "hls",
 							Quality:         "HD",
@@ -319,6 +332,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 							ExactMatch:      true,
 							IsOriginalAudio: true,
 							HasSubtitles:    rt.SubtitleMode != "none",
+							ProxyRequired:   true,
 							DurationSec:     rt.DurationSec,
 						},
 					})
@@ -336,7 +350,11 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 		go func(idx int, pr providerRun) {
 			defer wg.Done()
 			started := time.Now()
-			pctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+			timeout := pr.timeout
+			if timeout <= 0 {
+				timeout = 7 * time.Second
+			}
+			pctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			list := pr.fn(pctx)
 			perProvider[idx] = list
@@ -357,12 +375,14 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 	return DedupeAndSortVideoSources(all), statuses, nil
 }
 
-func yummyListToCandidates(providerKey, sourceLabel, domainTag string, list []YummyKodikEpisodeResult) []RankedVideoCandidate {
+func yummyListToCandidates(providerKey, domainTag string, list []YummyKodikEpisodeResult) []RankedVideoCandidate {
 	out := make([]RankedVideoCandidate, 0, len(list))
 	for _, item := range list {
 		tag := "RU субтитры"
+		sourceLabel := fmt.Sprintf("%s (Kodik · Оригинал + субт.)", domainTag)
 		if item.SubtitleMode == "none" {
 			tag = "Без субтитров (Оригинал)"
+			sourceLabel = fmt.Sprintf("%s (Оригинал, без субт.)", domainTag)
 		}
 		out = append(out, RankedVideoCandidate{
 			Rank: item.TierRank,
@@ -370,6 +390,7 @@ func yummyListToCandidates(providerKey, sourceLabel, domainTag string, list []Yu
 				ID:              item.ID,
 				Title:           fmt.Sprintf("%s · Оригинал JP (%s HLS) · %s · %s", tag, item.Quality, domainTag, item.DubLabel),
 				Provider:        providerKey,
+				SourceSite:      domainTag,
 				SourceLabel:     sourceLabel,
 				StreamURL:       item.URL,
 				StreamType:      "hls",
@@ -383,6 +404,7 @@ func yummyListToCandidates(providerKey, sourceLabel, domainTag string, list []Yu
 				ExactMatch:      true,
 				IsOriginalAudio: true,
 				HasSubtitles:    item.SubtitleMode != "none",
+				ProxyRequired:   true,
 			},
 		})
 	}

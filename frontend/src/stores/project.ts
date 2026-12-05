@@ -15,9 +15,11 @@ import {
   type ProjectDTO,
   type ProjectSnapshotDTO,
   type SubtitleStyle,
+  type SubtitleStyleRecordDTO,
   type WorkloadReport,
 } from '../api/client';
 import { decodePeaksBinary, type PeakFile } from '../audio/peaks';
+import { formatVideoSourceSite } from '../utils/studioConstants';
 
 export const useProjectStore = defineStore('project', () => {
   const projectsList = ref<ProjectDTO[]>([]);
@@ -32,6 +34,7 @@ export const useProjectStore = defineStore('project', () => {
   const activeVideoUrl = ref<string>('');
   const activeVideoKind = ref<'hls' | 'mp4' | 'syncplay' | ''>('');
   const activeVideoLabel = ref<string>('');
+  const activeVideoSourceSite = ref<string>('');
   const activeVideoProxyRequired = ref<boolean>(false);
   const localSyncplayFileName = ref('');
   const localSyncplayFingerprint = ref('');
@@ -40,6 +43,7 @@ export const useProjectStore = defineStore('project', () => {
   const catalogLoadingStatus = ref('');
   const catalogVideoSources = ref<OnlineVideoSource[]>([]);
   const catalogVideoCursor = ref(0);
+  const previewSubtitleStyle = ref<SubtitleStyle | null>(null);
 
   const projectId = computed(() => snapshot.value?.project.id || '');
   const durationSec = computed(() => {
@@ -47,17 +51,48 @@ export const useProjectStore = defineStore('project', () => {
     return Math.max(10, (snapshot.value?.project.duration_ms || 75000) / 1000);
   });
   const activeSubtitleStyle = computed<SubtitleStyle | null>(() => {
+    if (previewSubtitleStyle.value) return previewSubtitleStyle.value;
     const styles = snapshot.value?.subtitle_styles || [];
     const active = styles.find((s) => s.is_active) || styles[0];
     return active?.style || null;
   });
+
+  function setPreviewSubtitleStyle(style: SubtitleStyle | null): void {
+    previewSubtitleStyle.value = style ? { ...style } : null;
+  }
+
+  function updateSubtitleStyleLocal(updated: SubtitleStyleRecordDTO): void {
+    if (!snapshot.value) return;
+    snapshot.value = {
+      ...snapshot.value,
+      subtitle_styles: snapshot.value.subtitle_styles.map((s) =>
+        s.id === updated.id ? updated : s
+      ),
+    };
+  }
+
+  function activateSubtitleStyleLocal(styleId: string): void {
+    if (!snapshot.value) return;
+    previewSubtitleStyle.value = null;
+    snapshot.value = {
+      ...snapshot.value,
+      subtitle_styles: snapshot.value.subtitle_styles.map((s) => ({
+        ...s,
+        is_active: s.id === styleId,
+      })),
+    };
+  }
 
   async function fetchProjectsList(): Promise<void> {
     const { data } = await apiClient.GET('/api/projects');
     projectsList.value = data?.projects || [];
   }
 
-  async function openProject(id: string): Promise<void> {
+  async function openProject(id: string, opts?: { preserveVideo?: boolean }): Promise<void> {
+    const isSameProject = snapshot.value?.project.id === id;
+    if (!isSameProject) {
+      previewSubtitleStyle.value = null;
+    }
     loading.value = true;
     error.value = '';
     try {
@@ -71,12 +106,19 @@ export const useProjectStore = defineStore('project', () => {
       applySnapshot(normalizeSnapshot(data));
       await refreshWorkload();
       void loadAllPeaks();
-      resolveDefaultVideoSource();
+      if (!isSameProject || (!opts?.preserveVideo && !activeVideoUrl.value)) {
+        resolveDefaultVideoSource();
+      }
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Ошибка загрузки';
     } finally {
       loading.value = false;
     }
+  }
+
+  async function refreshProjectSnapshot(): Promise<void> {
+    if (!projectId.value) return;
+    await openProject(projectId.value, { preserveVideo: true });
   }
 
   async function ensureInitialProject(): Promise<void> {
@@ -141,6 +183,8 @@ export const useProjectStore = defineStore('project', () => {
         workload.value = null;
         activeVideoUrl.value = '';
         activeVideoKind.value = '';
+        activeVideoLabel.value = '';
+        activeVideoSourceSite.value = '';
         mediaDurationSec.value = 0;
         selectedCueId.value = null;
       }
@@ -218,12 +262,13 @@ export const useProjectStore = defineStore('project', () => {
     const assets = snapshot.value.media_assets || [];
     const latest = assets.find((a) => a.kind === 'online_stream' || a.kind === 'original_video');
     if (latest?.kind === 'online_stream') {
-      let parsed: { kind?: string; label?: string; proxy_required?: boolean } = {};
+      let parsed: { kind?: string; label?: string; source_site?: string; proxy_required?: boolean } = {};
       if (latest.codec_info_json) {
         try {
           parsed = JSON.parse(latest.codec_info_json) as {
             kind?: string;
             label?: string;
+            source_site?: string;
             proxy_required?: boolean;
           };
         } catch {
@@ -238,6 +283,7 @@ export const useProjectStore = defineStore('project', () => {
             ? 'hls'
             : 'mp4';
       activeVideoLabel.value = parsed.label || 'Онлайн-поток';
+      activeVideoSourceSite.value = formatVideoSourceSite(undefined, parsed.source_site, latest.rel_path);
       activeVideoProxyRequired.value = Boolean(parsed.proxy_required);
       return;
     }
@@ -246,12 +292,14 @@ export const useProjectStore = defineStore('project', () => {
       activeVideoUrl.value = `/api/projects/${encodeURIComponent(snapshot.value.project.id)}/media/assets/${encodeURIComponent(latest.id)}/stream`;
       activeVideoKind.value = 'mp4';
       activeVideoLabel.value = latest.rel_path.split('/').pop() || 'Локальное видео';
+      activeVideoSourceSite.value = 'Локальный файл';
       activeVideoProxyRequired.value = false;
       return;
     }
     activeVideoUrl.value = '';
     activeVideoKind.value = '';
     activeVideoLabel.value = '';
+    activeVideoSourceSite.value = '';
     activeVideoProxyRequired.value = false;
   }
 
@@ -259,7 +307,8 @@ export const useProjectStore = defineStore('project', () => {
     url: string,
     kind: 'hls' | 'mp4' | 'syncplay' | '' = '',
     label = '',
-    proxyRequired = false
+    proxyRequired = false,
+    sourceSite = ''
   ): void {
     mediaDurationSec.value = 0;
     activeVideoUrl.value = url;
@@ -271,6 +320,13 @@ export const useProjectStore = defineStore('project', () => {
       activeVideoKind.value = url.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
     }
     activeVideoLabel.value = label;
+    if (!url) {
+      activeVideoSourceSite.value = '';
+    } else if (kind === 'syncplay') {
+      activeVideoSourceSite.value = sourceSite || 'Syncplay';
+    } else {
+      activeVideoSourceSite.value = formatVideoSourceSite(undefined, sourceSite, url);
+    }
     activeVideoProxyRequired.value = proxyRequired;
   }
 
@@ -279,9 +335,10 @@ export const useProjectStore = defineStore('project', () => {
     kind: 'hls' | 'mp4' | 'syncplay' | '' = '',
     label = '',
     proxyRequired = false,
-    durationMs?: number
+    durationMs?: number,
+    sourceSite = ''
   ): Promise<void> {
-    setOnlineVideoSource(url, kind, label, proxyRequired);
+    setOnlineVideoSource(url, kind, label, proxyRequired, sourceSite);
     const pid = projectId.value;
     if (!pid || !url || (!url.startsWith('https://') && !url.startsWith('http://'))) {
       return;
@@ -297,6 +354,7 @@ export const useProjectStore = defineStore('project', () => {
           url,
           kind: resolvedKind,
           label: label || undefined,
+          source_site: activeVideoSourceSite.value || undefined,
           proxy_required: proxyRequired,
           duration_ms: durationMs && durationMs > 0 ? Math.round(durationMs) : undefined,
         },
@@ -322,12 +380,14 @@ export const useProjectStore = defineStore('project', () => {
       const cand = catalogVideoSources.value[i];
       if (cand?.stream_url && cand.stream_url !== activeVideoUrl.value) {
         catalogVideoCursor.value = i;
+        const site = formatVideoSourceSite(cand.provider, cand.source_site, cand.stream_url);
         void persistOnlineVideoSource(
           cand.stream_url,
           cand.stream_type === 'hls' ? 'hls' : 'mp4',
-          `${cand.source_label} (${cand.quality || cand.stream_type.toUpperCase()})`,
+          `${site || cand.source_label} (${cand.quality || cand.stream_type.toUpperCase()})`,
           cand.proxy_required,
-          cand.duration_sec ? cand.duration_sec * 1000 : undefined
+          cand.duration_sec ? cand.duration_sec * 1000 : undefined,
+          site
         );
         return cand;
       }
@@ -383,6 +443,7 @@ export const useProjectStore = defineStore('project', () => {
     episode_num?: number;
     episode_title?: string;
     poster_url?: string;
+    media_type?: 'anime' | 'series' | 'movie';
   }): Promise<void> {
     if (!projectId.value) return;
     const { data } = await apiClient.PATCH('/api/projects/{id}', {
@@ -405,12 +466,13 @@ export const useProjectStore = defineStore('project', () => {
       note?: string;
       avatar_url?: string;
       aliases?: string[];
-    }>
+    }>,
+    replace = false
   ): Promise<CharacterDTO[]> {
     if (!projectId.value || characters.length === 0) return [];
     const { data, error: apiErr } = await apiClient.POST('/api/projects/{id}/characters/batch', {
       params: { path: { id: projectId.value } },
-      body: { characters },
+      body: { characters, replace },
     });
     if (apiErr || !data) {
       throw new Error('Не удалось импортировать персонажей');
@@ -547,6 +609,7 @@ export const useProjectStore = defineStore('project', () => {
     title_en?: string;
     title_ru?: string;
     imdb_id?: string;
+    type?: string;
     mal_id?: number;
     anilibria_id?: number;
     season?: number;
@@ -606,6 +669,7 @@ export const useProjectStore = defineStore('project', () => {
     activeVideoUrl,
     activeVideoKind,
     activeVideoLabel,
+    activeVideoSourceSite,
     activeVideoProxyRequired,
     localSyncplayFileName,
     localSyncplayFingerprint,
@@ -619,6 +683,7 @@ export const useProjectStore = defineStore('project', () => {
     activeSubtitleStyle,
     fetchProjectsList,
     openProject,
+    refreshProjectSnapshot,
     ensureInitialProject,
     createDemoProject,
     createNewProject,
@@ -632,6 +697,9 @@ export const useProjectStore = defineStore('project', () => {
     setCatalogVideoSources,
     tryNextCatalogVideoFallback,
     startHlsStream,
+    setPreviewSubtitleStyle,
+    updateSubtitleStyleLocal,
+    activateSubtitleStyleLocal,
     updateCue,
     updateTrack,
     updateProjectMeta,

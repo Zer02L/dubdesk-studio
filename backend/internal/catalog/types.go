@@ -15,6 +15,7 @@ type SubtitleQuery struct {
 	TitleEn        string `json:"title_en,omitempty"`
 	TitleRu        string `json:"title_ru,omitempty"`
 	IMDbID         string `json:"imdb_id,omitempty"`
+	Type           string `json:"type,omitempty"`
 	MALID          int64  `json:"mal_id,omitempty"`
 	AniLibriaID    int64  `json:"anilibria_id,omitempty"`
 	Season         int    `json:"season,omitempty"`
@@ -55,6 +56,7 @@ type CatalogCharacter struct {
 
 // CatalogEpisode describes an episode plus optional direct HLS/MP4 stream info.
 type CatalogEpisode struct {
+	Season      int    `json:"season,omitempty"`
 	Number      int    `json:"number"`
 	Title       string `json:"title"`
 	Aired       string `json:"aired,omitempty"`
@@ -98,6 +100,10 @@ type CharacterSearchQuery struct {
 	Query   string `json:"query,omitempty"`
 	MALID   int64  `json:"mal_id,omitempty"`
 	AniDBID int64  `json:"anidb_id,omitempty"`
+	IMDbID  string `json:"imdb_id,omitempty"`
+	Season  int    `json:"season,omitempty"`
+	Episode int    `json:"episode,omitempty"`
+	Type    string `json:"type,omitempty"`
 	Title   string `json:"title,omitempty"`
 	Source  string `json:"source,omitempty"`
 }
@@ -131,6 +137,8 @@ type VideoQuery struct {
 	Title        string `json:"title,omitempty"`
 	TitleEn      string `json:"title_en,omitempty"`
 	TitleRu      string `json:"title_ru,omitempty"`
+	TitleRomaji  string `json:"title_romaji,omitempty"`
+	TitleJa      string `json:"title_ja,omitempty"`
 	IMDbID       string `json:"imdb_id,omitempty"`
 	Type         string `json:"type,omitempty"`
 	MALID        int64  `json:"mal_id,omitempty"`
@@ -145,6 +153,7 @@ type OnlineVideoSource struct {
 	ID              string   `json:"id"`
 	Title           string   `json:"title"`
 	Provider        string   `json:"provider"`
+	SourceSite      string   `json:"source_site,omitempty"`
 	SourceLabel     string   `json:"source_label"`
 	StreamURL       string   `json:"stream_url"`
 	StreamType      string   `json:"stream_type"` // "hls" | "mp4" | "youtube"

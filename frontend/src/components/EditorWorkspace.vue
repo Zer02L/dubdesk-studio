@@ -22,14 +22,30 @@ const projectStore = useProjectStore();
 const transport = useTransportStore();
 
 const layoutPreset = ref<EditorLayoutPreset>('montage');
-const inspectorTab = ref<InspectorTab>('cue');
+const inspectorTab = ref<InspectorTab>('style');
 const compactDrawer = ref<'script' | 'inspector' | null>(null);
+const subtitleDrawerOpen = ref(false);
 
 const inspectorTabs: Array<{ id: InspectorTab; label: string }> = [
   { id: 'style', label: 'Субтитры' },
   { id: 'roles', label: 'Роли' },
   { id: 'cue', label: 'Реплика' },
 ];
+
+function openSubtitleStyler(): void {
+  inspectorTab.value = 'style';
+  if (layoutPreset.value === 'montage') {
+    compactDrawer.value = 'inspector';
+  } else {
+    subtitleDrawerOpen.value = true;
+  }
+}
+
+watch(layoutPreset, (val) => {
+  if (val === 'montage') {
+    subtitleDrawerOpen.value = false;
+  }
+});
 
 // Switch compact drawer / inspector nicely when a cue is selected from timeline or script
 watch(
@@ -59,7 +75,7 @@ watch(
         <!-- Narrow viewport quick drawers -->
         <div
           v-if="layoutPreset === 'montage'"
-          class="flex items-center justify-between gap-2 border-b border-hairline bg-[#111318] px-3 py-1 text-[11px] lg:hidden"
+          class="flex items-center justify-between gap-2 border-b border-hairline bg-canvas px-3 py-1 text-[11px] lg:hidden"
         >
           <button
             type="button"
@@ -82,6 +98,7 @@ watch(
         <VideoMonitor
           v-model:layout-preset="layoutPreset"
           @open-video-url="emit('open-video-url')"
+          @open-subtitle-styler="openSubtitleStyler"
         />
       </section>
 
@@ -90,7 +107,7 @@ watch(
         v-if="layoutPreset === 'montage'"
         class="hidden min-h-0 w-[328px] shrink-0 flex-col border-l border-hairline bg-surface lg:flex xl:w-[356px]"
       >
-        <div class="grid shrink-0 grid-cols-3 border-b border-hairline bg-[#111318]">
+        <div class="grid shrink-0 grid-cols-3 border-b border-hairline bg-canvas">
           <button
             v-for="tb in inspectorTabs"
             :key="tb.id"
@@ -130,7 +147,12 @@ watch(
             <span class="font-display font-bold text-ink">
               {{ compactDrawer === 'script' ? 'Сценарий' : 'Инспектор' }}
             </span>
-            <button type="button" class="rounded p-1 text-ink-muted hover:text-ink" @click="compactDrawer = null">
+            <button
+              type="button"
+              aria-label="Закрыть панель"
+              class="rounded p-1 text-ink-muted hover:text-ink"
+              @click="compactDrawer = null"
+            >
               <X class="h-4 w-4" />
             </button>
           </div>
@@ -138,7 +160,7 @@ watch(
           <div class="min-h-0 flex-1 overflow-hidden">
             <CueScriptPanel v-if="compactDrawer === 'script'" />
             <div v-else class="flex h-full flex-col">
-              <div class="grid shrink-0 grid-cols-3 border-b border-hairline bg-[#111318]">
+              <div class="grid shrink-0 grid-cols-3 border-b border-hairline bg-canvas">
                 <button
                   v-for="tb in inspectorTabs"
                   :key="tb.id"
@@ -158,6 +180,33 @@ watch(
                 <CueInspector v-else />
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subtitle Styler Slide-over Drawer (in balanced / watch presets) -->
+      <div
+        v-if="layoutPreset !== 'montage' && subtitleDrawerOpen"
+        class="absolute inset-0 z-40 flex justify-end bg-black/60"
+        @click="subtitleDrawerOpen = false"
+      >
+        <div
+          class="flex h-full w-full max-w-[360px] flex-col border-l border-border-strong bg-surface shadow-2xl"
+          @click.stop
+        >
+          <div class="flex shrink-0 items-center justify-between border-b border-hairline px-3.5 py-2 text-xs">
+            <span class="font-display font-bold text-ink">Настройка субтитров</span>
+            <button
+              type="button"
+              aria-label="Закрыть настройку субтитров"
+              class="rounded p-1 text-ink-muted hover:text-ink"
+              @click="subtitleDrawerOpen = false"
+            >
+              <X class="h-4 w-4" />
+            </button>
+          </div>
+          <div class="min-h-0 flex-1 overflow-hidden">
+            <SubtitleStylerPanel />
           </div>
         </div>
       </div>

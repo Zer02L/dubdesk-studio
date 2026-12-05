@@ -29,6 +29,7 @@ func (s *Server) registerMediaRoutes() {
 			URL           string `json:"url" minLength:"1"`
 			Kind          string `json:"kind,omitempty"` // "hls" | "mp4"
 			Label         string `json:"label,omitempty"`
+			SourceSite    string `json:"source_site,omitempty"`
 			ProxyRequired bool   `json:"proxy_required,omitempty"`
 			DurationMs    int64  `json:"duration_ms,omitempty"`
 		}
@@ -51,6 +52,7 @@ func (s *Server) registerMediaRoutes() {
 			"url":            in.Body.URL,
 			"kind":           in.Body.Kind,
 			"label":          in.Body.Label,
+			"source_site":    in.Body.SourceSite,
 			"proxy_required": in.Body.ProxyRequired,
 		})
 		durMs := in.Body.DurationMs

@@ -147,7 +147,7 @@ func FetchAnime365Subtitles(ctx context.Context, client *http.Client, baseURL st
 }
 
 // FetchSubtitleCatFallback searches subtitlecat.com for fallback RU/EN SRT subtitles.
-func FetchSubtitleCatFallback(ctx context.Context, client *http.Client, title string, season, episode int) []rankedSubTrack {
+func FetchSubtitleCatFallback(ctx context.Context, client *http.Client, title string, season, episode int, isMovie bool) []rankedSubTrack {
 	clean := strings.Join(strings.Fields(reTitleCleanPunct.ReplaceAllString(title, " ")), " ")
 	if len([]rune(clean)) < 3 {
 		return nil
@@ -155,6 +155,9 @@ func FetchSubtitleCatFallback(ctx context.Context, client *http.Client, title st
 	sPad := fmt.Sprintf("%02d", season)
 	ePad := fmt.Sprintf("%02d", episode)
 	queries := []string{fmt.Sprintf("%s S%sE%s", clean, sPad, ePad), fmt.Sprintf("%s %s", clean, ePad)}
+	if isMovie {
+		queries = []string{clean}
+	}
 
 	seExactRe := regexp.MustCompile(fmt.Sprintf(`(?i)\bs0?%de0?%d(?:$|[^\d])`, season, episode))
 	epTokenRe := regexp.MustCompile(fmt.Sprintf(`(?i)(?:^|[\s._\-\[])(?:e|ep\.?\s*)?0?%d(?:[\s._\-\]]|$)`, episode))
@@ -179,6 +182,16 @@ func FetchSubtitleCatFallback(ctx context.Context, client *http.Client, title st
 			}
 			lower := strings.ToLower(text)
 			if reSubBatchBlock.MatchString(lower) {
+				continue
+			}
+			if isMovie {
+				if catalog.ComputeTitleSimilarity(clean, text) >= 0.45 {
+					seenHref[href] = struct{}{}
+					matches = append(matches, pageMatch{href: href, text: text})
+					if len(matches) >= 2 {
+						break
+					}
+				}
 				continue
 			}
 			cleanedLower := reTechTokens.ReplaceAllString(reYearTag.ReplaceAllString(lower, " "), " ")
@@ -278,10 +291,10 @@ func fetchOpenSubtitlesRest(
 		if dlURL == "" {
 			continue
 		}
-		if row.SeriesEpisode > 0 && row.SeriesEpisode != episode {
+		if (episode > 0 && row.SeriesEpisode > 0 && row.SeriesEpisode != episode) || (episode == 0 && row.SeriesEpisode > 0) {
 			continue
 		}
-		if row.SeriesSeason > 0 && row.SeriesSeason != season {
+		if (season > 0 && row.SeriesSeason > 0 && row.SeriesSeason != season) || (season == 0 && row.SeriesSeason > 0) {
 			continue
 		}
 		if strictTitle && cleanTitle != "" {
@@ -321,7 +334,7 @@ func fetchOpenSubtitlesRest(
 		if reRuFansubGroup.MatchString(filename) {
 			qScore += 24
 		}
-		if exactEpRe.MatchString(filename) {
+		if exactEpRe != nil && exactEpRe.MatchString(filename) {
 			qScore += 14
 		}
 		qScore += min(45, int(math.Round(math.Log10(float64(row.SubDownloadsCnt+1))*16)))

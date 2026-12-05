@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ActorDTO, CharacterDTO, CueDTO, SubtitleStyle } from '../../api/client';
+import {
+  hexToRgba,
+  normalizeSubtitleBgMode,
+  normalizeSubtitleBottomOffset,
+  normalizeSubtitleFontFamily,
+} from '../../utils/studioConstants';
 
 const props = defineProps<{
   cue: CueDTO | null;
@@ -29,23 +35,29 @@ const alignClass = computed(() => {
 });
 
 const containerBottom = computed(() => {
-  const off = props.styleSpec?.bottomOffset ?? 32;
-  return `${Math.max(8, Math.min(180, Math.round(off * 0.45)))}px`;
+  const pct = normalizeSubtitleBottomOffset(props.styleSpec?.bottomOffset);
+  return `${pct}%`;
 });
 
-const textStyle = computed(() => {
+const bgMode = computed(() => normalizeSubtitleBgMode(props.styleSpec?.bgMode));
+
+const baseTypography = computed(() => {
   const st = props.styleSpec;
-  const fontSizePx = Math.max(13, Math.min(34, Math.round((st?.fontSize ?? 42) * 0.44)));
+  const fontFamilyName = normalizeSubtitleFontFamily(st?.fontFamily);
+  const fontSizePx = Math.max(12, Math.min(44, Math.round((st?.fontSize ?? 28) * 0.56)));
   const primaryColor =
     st?.textColorFromActor && actorColor.value ? actorColor.value : st?.textColor || '#FFFFFF';
   const outlineColor = st?.outlineColor || '#000000';
   const outlineW =
-    st?.outlineEnabled !== false ? Math.max(0, Math.min(4, (st?.outlineWidth ?? 2.5) * 0.7)) : 0;
-  const shadowColor =
+    st?.outlineEnabled !== false ? Math.max(0, Math.min(4.5, (st?.outlineWidth ?? 2.2) * 0.72)) : 0;
+  const shadowColorRaw =
     st?.shadowColorFromActor && actorColor.value ? actorColor.value : st?.shadowColor || '#000000';
-  const shadowOffY = st?.shadowEnabled !== false ? Math.max(0, Math.min(6, st?.shadowOffsetY ?? 2)) : 0;
-  const bgOpacity = Math.max(0, Math.min(1, st?.bgOpacity ?? 0.55));
-  const bgEnabled = st ? st.bgMode !== 'none' : true;
+  const shadowOpacity = st?.shadowOpacity ?? 0.9;
+  const shadowColor = hexToRgba(shadowColorRaw, shadowOpacity);
+  const shadowEnabled = st?.shadowEnabled !== false;
+  const shadowOffX = shadowEnabled ? st?.shadowOffsetX ?? 0 : 0;
+  const shadowOffY = shadowEnabled ? st?.shadowOffsetY ?? 2 : 0;
+  const shadowBlur = shadowEnabled ? (st?.shadowBlur ?? 4) * 1.1 : 0;
 
   const shadows: string[] = [];
   if (outlineW > 0) {
@@ -62,37 +74,62 @@ const textStyle = computed(() => {
       `${no} ${o} 0 ${outlineColor}`
     );
   }
-  if (shadowOffY > 0) {
-    shadows.push(`0 ${shadowOffY.toFixed(1)}px ${((st?.shadowBlur ?? 3) * 1.1).toFixed(1)}px ${shadowColor}`);
+  if (shadowEnabled && (shadowOffY !== 0 || shadowOffX !== 0 || shadowBlur > 0)) {
+    shadows.push(`${shadowOffX.toFixed(1)}px ${shadowOffY.toFixed(1)}px ${shadowBlur.toFixed(1)}px ${shadowColor}`);
   }
 
   return {
-    fontFamily: `'${st?.fontFamily || 'Manrope'}', system-ui, sans-serif`,
+    fontFamily: `'${fontFamilyName}', system-ui, sans-serif`,
     fontSize: `${fontSizePx}px`,
     fontWeight: String(st?.fontWeight || 600),
     letterSpacing: `${st?.letterSpacing ?? 0}px`,
-    lineHeight: String(st?.lineHeight ?? 1.25),
-    maxWidth: `${st?.maxWidthPercent ?? 88}%`,
+    lineHeight: String(st?.lineHeight ?? 1.3),
+    maxWidth: `${st?.maxWidthPercent ?? 84}%`,
     color: primaryColor,
     textShadow: shadows.join(', '),
-    backgroundColor: bgEnabled ? `rgba(10, 12, 16, ${bgOpacity})` : 'transparent',
-    borderRadius: `${st?.bgRadius ?? 6}px`,
-    padding: `${st?.bgPaddingY ?? 6}px ${st?.bgPaddingX ?? 14}px`,
   };
 });
+
+const boxStyle = computed(() => {
+  const st = props.styleSpec;
+  const base = baseTypography.value;
+  if (bgMode.value !== 'box') {
+    return base;
+  }
+  const bg = hexToRgba(st?.bgColor || '#0B0D12', st?.bgOpacity ?? 0.72);
+  const blur = Math.max(0, Math.min(16, st?.bgBlur ?? 2));
+  return {
+    ...base,
+    backgroundColor: bg,
+    borderRadius: `${st?.bgRadius ?? 6}px`,
+    padding: `${st?.bgPaddingY ?? 6}px ${st?.bgPaddingX ?? 14}px`,
+    backdropFilter: blur > 0 ? `blur(${blur}px)` : undefined,
+  };
+});
+
+const perLineBgStyle = computed(() => {
+  const st = props.styleSpec;
+  if (bgMode.value !== 'per-line') return undefined;
+  const bg = hexToRgba(st?.bgColor || '#090B0E', st?.bgOpacity ?? 0.78);
+  return {
+    backgroundColor: bg,
+    borderRadius: `${st?.bgRadius ?? 4}px`,
+    padding: `${Math.max(2, Math.round((st?.bgPaddingY ?? 4) * 0.5))}px ${st?.bgPaddingX ?? 10}px`,
+    boxDecorationBreak: 'clone' as const,
+  };
+});
+
+const primaryLines = computed(() => (props.cue?.text || '').split('\n'));
 </script>
 
 <template>
   <div
     v-if="visible && cue"
-    class="pointer-events-none absolute inset-x-0 z-20 flex px-6"
+    class="pointer-events-none absolute inset-x-0 z-20 flex px-6 transition-opacity duration-100"
     :class="alignClass"
     :style="{ bottom: containerBottom }"
   >
-    <div
-      class="backdrop-blur-[2px] transition-all duration-100"
-      :style="textStyle"
-    >
+    <div :style="boxStyle">
       <div
         v-if="character && styleSpec?.showSpeakerName !== false"
         class="mb-0.5 flex items-center gap-1.5 text-[11px] font-bold tracking-wide"
@@ -109,12 +146,20 @@ const textStyle = computed(() => {
         </span>
         <span v-if="actor" class="text-[10px] font-medium text-amber-300/90">({{ actor.name }})</span>
       </div>
-      <div class="whitespace-pre-line">{{ cue.text }}</div>
+
+      <div v-if="bgMode === 'per-line'" class="space-y-1">
+        <div v-for="(line, idx) in primaryLines" :key="idx">
+          <span class="inline" :style="perLineBgStyle">{{ line }}</span>
+        </div>
+      </div>
+      <div v-else class="whitespace-pre-line">{{ cue.text }}</div>
+
       <div
         v-if="showSecondary !== false && styleSpec?.showSecondaryLang !== false && cue.secondary_text"
-        class="mt-0.5 text-[0.78em] font-normal text-zinc-200/85"
+        class="mt-1 text-[0.78em] font-normal text-ink/90"
       >
-        {{ cue.secondary_text }}
+        <span v-if="bgMode === 'per-line'" class="inline" :style="perLineBgStyle">{{ cue.secondary_text }}</span>
+        <span v-else class="whitespace-pre-line">{{ cue.secondary_text }}</span>
       </div>
     </div>
   </div>

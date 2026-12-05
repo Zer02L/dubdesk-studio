@@ -39,3 +39,6 @@ RETURNING *;
 
 -- name: DeleteCharacter :exec
 DELETE FROM characters WHERE id = ?;
+
+-- name: DeleteCharactersByProject :exec
+DELETE FROM characters WHERE project_id = ?;

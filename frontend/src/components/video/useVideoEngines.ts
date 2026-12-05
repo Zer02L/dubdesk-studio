@@ -88,13 +88,17 @@ export function useVideoEngines(opts: UseVideoEnginesOptions) {
           hlsInstance.attachMedia(v);
           hlsInstance.on(Hls.Events.ERROR, (_ev, data) => {
             if (!data.fatal) return;
+            if (!projectStore.activeVideoProxyRequired && projectStore.activeVideoUrl.startsWith('https://')) {
+              projectStore.activeVideoProxyRequired = true;
+              return;
+            }
             const next = projectStore.tryNextCatalogVideoFallback();
             if (next) {
               toastStore.info(`Переключение на резервный поток: ${next.source_label}`);
               return;
             }
-            if (url.startsWith('https://')) {
-              toastStore.error('Ошибка HLS-потока. Проверьте другой источник или включите прокси.');
+            if (url.startsWith('https://') || url.startsWith('/api/proxy/media')) {
+              toastStore.error('Ошибка HLS-потока. Выберите другой источник в «Онлайн-потоки».');
             }
           });
         } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
@@ -130,8 +134,9 @@ export function useVideoEngines(opts: UseVideoEnginesOptions) {
     const v = videoEl.value;
     const snap = projectStore.snapshot;
     const style = projectStore.activeSubtitleStyle;
+    const hasEmbeddedFonts = (snap?.fonts || []).length > 0;
     const canShow = Boolean(
-      v && snap && snap.cues.length && resolvedPlaybackUrl.value && transport.showSubtitles && style
+      v && snap && snap.cues.length && resolvedPlaybackUrl.value && transport.showSubtitles && style && hasEmbeddedFonts
     );
 
     if (!canShow || !v || !snap || !style) {
@@ -144,7 +149,8 @@ export function useVideoEngines(opts: UseVideoEnginesOptions) {
       snap.project.title_ru || snap.project.title_en,
       snap.cues,
       snap.characters,
-      style
+      style,
+      snap.actors
     );
 
     // Reuse existing worker via renderer.setTrack() when video and font list match

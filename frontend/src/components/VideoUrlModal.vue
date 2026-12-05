@@ -4,6 +4,7 @@ import { Film, Globe, Link2, RotateCcw, Upload, X } from '@lucide/vue';
 import { uploadMediaMultipart } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
+import { formatVideoSourceSite } from '../utils/studioConstants';
 
 const props = defineProps<{
   open: boolean;
@@ -42,13 +43,17 @@ function applyUrl(): void {
     return;
   }
   const kind = raw.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
+  const site = formatVideoSourceSite(undefined, undefined, raw);
+  const label = site ? `${site} · ${kind.toUpperCase()}` : kind === 'hls' ? 'HLS по URL' : 'MP4 по URL';
   void projectStore.persistOnlineVideoSource(
     raw,
     kind,
-    kind === 'hls' ? 'HLS по URL' : 'MP4 по URL',
-    useProxy.value
+    label,
+    useProxy.value,
+    undefined,
+    site
   );
-  toastStore.success('Видеопоток подключён к монитору');
+  toastStore.success(`Видеопоток подключён (${site || 'URL'})`);
   emit('close');
 }
 

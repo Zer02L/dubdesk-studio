@@ -154,3 +154,38 @@ export function formatDurationShort(sec: number): string {
   if (m === 0) return `${rem}с`;
   return `${m}м ${rem}с`;
 }
+
+export const VIDEO_PROVIDER_SITE_MAP: Record<string, string> = {
+  yummyanime_tv: 'yummyanime.tv',
+  kodik_yummy: 'old.yummyani.me',
+  anisubtv: 'anisub.tv',
+  internet_archive: 'archive.org',
+  otakujoy: 'otakujoy.fun',
+  animejoy: 'animejoy.ru',
+  rutube: 'rutube.ru',
+  anilibria: 'anilibria.top',
+};
+
+export const PRIORITY_VIDEO_PROVIDERS = new Set(['yummyanime_tv', 'kodik_yummy', 'anisubtv']);
+
+export function formatVideoSourceSite(provider?: string, sourceSite?: string, fallbackUrl?: string): string {
+  const explicit = (sourceSite || '').trim();
+  if (explicit) return explicit;
+  const prov = (provider || '').trim();
+  if (prov && VIDEO_PROVIDER_SITE_MAP[prov]) return VIDEO_PROVIDER_SITE_MAP[prov];
+  if (fallbackUrl) {
+    try {
+      const host = new URL(fallbackUrl).hostname.replace(/^www\./, '');
+      if (host) return host;
+    } catch {
+      // Ignore relative or invalid URLs
+    }
+  }
+  return prov;
+}
+
+export function isPriorityVideoSource(provider?: string, sourceSite?: string): boolean {
+  if (provider && PRIORITY_VIDEO_PROVIDERS.has(provider)) return true;
+  const site = (sourceSite || '').toLowerCase();
+  return site === 'yummyanime.tv' || site === 'old.yummyani.me' || site === 'anisub.tv';
+}

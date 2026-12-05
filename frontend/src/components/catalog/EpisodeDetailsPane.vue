@@ -7,6 +7,7 @@ import {
   Film,
   Loader2,
   Play,
+  RefreshCw,
   Sparkles,
   Subtitles,
   Tv,
@@ -14,6 +15,7 @@ import {
 } from '@lucide/vue';
 import {
   apiClient,
+  normalizeCharacterSearchResponse,
   normalizeSnapshot,
   normalizeSubtitlesResponse,
   normalizeVideosResponse,
@@ -26,7 +28,12 @@ import {
 import { useCatalogStore } from '../../stores/catalog';
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
-import { GENDER_META, STUDIO_PALETTE } from '../../utils/studioConstants';
+import {
+  formatVideoSourceSite,
+  GENDER_META,
+  isPriorityVideoSource,
+  STUDIO_PALETTE,
+} from '../../utils/studioConstants';
 
 type DetailsTab = 'episodes' | 'videos' | 'subtitles' | 'characters';
 
@@ -58,6 +65,7 @@ const subsLoading = ref(false);
 const subtitles = ref<SubtitleTrack[]>([]);
 const subStatuses = ref<ProviderStatus[]>([]);
 const importingSub = ref(false);
+const charsPulling = ref(false);
 const applyingAll = computed(() => projectStore.catalogLoading);
 
 const item = computed(() => props.details?.item || null);
@@ -143,6 +151,8 @@ async function loadVideos(): Promise<void> {
           title: item.value.title_en || item.value.title_ru,
           title_en: item.value.title_en,
           title_ru: item.value.title_ru,
+          title_romaji: item.value.title_romaji,
+          title_ja: item.value.title_ja,
           imdb_id: item.value.imdb_id,
           mal_id: item.value.mal_id,
           anilibria_id: item.value.anilibria_id,
@@ -285,6 +295,59 @@ async function autoImportBestSubtitles(): Promise<void> {
   }
 }
 
+async function pullDetailsCharacters(): Promise<void> {
+  if (!item.value || charsPulling.value) return;
+  charsPulling.value = true;
+  try {
+    const { data, error } = await apiClient.GET('/api/catalog/characters/search', {
+      params: {
+        query: {
+          mal_id: item.value.mal_id || undefined,
+          anidb_id: item.value.anidb_id || undefined,
+          imdb_id: item.value.imdb_id || undefined,
+          season: isMovie.value ? 0 : selectedSeason.value,
+          episode: isMovie.value ? 0 : selectedEpisode.value,
+          type: item.value.type,
+          title: item.value.title_en || item.value.title_ru,
+        },
+      },
+    });
+    if (error || !data) {
+      toastStore.error('Не удалось подтянуть персонажей из онлайн-баз');
+      return;
+    }
+    const found = normalizeCharacterSearchResponse(data).characters;
+    if (found.length === 0) {
+      toastStore.info('Персонажи для этого тайтла не найдены');
+      return;
+    }
+    const existing = props.details?.characters || [];
+    const seen = new Set(existing.map((c) => c.name.trim().toLowerCase()));
+    const merged = [...existing];
+    let added = 0;
+    for (const g of found) {
+      const k = g.name.trim().toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      merged.push({
+        id: g.id,
+        name: g.name,
+        role: g.role || 'Supporting',
+        gender: g.gender || '',
+        aliases: g.aliases || [],
+        avatar: g.avatar || '',
+      });
+      added++;
+    }
+    if (catalogStore.details && catalogStore.details.item.id === item.value.id) {
+      catalogStore.details = { ...catalogStore.details, characters: merged };
+    }
+    toastStore.success(added > 0 ? `Подтянуто персонажей: ${added}` : 'Все доступные персонажи уже в списке');
+  } finally {
+    charsPulling.value = false;
+  }
+}
+
 async function importCharactersToCast(): Promise<void> {
   if (!characters.value.length) return;
   const baseLen = projectStore.snapshot?.characters.length || 0;
@@ -331,7 +394,7 @@ function applyFullEpisodeToProject(): void {
 function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string } {
   if (src.is_original_audio) {
     if (!src.subtitle_mode || src.subtitle_mode === 'none') {
-      return { label: 'Оригинал · Без вшитых сабов', cls: 'bg-teal/15 text-teal' };
+      return { label: 'Оригинал · Без субтитров', cls: 'bg-teal/15 text-teal' };
     }
     if (src.subtitle_mode === 'ru') {
       return { label: 'Оригинал · Вшитые RU сабы', cls: 'bg-amber/15 text-amber' };
@@ -538,11 +601,11 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
                 <button
                   v-if="ep.hls_url"
                   type="button"
-                  title="Открыть резервный HLS поток AniLibria в мониторе"
+                  title="Открыть резервный HLS поток (RU озвучка) с anilibria.top"
                   class="flex items-center gap-1 rounded bg-teal/20 px-2 py-1 text-[10px] font-semibold text-teal hover:bg-teal/30"
                   @click="loadAniLibriaEpisodeDirect(ep.hls_url, ep.number)"
                 >
-                  <span>HLS</span>
+                  <span>anilibria.top</span>
                 </button>
               </div>
             </div>
@@ -575,16 +638,21 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
               <span
                 v-for="st in videoStatuses"
                 :key="st.provider"
-                class="rounded border border-hairline bg-surface px-1.5 py-0.5 font-mono-tabular text-[9px] text-ink-muted"
+                class="rounded border px-1.5 py-0.5 font-mono-tabular text-[9px]"
+                :class="
+                  isPriorityVideoSource(st.provider) && st.count > 0
+                    ? 'border-teal/40 bg-teal/10 text-teal font-semibold'
+                    : 'border-hairline bg-surface text-ink-muted'
+                "
               >
-                {{ st.provider }}: {{ st.count }}
+                {{ formatVideoSourceSite(st.provider) }}: {{ st.count }}
               </span>
             </div>
           </div>
 
           <div v-if="videosLoading" class="flex items-center justify-center gap-2 py-10 text-ink-muted">
             <Loader2 class="h-4 w-4 animate-spin text-amber" />
-            <span>Поиск чистых потоков без вшитых субтитров...</span>
+            <span>Поиск на yummyanime.tv, old.yummyani.me, anisub.tv (оригинал без субтитров)...</span>
           </div>
           <div v-else-if="filteredVideos.length === 0" class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted">
             Потоки для {{ selectionTag }} по выбранным фильтрам не найдены.
@@ -597,6 +665,15 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
             >
               <div class="min-w-0 flex-1 space-y-1">
                 <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber">
+                    Источник: {{ formatVideoSourceSite(src.provider, src.source_site, src.stream_url) }}
+                  </span>
+                  <span
+                    v-if="isPriorityVideoSource(src.provider, src.source_site)"
+                    class="rounded bg-teal/15 px-1.5 py-0.5 text-[10px] font-semibold text-teal"
+                  >
+                    Приоритет
+                  </span>
                   <span class="font-semibold text-ink">{{ src.source_label }}</span>
                   <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber">
                     {{ src.quality || src.stream_type.toUpperCase() }}
@@ -713,15 +790,26 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
         <div v-else-if="tab === 'characters'" class="space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-ink-muted">Найдено персонажей с профилем пола и псевдонимами: {{ characters.length }}</span>
-            <button
-              type="button"
-              :disabled="characters.length === 0"
-              class="flex items-center gap-1.5 rounded bg-teal px-3 py-1.5 font-bold text-canvas hover:opacity-90 disabled:opacity-40"
-              @click="importCharactersToCast"
-            >
-              <CheckCircle2 class="h-3.5 w-3.5" />
-              <span>Импортировать и перейти к ролям</span>
-            </button>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                :disabled="charsPulling"
+                class="flex items-center gap-1.5 rounded border border-hairline bg-elevated px-2.5 py-1.5 font-semibold text-ink hover:border-amber/60 disabled:opacity-50"
+                @click="pullDetailsCharacters"
+              >
+                <RefreshCw class="h-3.5 w-3.5 text-amber" :class="charsPulling ? 'animate-spin' : ''" />
+                <span>{{ charsPulling ? 'Поиск...' : 'Подтянуть из баз' }}</span>
+              </button>
+              <button
+                type="button"
+                :disabled="characters.length === 0"
+                class="flex items-center gap-1.5 rounded bg-teal px-3 py-1.5 font-bold text-canvas hover:opacity-90 disabled:opacity-40"
+                @click="importCharactersToCast"
+              >
+                <CheckCircle2 class="h-3.5 w-3.5" />
+                <span>Импортировать и перейти к ролям</span>
+              </button>
+            </div>
           </div>
 
           <div v-if="characters.length === 0" class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted">

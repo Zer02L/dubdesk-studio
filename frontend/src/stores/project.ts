@@ -19,6 +19,7 @@ import {
   type WorkloadReport,
 } from '../api/client';
 import { decodePeaksBinary, type PeakFile } from '../audio/peaks';
+import { formatVideoSourceSite } from '../utils/studioConstants';
 
 export const useProjectStore = defineStore('project', () => {
   const projectsList = ref<ProjectDTO[]>([]);
@@ -33,6 +34,7 @@ export const useProjectStore = defineStore('project', () => {
   const activeVideoUrl = ref<string>('');
   const activeVideoKind = ref<'hls' | 'mp4' | 'syncplay' | ''>('');
   const activeVideoLabel = ref<string>('');
+  const activeVideoSourceSite = ref<string>('');
   const activeVideoProxyRequired = ref<boolean>(false);
   const localSyncplayFileName = ref('');
   const localSyncplayFingerprint = ref('');
@@ -181,6 +183,8 @@ export const useProjectStore = defineStore('project', () => {
         workload.value = null;
         activeVideoUrl.value = '';
         activeVideoKind.value = '';
+        activeVideoLabel.value = '';
+        activeVideoSourceSite.value = '';
         mediaDurationSec.value = 0;
         selectedCueId.value = null;
       }
@@ -258,12 +262,13 @@ export const useProjectStore = defineStore('project', () => {
     const assets = snapshot.value.media_assets || [];
     const latest = assets.find((a) => a.kind === 'online_stream' || a.kind === 'original_video');
     if (latest?.kind === 'online_stream') {
-      let parsed: { kind?: string; label?: string; proxy_required?: boolean } = {};
+      let parsed: { kind?: string; label?: string; source_site?: string; proxy_required?: boolean } = {};
       if (latest.codec_info_json) {
         try {
           parsed = JSON.parse(latest.codec_info_json) as {
             kind?: string;
             label?: string;
+            source_site?: string;
             proxy_required?: boolean;
           };
         } catch {
@@ -278,6 +283,7 @@ export const useProjectStore = defineStore('project', () => {
             ? 'hls'
             : 'mp4';
       activeVideoLabel.value = parsed.label || 'Онлайн-поток';
+      activeVideoSourceSite.value = formatVideoSourceSite(undefined, parsed.source_site, latest.rel_path);
       activeVideoProxyRequired.value = Boolean(parsed.proxy_required);
       return;
     }
@@ -286,12 +292,14 @@ export const useProjectStore = defineStore('project', () => {
       activeVideoUrl.value = `/api/projects/${encodeURIComponent(snapshot.value.project.id)}/media/assets/${encodeURIComponent(latest.id)}/stream`;
       activeVideoKind.value = 'mp4';
       activeVideoLabel.value = latest.rel_path.split('/').pop() || 'Локальное видео';
+      activeVideoSourceSite.value = 'Локальный файл';
       activeVideoProxyRequired.value = false;
       return;
     }
     activeVideoUrl.value = '';
     activeVideoKind.value = '';
     activeVideoLabel.value = '';
+    activeVideoSourceSite.value = '';
     activeVideoProxyRequired.value = false;
   }
 
@@ -299,7 +307,8 @@ export const useProjectStore = defineStore('project', () => {
     url: string,
     kind: 'hls' | 'mp4' | 'syncplay' | '' = '',
     label = '',
-    proxyRequired = false
+    proxyRequired = false,
+    sourceSite = ''
   ): void {
     mediaDurationSec.value = 0;
     activeVideoUrl.value = url;
@@ -311,6 +320,13 @@ export const useProjectStore = defineStore('project', () => {
       activeVideoKind.value = url.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
     }
     activeVideoLabel.value = label;
+    if (!url) {
+      activeVideoSourceSite.value = '';
+    } else if (kind === 'syncplay') {
+      activeVideoSourceSite.value = sourceSite || 'Syncplay';
+    } else {
+      activeVideoSourceSite.value = formatVideoSourceSite(undefined, sourceSite, url);
+    }
     activeVideoProxyRequired.value = proxyRequired;
   }
 
@@ -319,9 +335,10 @@ export const useProjectStore = defineStore('project', () => {
     kind: 'hls' | 'mp4' | 'syncplay' | '' = '',
     label = '',
     proxyRequired = false,
-    durationMs?: number
+    durationMs?: number,
+    sourceSite = ''
   ): Promise<void> {
-    setOnlineVideoSource(url, kind, label, proxyRequired);
+    setOnlineVideoSource(url, kind, label, proxyRequired, sourceSite);
     const pid = projectId.value;
     if (!pid || !url || (!url.startsWith('https://') && !url.startsWith('http://'))) {
       return;
@@ -337,6 +354,7 @@ export const useProjectStore = defineStore('project', () => {
           url,
           kind: resolvedKind,
           label: label || undefined,
+          source_site: activeVideoSourceSite.value || undefined,
           proxy_required: proxyRequired,
           duration_ms: durationMs && durationMs > 0 ? Math.round(durationMs) : undefined,
         },
@@ -362,12 +380,14 @@ export const useProjectStore = defineStore('project', () => {
       const cand = catalogVideoSources.value[i];
       if (cand?.stream_url && cand.stream_url !== activeVideoUrl.value) {
         catalogVideoCursor.value = i;
+        const site = formatVideoSourceSite(cand.provider, cand.source_site, cand.stream_url);
         void persistOnlineVideoSource(
           cand.stream_url,
           cand.stream_type === 'hls' ? 'hls' : 'mp4',
-          `${cand.source_label} (${cand.quality || cand.stream_type.toUpperCase()})`,
+          `${site || cand.source_label} (${cand.quality || cand.stream_type.toUpperCase()})`,
           cand.proxy_required,
-          cand.duration_sec ? cand.duration_sec * 1000 : undefined
+          cand.duration_sec ? cand.duration_sec * 1000 : undefined,
+          site
         );
         return cand;
       }
@@ -649,6 +669,7 @@ export const useProjectStore = defineStore('project', () => {
     activeVideoUrl,
     activeVideoKind,
     activeVideoLabel,
+    activeVideoSourceSite,
     activeVideoProxyRequired,
     localSyncplayFileName,
     localSyncplayFingerprint,

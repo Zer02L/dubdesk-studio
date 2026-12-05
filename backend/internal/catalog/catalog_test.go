@@ -105,3 +105,60 @@ func TestManifestProviderLoading(t *testing.T) {
 		t.Fatalf("unexpected manifest search results: err=%v items=%+v", err, items)
 	}
 }
+
+type stubDetailsProvider struct {
+	calls int32
+}
+
+func (s *stubDetailsProvider) Name() string { return "stub" }
+func (s *stubDetailsProvider) Search(_ context.Context, _ catalog.SearchQuery) ([]catalog.CatalogItem, error) {
+	return nil, nil
+}
+func (s *stubDetailsProvider) Details(_ context.Context, externalID string) (*catalog.CatalogDetails, error) {
+	n := atomic.AddInt32(&s.calls, 1)
+	var chars []catalog.CatalogCharacter
+	if n >= 2 {
+		chars = []catalog.CatalogCharacter{{ID: "c1", Name: "Фрирен", Role: "Main"}}
+	}
+	return &catalog.CatalogDetails{
+		Item:       catalog.CatalogItem{ID: externalID, Provider: "stub", TitleEn: "Frieren", Type: "anime"},
+		Characters: chars,
+		Episodes:   []catalog.CatalogEpisode{},
+	}, nil
+}
+func (s *stubDetailsProvider) Subtitles(_ context.Context, _ catalog.SubtitleQuery) ([]catalog.SubtitleTrack, error) {
+	return nil, nil
+}
+
+func TestDetailsDoesNotCacheEmptyCharacters(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "cat_empty_chars.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	prov := &stubDetailsProvider{}
+	lim := catalog.NewHostLimiter()
+	lim.SetRate("stub", 50, 50)
+	svc := catalog.NewService(catalog.NewCache(db), lim, prov)
+
+	// 1st call returns 0 characters -> must not poison cache.
+	d1, err := svc.Details(ctx, "stub", "1")
+	if err != nil || len(d1.Characters) != 0 {
+		t.Fatalf("unexpected 1st Details result: err=%v det=%+v", err, d1)
+	}
+	// 2nd call hits provider again and gets 1 character -> cached now.
+	d2, err := svc.Details(ctx, "stub", "1")
+	if err != nil || len(d2.Characters) != 1 {
+		t.Fatalf("unexpected 2nd Details result: err=%v det=%+v", err, d2)
+	}
+	// 3rd call served from cache without calling provider again.
+	d3, err := svc.Details(ctx, "stub", "1")
+	if err != nil || len(d3.Characters) != 1 {
+		t.Fatalf("unexpected 3rd Details result: err=%v det=%+v", err, d3)
+	}
+	if atomic.LoadInt32(&prov.calls) != 2 {
+		t.Fatalf("expected 2 provider calls (empty response uncached, non-empty cached), got %d", prov.calls)
+	}
+}

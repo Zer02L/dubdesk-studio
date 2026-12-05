@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import {
+  Loader2,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -11,6 +13,7 @@ import {
   Wand2,
 } from '@lucide/vue';
 import { apiClient, normalizeWorkload, proxiedImageUrl } from '../../api/client';
+import { useCatalogStore } from '../../stores/catalog';
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
 import { GENDER_META, STUDIO_PALETTE } from '../../utils/studioConstants';
@@ -26,6 +29,7 @@ const props = withDefaults(
 );
 
 const projectStore = useProjectStore();
+const catalogStore = useCatalogStore();
 const toastStore = useToastStore();
 
 const charName = ref('');
@@ -167,6 +171,20 @@ async function runAutoBalance(reassignAll: boolean): Promise<void> {
     balancing.value = false;
   }
 }
+
+async function pullCharacters(): Promise<void> {
+  if (catalogStore.charactersLoading) return;
+  try {
+    const added = await catalogStore.pullCharactersForCurrentProject();
+    if (added > 0) {
+      toastStore.success(`Подтянуто новых персонажей: ${added}`);
+    } else {
+      toastStore.info('Новых персонажей в базах не найдено (или все уже в проекте)');
+    }
+  } catch (err) {
+    toastStore.error(err instanceof Error ? err.message : 'Ошибка загрузки персонажей');
+  }
+}
 </script>
 
 <template>
@@ -214,11 +232,22 @@ async function runAutoBalance(reassignAll: boolean): Promise<void> {
 
         <button
           type="button"
+          :disabled="catalogStore.charactersLoading"
+          title="Подтянуть персонажей текущего тайтла из Shikimori / AniList / TVmaze / Wikidata"
+          class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-teal/60 hover:text-teal disabled:opacity-50"
+          @click="pullCharacters"
+        >
+          <RefreshCw class="h-3 w-3 text-teal" :class="catalogStore.charactersLoading ? 'animate-spin' : ''" />
+          <span>{{ props.compact ? 'База' : 'Подтянуть персонажей' }}</span>
+        </button>
+
+        <button
+          type="button"
           class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-teal/60 hover:text-teal"
           @click="showOnlineSearch = !showOnlineSearch"
         >
           <Search class="h-3 w-3" />
-          <span>{{ props.compact ? 'AniDB' : 'База AniDB / AniList' }}</span>
+          <span>{{ props.compact ? 'Поиск' : 'Поиск вручную' }}</span>
         </button>
 
         <button
@@ -237,6 +266,15 @@ async function runAutoBalance(reassignAll: boolean): Promise<void> {
       @close="showOnlineSearch = false"
       @imported="showOnlineSearch = false"
     />
+
+    <!-- Loading banner while pulling cast from online DBs -->
+    <div
+      v-if="catalogStore.charactersLoading"
+      class="flex items-center gap-2 rounded-md border border-teal/35 bg-teal/10 px-2.5 py-2 text-[11px] text-teal"
+    >
+      <Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin" />
+      <span>Подтягиваем персонажей тайтла (Shikimori · AniList · TVmaze)...</span>
+    </div>
 
     <!-- Hint banner if no actors exist yet -->
     <div
@@ -393,7 +431,16 @@ async function runAutoBalance(reassignAll: boolean): Promise<void> {
 
       <div v-if="filteredCharacters.length === 0" class="rounded-lg border border-dashed border-hairline p-6 text-center text-ink-muted">
         <template v-if="characters.length === 0">
-          Список ролей пуст. Выберите серию в каталоге, импортируйте субтитры или найдите персонажей через AniDB / AniList.
+          <p>Список ролей пуст. Подтяните персонажей из баз, импортируйте субтитры или выберите серию в каталоге.</p>
+          <button
+            type="button"
+            :disabled="catalogStore.charactersLoading"
+            class="mt-3 inline-flex items-center gap-1.5 rounded bg-teal px-3 py-1.5 text-xs font-bold text-canvas hover:opacity-90 disabled:opacity-50"
+            @click="pullCharacters"
+          >
+            <RefreshCw class="h-3.5 w-3.5" :class="catalogStore.charactersLoading ? 'animate-spin' : ''" />
+            <span>Подтянуть персонажей</span>
+          </button>
         </template>
         <template v-else>
           Нет персонажей по выбранному фильтру.

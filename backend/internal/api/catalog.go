@@ -108,6 +108,8 @@ func (s *Server) registerCatalogRoutes() {
 		Title        string `query:"title"`
 		TitleEn      string `query:"title_en"`
 		TitleRu      string `query:"title_ru"`
+		TitleRomaji  string `query:"title_romaji"`
+		TitleJa      string `query:"title_ja"`
 		IMDbID       string `query:"imdb_id"`
 		Type         string `query:"type"`
 		MALID        int64  `query:"mal_id"`
@@ -133,6 +135,8 @@ func (s *Server) registerCatalogRoutes() {
 			Title:        in.Title,
 			TitleEn:      in.TitleEn,
 			TitleRu:      in.TitleRu,
+			TitleRomaji:  in.TitleRomaji,
+			TitleJa:      in.TitleJa,
 			IMDbID:       in.IMDbID,
 			Type:         in.Type,
 			MALID:        in.MALID,

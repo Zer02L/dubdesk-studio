@@ -394,7 +394,10 @@ func videoSourcePriority(src catalog.OnlineVideoSource) int {
 	if src.IsOriginalAudio {
 		switch strings.ToLower(src.SubtitleMode) {
 		case "", "none":
-			return 0
+			if !src.HasSubtitles {
+				return 0
+			}
+			return 1
 		case "ru":
 			return 1
 		case "en":
@@ -409,13 +412,32 @@ func videoSourcePriority(src catalog.OnlineVideoSource) int {
 	return 4
 }
 
-// DedupeAndSortVideoSources deduplicates by StreamURL and orders original+no-subtitles first.
+func videoProviderPriority(provider string) int {
+	switch provider {
+	case "yummyanime_tv":
+		return 0
+	case "kodik_yummy":
+		return 1
+	case "anisubtv":
+		return 2
+	default:
+		return 3
+	}
+}
+
+// DedupeAndSortVideoSources deduplicates by StreamURL and orders original+no-subtitles first,
+// prioritizing yummyanime.tv -> old.yummyani.me -> anisub.tv -> others within each tier.
 func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVideoSource {
 	sort.SliceStable(items, func(i, j int) bool {
 		pi := videoSourcePriority(items[i].Source)
 		pj := videoSourcePriority(items[j].Source)
 		if pi != pj {
 			return pi < pj
+		}
+		vi := videoProviderPriority(items[i].Source.Provider)
+		vj := videoProviderPriority(items[j].Source.Provider)
+		if vi != vj {
+			return vi < vj
 		}
 		if items[i].Rank != items[j].Rank {
 			return items[i].Rank < items[j].Rank

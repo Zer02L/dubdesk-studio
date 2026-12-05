@@ -31,9 +31,12 @@ var allowedImageHosts = []string{
 	"images.metahub.space",
 	"s4.anilist.co",
 	"cdn.anidb.net",
+	"cdn-eu.anidb.net",
 	"img.anidb.net",
 	"static.tvmaze.com",
 	"episodes.metahub.space",
+	"yani.tv",
+	"yummyanime.tv",
 }
 
 var allowedMediaHosts = []string{

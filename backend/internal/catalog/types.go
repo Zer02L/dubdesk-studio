@@ -137,6 +137,8 @@ type VideoQuery struct {
 	Title        string `json:"title,omitempty"`
 	TitleEn      string `json:"title_en,omitempty"`
 	TitleRu      string `json:"title_ru,omitempty"`
+	TitleRomaji  string `json:"title_romaji,omitempty"`
+	TitleJa      string `json:"title_ja,omitempty"`
 	IMDbID       string `json:"imdb_id,omitempty"`
 	Type         string `json:"type,omitempty"`
 	MALID        int64  `json:"mal_id,omitempty"`
@@ -151,6 +153,7 @@ type OnlineVideoSource struct {
 	ID              string   `json:"id"`
 	Title           string   `json:"title"`
 	Provider        string   `json:"provider"`
+	SourceSite      string   `json:"source_site,omitempty"`
 	SourceLabel     string   `json:"source_label"`
 	StreamURL       string   `json:"stream_url"`
 	StreamType      string   `json:"stream_type"` // "hls" | "mp4" | "youtube"

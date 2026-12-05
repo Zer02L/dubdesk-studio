@@ -51,60 +51,38 @@ func buildCharacterAliases(vals ...string) []string {
 	return out
 }
 
-// FetchAniListAnimeCharacters queries AniList GraphQL API by MAL ID for cast roles, genders & aliases.
-func FetchAniListAnimeCharacters(ctx context.Context, client *http.Client, malID int64) (string, []AniListCharacterMeta) {
-	if malID <= 0 {
-		return "", nil
-	}
-	const gql = `query($idMal: Int) {
-      Media(idMal: $idMal, type: ANIME) {
-        title { english romaji }
-        characters(sort: [ROLE, RELEVANCE], perPage: 25) {
-          edges {
-            role
-            node {
-              id
-              name { full native alternative }
-              gender
-              image { medium }
-            }
-          }
-        }
-      }
-    }`
-	var resp struct {
-		Data struct {
-			Media struct {
-				Title struct {
-					English string `json:"english"`
-					Romaji  string `json:"romaji"`
-				} `json:"title"`
-				Characters struct {
-					Edges []struct {
-						Role string `json:"role"`
-						Node struct {
-							ID   int64 `json:"id"`
-							Name struct {
-								Full        string   `json:"full"`
-								Native      string   `json:"native"`
-								Alternative []string `json:"alternative"`
-							} `json:"name"`
-							Gender string `json:"gender"`
-							Image  struct {
-								Medium string `json:"medium"`
-							} `json:"image"`
-						} `json:"node"`
-					} `json:"edges"`
-				} `json:"characters"`
-			} `json:"Media"`
-		} `json:"data"`
-	}
-	reqBody := map[string]any{
-		"query":     gql,
-		"variables": map[string]any{"idMal": malID},
-	}
-	if err := doPostJSON(ctx, client, "https://graphql.anilist.co", reqBody, nil, &resp); err != nil {
-		return "", nil
+type anilistMediaPayload struct {
+	Data struct {
+		Media struct {
+			IDMal int64 `json:"idMal"`
+			Title struct {
+				English string `json:"english"`
+				Romaji  string `json:"romaji"`
+			} `json:"title"`
+			Characters struct {
+				Edges []struct {
+					Role string `json:"role"`
+					Node struct {
+						ID   int64 `json:"id"`
+						Name struct {
+							Full        string   `json:"full"`
+							Native      string   `json:"native"`
+							Alternative []string `json:"alternative"`
+						} `json:"name"`
+						Gender string `json:"gender"`
+						Image  struct {
+							Medium string `json:"medium"`
+						} `json:"image"`
+					} `json:"node"`
+				} `json:"edges"`
+			} `json:"characters"`
+		} `json:"Media"`
+	} `json:"data"`
+}
+
+func extractAniListMediaCharacters(resp *anilistMediaPayload) (int64, string, []AniListCharacterMeta) {
+	if resp == nil {
+		return 0, "", nil
 	}
 	animeTitle := resp.Data.Media.Title.English
 	if animeTitle == "" {
@@ -132,7 +110,75 @@ func FetchAniListAnimeCharacters(ctx context.Context, client *http.Client, malID
 			AnimeTitle: animeTitle,
 		})
 	}
-	return animeTitle, chars
+	return resp.Data.Media.IDMal, animeTitle, chars
+}
+
+// FetchAniListAnimeCharacters queries AniList GraphQL API by MAL ID for cast roles, genders & aliases.
+func FetchAniListAnimeCharacters(ctx context.Context, client *http.Client, malID int64) (string, []AniListCharacterMeta) {
+	if malID <= 0 {
+		return "", nil
+	}
+	const gql = `query($idMal: Int) {
+      Media(idMal: $idMal, type: ANIME) {
+        idMal
+        title { english romaji }
+        characters(sort: [ROLE, RELEVANCE], perPage: 40) {
+          edges {
+            role
+            node {
+              id
+              name { full native alternative }
+              gender
+              image { medium }
+            }
+          }
+        }
+      }
+    }`
+	var resp anilistMediaPayload
+	reqBody := map[string]any{
+		"query":     gql,
+		"variables": map[string]any{"idMal": malID},
+	}
+	if err := doPostJSON(ctx, client, "https://graphql.anilist.co", reqBody, nil, &resp); err != nil {
+		return "", nil
+	}
+	_, title, chars := extractAniListMediaCharacters(&resp)
+	return title, chars
+}
+
+// FetchAniListAnimeCharactersBySearch queries AniList GraphQL API by title for cast roles when MAL ID is unknown.
+func FetchAniListAnimeCharactersBySearch(ctx context.Context, client *http.Client, title string) (int64, string, []AniListCharacterMeta) {
+	clean := strings.TrimSpace(title)
+	if len([]rune(clean)) < 2 {
+		return 0, "", nil
+	}
+	const gql = `query($search: String) {
+      Media(search: $search, type: ANIME) {
+        idMal
+        title { english romaji }
+        characters(sort: [ROLE, RELEVANCE], perPage: 40) {
+          edges {
+            role
+            node {
+              id
+              name { full native alternative }
+              gender
+              image { medium }
+            }
+          }
+        }
+      }
+    }`
+	var resp anilistMediaPayload
+	reqBody := map[string]any{
+		"query":     gql,
+		"variables": map[string]any{"search": clean},
+	}
+	if err := doPostJSON(ctx, client, "https://graphql.anilist.co", reqBody, nil, &resp); err != nil {
+		return 0, "", nil
+	}
+	return extractAniListMediaCharacters(&resp)
 }
 
 // SearchAniListCharactersByName searches AniList characters globally by name.
@@ -216,11 +262,32 @@ func SearchAniListCharactersByName(ctx context.Context, client *http.Client, que
 	return out
 }
 
+func flipCommaName(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if strings.Count(trimmed, ",") != 1 {
+		return ""
+	}
+	before, after, ok := strings.Cut(trimmed, ",")
+	if !ok {
+		return ""
+	}
+	last := strings.TrimSpace(before)
+	first := strings.TrimSpace(after)
+	if last == "" || first == "" {
+		return ""
+	}
+	return first + " " + last
+}
+
 func MatchAniListMeta(engName string, anilistChars []AniListCharacterMeta) *AniListCharacterMeta {
 	if engName == "" || len(anilistChars) == 0 {
 		return nil
 	}
-	targetKey := catalog.NormalizeCharNameKey(engName)
+	flipped := flipCommaName(engName)
+	targetKeys := []string{catalog.NormalizeCharNameKey(engName)}
+	if flipped != "" {
+		targetKeys = append(targetKeys, catalog.NormalizeCharNameKey(flipped))
+	}
 	targetTokens := catalog.TokenizeTitle(engName)
 	if len(targetTokens) == 0 {
 		return nil
@@ -232,8 +299,11 @@ func MatchAniListMeta(engName string, anilistChars []AniListCharacterMeta) *AniL
 		cand := &anilistChars[i]
 		allAliases := append([]string{cand.FullName}, cand.Aliases...)
 		for _, alias := range allAliases {
-			if catalog.NormalizeCharNameKey(alias) == targetKey {
-				return cand
+			ak := catalog.NormalizeCharNameKey(alias)
+			for _, tk := range targetKeys {
+				if ak != "" && ak == tk {
+					return cand
+				}
 			}
 			aliasTokens := catalog.TokenizeTitle(alias)
 			if len(aliasTokens) == 0 {
@@ -252,10 +322,18 @@ func MatchAniListMeta(engName string, anilistChars []AniListCharacterMeta) *AniL
 			if hits == 0 {
 				continue
 			}
-			score := float64(hits) / float64(max(len(targetTokens), len(aliasTokens)))
-			if score > bestScore && (hits >= 2 || (hits == 1 && len(targetTokens) == 1 && len(aliasTokens) == 1)) {
-				bestScore = score
-				best = cand
+			if hits >= 2 || (hits == 1 && len(targetTokens) == 1 && len(aliasTokens) == 1) {
+				containment := float64(hits) / float64(min(len(targetTokens), len(aliasTokens)))
+				denom := float64(len(targetTokens)+len(aliasTokens)) - float64(hits)
+				jaccard := 0.0
+				if denom > 0 {
+					jaccard = float64(hits) / denom
+				}
+				score := containment*0.65 + jaccard*0.35
+				if score > bestScore {
+					bestScore = score
+					best = cand
+				}
 			}
 		}
 	}

@@ -857,6 +857,7 @@ export interface components {
             kind?: string;
             label?: string;
             proxy_required?: boolean;
+            source_site?: string;
             url: string;
         };
         AudioTrackDTO: {
@@ -1506,6 +1507,7 @@ export interface components {
             /** Format: int64 */
             score: number;
             source_label: string;
+            source_site?: string;
             stream_type: string;
             stream_url: string;
             subtitle_mode?: string;
@@ -2298,6 +2300,8 @@ export interface operations {
                 title?: string;
                 title_en?: string;
                 title_ru?: string;
+                title_romaji?: string;
+                title_ja?: string;
                 imdb_id?: string;
                 type?: string;
                 mal_id?: number;

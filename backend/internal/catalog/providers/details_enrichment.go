@@ -23,6 +23,7 @@ type DetailsEnrichmentService struct {
 	AniLibriaBaseURL string
 	AniLibriaHostURL string
 	CinemetaBaseURL  string
+	ShikimoriBaseURL string
 }
 
 func NewDetailsEnrichmentService(client *http.Client, anilibriaBase, anilibriaHost, cinemetaBase string) *DetailsEnrichmentService {
@@ -40,7 +41,15 @@ func NewDetailsEnrichmentService(client *http.Client, anilibriaBase, anilibriaHo
 		AniLibriaBaseURL: strings.TrimRight(anilibriaBase, "/"),
 		AniLibriaHostURL: strings.TrimRight(anilibriaHost, "/"),
 		CinemetaBaseURL:  strings.TrimRight(cinemetaBase, "/"),
+		ShikimoriBaseURL: "https://shikimori.io",
 	}
+}
+
+func (d *DetailsEnrichmentService) shikiBase() string {
+	if d.ShikimoriBaseURL != "" {
+		return strings.TrimRight(d.ShikimoriBaseURL, "/")
+	}
+	return "https://shikimori.io"
 }
 
 func (d *DetailsEnrichmentService) EnrichDetails(ctx context.Context, providerName, _ string, base *catalog.CatalogDetails) (*catalog.CatalogDetails, error) {
@@ -59,14 +68,28 @@ func (d *DetailsEnrichmentService) EnrichDetails(ctx context.Context, providerNa
 		d.enrichAniLibria(ctx, &out)
 		return &out, nil
 	default:
+		if out.Item.MALID == 0 && (out.Item.Type == "anime" || out.Item.Type == "") {
+			out.Item.MALID = SearchShikimoriAnimeMALID(ctx, d.Client, d.shikiBase(), out.Item.TitleEn, out.Item.TitleRu)
+			if out.Item.MALID == 0 {
+				query := out.Item.TitleEn
+				if query == "" {
+					query = out.Item.TitleRu
+				}
+				if alMAL, _, alChars := FetchAniListAnimeCharactersBySearch(ctx, d.Client, query); alMAL > 0 {
+					out.Item.MALID = alMAL
+				} else if len(alChars) > 0 && len(out.Characters) == 0 {
+					out.Characters = MergeAnimeCast(alChars, nil, out.Characters, nil, 30)
+				}
+			}
+		}
 		if out.Item.MALID > 0 {
-			d.enrichMALAnime(ctx, &out)
+			d.enrichMALAnime(ctx, &out, providerName)
 		}
 		return &out, nil
 	}
 }
 
-func (d *DetailsEnrichmentService) enrichMALAnime(ctx context.Context, det *catalog.CatalogDetails) {
+func (d *DetailsEnrichmentService) enrichMALAnime(ctx context.Context, det *catalog.CatalogDetails, providerName string) {
 	malID := det.Item.MALID
 	if known, ok := catalog.KnownMALToIMDb[malID]; ok {
 		if det.Item.IMDbID == "" {
@@ -82,9 +105,11 @@ func (d *DetailsEnrichmentService) enrichMALAnime(ctx context.Context, det *cata
 
 	var aniZip *AniZipMapping
 	var alChars []AniListCharacterMeta
+	var shikiChars []catalog.CatalogCharacter
 	var matchedAL *AniLibriaRelease
 	var resolvedIMDb string
 
+	needShikiRoles := !strings.EqualFold(providerName, "shikimori") || len(det.Characters) == 0
 	var wg sync.WaitGroup
 	wg.Add(4)
 	go func() {
@@ -107,6 +132,13 @@ func (d *DetailsEnrichmentService) enrichMALAnime(ctx context.Context, det *cata
 			resolvedIMDb = ResolveIMDbIDByTitle(ctx, d.Client, d.CinemetaBaseURL, det.Item.TitleEn, det.Item.Type)
 		}
 	}()
+	if needShikiRoles {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			shikiChars = FetchShikimoriAnimeRoles(ctx, d.Client, d.shikiBase(), malID)
+		}()
+	}
 	wg.Wait()
 
 	if aniZip != nil {
@@ -121,6 +153,9 @@ func (d *DetailsEnrichmentService) enrichMALAnime(ctx context.Context, det *cata
 		}
 		if det.Item.TitleEn == "" && aniZip.TitleEn != "" {
 			det.Item.TitleEn = aniZip.TitleEn
+		}
+		if det.Item.TitleJa == "" && aniZip.TitleJa != "" {
+			det.Item.TitleJa = aniZip.TitleJa
 		}
 		if det.Item.Poster == "" && aniZip.Poster != "" {
 			det.Item.Poster = aniZip.Poster
@@ -146,89 +181,237 @@ func (d *DetailsEnrichmentService) enrichMALAnime(ctx context.Context, det *cata
 		det.Episodes = mergeEpisodesWithAniLibria(det.Episodes, aniZip, nil, det.Item.EpisodesCount)
 	}
 
-	// Enrich characters with AniList genders, aliases & avatars
-	if len(det.Characters) == 0 && len(alChars) > 0 {
-		for _, al := range alChars {
-			det.Characters = append(det.Characters, catalog.CatalogCharacter{
-				ID:      fmt.Sprintf("char-al-%d", al.ID),
-				Name:    al.FullName,
-				Role:    al.Role,
-				Gender:  al.Gender,
-				Aliases: al.Aliases,
-				Avatar:  al.Avatar,
-			})
-			if len(det.Characters) >= 20 {
+	var anidbChars []catalog.CharacterSearchResult
+	if det.Item.AniDBID > 0 {
+		anidbChars, _ = FetchAniDBAnimeCharacters(ctx, d.Client, det.Item.AniDBID)
+	}
+	det.Characters = MergeAnimeCast(alChars, shikiChars, det.Characters, anidbChars, 30)
+}
+
+func characterNamesMatch(namesA, namesB []string) bool {
+	for _, a := range namesA {
+		ka := catalog.NormalizeCharNameKey(a)
+		fa := flipCommaName(a)
+		kfa := catalog.NormalizeCharNameKey(fa)
+		for _, b := range namesB {
+			kb := catalog.NormalizeCharNameKey(b)
+			if kb == "" {
+				continue
+			}
+			if (ka != "" && ka == kb) || (kfa != "" && kfa == kb) {
+				return true
+			}
+			if fb := flipCommaName(b); fb != "" {
+				kfb := catalog.NormalizeCharNameKey(fb)
+				if (ka != "" && ka == kfb) || (kfa != "" && kfa == kfb) {
+					return true
+				}
+			}
+		}
+	}
+	// Fallback token containment/jaccard matching (e.g. "Edward Wong" vs "Edward Wong Hau Pepelu Tivrusky IV")
+	for _, a := range namesA {
+		ta := catalog.TokenizeTitle(a)
+		if len(ta) < 2 {
+			continue
+		}
+		setA := make(map[string]struct{}, len(ta))
+		for _, tok := range ta {
+			setA[tok] = struct{}{}
+		}
+		for _, b := range namesB {
+			tb := catalog.TokenizeTitle(b)
+			if len(tb) < 2 {
+				continue
+			}
+			hits := 0
+			for _, tok := range tb {
+				if _, ok := setA[tok]; ok {
+					hits++
+				}
+			}
+			if hits >= 2 {
+				containment := float64(hits) / float64(min(len(ta), len(tb)))
+				denom := float64(len(ta)+len(tb)) - float64(hits)
+				jaccard := 0.0
+				if denom > 0 {
+					jaccard = float64(hits) / denom
+				}
+				if containment*0.65+jaccard*0.35 >= 0.6 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// MergeAnimeCast prioritizes AniList [ROLE, RELEVANCE] cast ordering while preserving Russian Shikimori names, aliases, genders, and avatars.
+func MergeAnimeCast(
+	alChars []AniListCharacterMeta,
+	shikiChars []catalog.CatalogCharacter,
+	existingChars []catalog.CatalogCharacter,
+	anidbChars []catalog.CharacterSearchResult,
+	limit int,
+) []catalog.CatalogCharacter {
+	if limit <= 0 {
+		limit = 30
+	}
+
+	// Unified secondary pool: prefer Shikimori (Cyrillic names) before existing provider chars (e.g. Jikan).
+	pool := make([]catalog.CatalogCharacter, 0, len(shikiChars)+len(existingChars))
+	poolUsed := make([]bool, 0, len(shikiChars)+len(existingChars))
+	addToPool := func(ch catalog.CatalogCharacter) {
+		names := append([]string{ch.Name}, ch.Aliases...)
+		for i := range pool {
+			pNames := append([]string{pool[i].Name}, pool[i].Aliases...)
+			if characterNamesMatch(names, pNames) {
+				if hasCyrillic(ch.Name) && !hasCyrillic(pool[i].Name) {
+					pool[i].Name = ch.Name
+				}
+				if pool[i].Gender == "" {
+					pool[i].Gender = ch.Gender
+				}
+				if pool[i].Avatar == "" {
+					pool[i].Avatar = ch.Avatar
+				}
+				if strings.EqualFold(ch.Role, "Main") {
+					pool[i].Role = "Main"
+				}
+				pool[i].Aliases = buildCharacterAliases(append(pNames, names...)...)
+				return
+			}
+		}
+		pool = append(pool, ch)
+		poolUsed = append(poolUsed, false)
+	}
+	for _, ch := range shikiChars {
+		addToPool(ch)
+	}
+	for _, ch := range existingChars {
+		addToPool(ch)
+	}
+
+	anidbUsed := make([]bool, len(anidbChars))
+	findAniDB := func(names []string) *catalog.CharacterSearchResult {
+		for i := range anidbChars {
+			if anidbUsed[i] {
+				continue
+			}
+			acNames := append([]string{anidbChars[i].Name}, anidbChars[i].Aliases...)
+			if characterNamesMatch(names, acNames) {
+				anidbUsed[i] = true
+				return &anidbChars[i]
+			}
+		}
+		return nil
+	}
+
+	out := make([]catalog.CatalogCharacter, 0, min(limit, len(alChars)+len(pool)+len(anidbChars)))
+
+	// 1. Walk AniList characters in [ROLE, RELEVANCE] order first so key cast (e.g. Himmel) is never dropped alphabetically.
+	for _, al := range alChars {
+		alNames := append([]string{al.FullName, al.NativeName}, al.Aliases...)
+		var matchedPool *catalog.CatalogCharacter
+		for i := range pool {
+			if poolUsed[i] {
+				continue
+			}
+			pNames := append([]string{pool[i].Name}, pool[i].Aliases...)
+			if characterNamesMatch(alNames, pNames) {
+				poolUsed[i] = true
+				matchedPool = &pool[i]
 				break
 			}
 		}
-	} else if len(alChars) > 0 {
-		for i := range det.Characters {
-			ch := &det.Characters[i]
-			var meta *AniListCharacterMeta
-			for _, candidateName := range append([]string{ch.Name}, ch.Aliases...) {
-				if m := MatchAniListMeta(candidateName, alChars); m != nil {
-					meta = m
-					break
-				}
+
+		merged := catalog.CatalogCharacter{
+			ID:      fmt.Sprintf("char-al-%d", al.ID),
+			Name:    al.FullName,
+			Role:    al.Role,
+			Gender:  al.Gender,
+			Aliases: buildCharacterAliases(alNames...),
+			Avatar:  al.Avatar,
+		}
+		if matchedPool != nil {
+			if matchedPool.ID != "" {
+				merged.ID = matchedPool.ID
 			}
-			if meta != nil {
+			if hasCyrillic(matchedPool.Name) {
+				merged.Name = matchedPool.Name
+			}
+			if strings.EqualFold(matchedPool.Role, "Main") {
+				merged.Role = "Main"
+			}
+			if merged.Gender == "" {
+				merged.Gender = matchedPool.Gender
+			}
+			if matchedPool.Avatar != "" {
+				merged.Avatar = matchedPool.Avatar
+			}
+			merged.Aliases = buildCharacterAliases(append(append([]string{matchedPool.Name}, matchedPool.Aliases...), merged.Aliases...)...)
+		}
+		if ac := findAniDB(append([]string{merged.Name}, merged.Aliases...)); ac != nil {
+			if merged.Gender == "" {
+				merged.Gender = ac.Gender
+			}
+			if merged.Avatar == "" {
+				merged.Avatar = ac.Avatar
+			}
+			if strings.EqualFold(ac.Role, "Main") {
+				merged.Role = "Main"
+			}
+			merged.Aliases = buildCharacterAliases(append(merged.Aliases, append([]string{ac.Name}, ac.Aliases...)...)...)
+		}
+		out = append(out, merged)
+	}
+
+	// 2. Append remaining pool characters: Main first, then Supporting.
+	for _, wantMain := range []bool{true, false} {
+		for i, ch := range pool {
+			if poolUsed[i] {
+				continue
+			}
+			isMain := strings.EqualFold(ch.Role, "Main")
+			if isMain != wantMain {
+				continue
+			}
+			poolUsed[i] = true
+			if ac := findAniDB(append([]string{ch.Name}, ch.Aliases...)); ac != nil {
 				if ch.Gender == "" {
-					ch.Gender = meta.Gender
+					ch.Gender = ac.Gender
 				}
 				if ch.Avatar == "" {
-					ch.Avatar = meta.Avatar
+					ch.Avatar = ac.Avatar
 				}
-				ch.Aliases = buildCharacterAliases(append(append([]string{ch.Name}, ch.Aliases...), meta.Aliases...)...)
+				ch.Aliases = buildCharacterAliases(append(ch.Aliases, append([]string{ac.Name}, ac.Aliases...)...)...)
 			}
+			out = append(out, ch)
 		}
 	}
 
-	if det.Item.AniDBID > 0 {
-		anidbChars, _ := FetchAniDBAnimeCharacters(ctx, d.Client, det.Item.AniDBID)
-		if len(anidbChars) > 0 {
-			if len(det.Characters) == 0 {
-				for _, ac := range anidbChars {
-					det.Characters = append(det.Characters, catalog.CatalogCharacter{
-						ID:      ac.ID,
-						Name:    ac.Name,
-						Role:    ac.Role,
-						Gender:  ac.Gender,
-						Aliases: ac.Aliases,
-						Avatar:  ac.Avatar,
-					})
-					if len(det.Characters) >= 20 {
-						break
-					}
-				}
-			} else {
-				for i := range det.Characters {
-					ch := &det.Characters[i]
-					if ch.Gender != "" && ch.Avatar != "" {
-						continue
-					}
-					for _, ac := range anidbChars {
-						acKey := catalog.NormalizeCharNameKey(ac.Name)
-						matched := false
-						for _, n := range append([]string{ch.Name}, ch.Aliases...) {
-							if catalog.NormalizeCharNameKey(n) == acKey {
-								matched = true
-								break
-							}
-						}
-						if matched {
-							if ch.Gender == "" {
-								ch.Gender = ac.Gender
-							}
-							if ch.Avatar == "" {
-								ch.Avatar = ac.Avatar
-							}
-							break
-						}
-					}
-				}
-			}
+	// 3. Append any remaining AniDB characters.
+	for i, ac := range anidbChars {
+		if anidbUsed[i] {
+			continue
 		}
+		out = append(out, catalog.CatalogCharacter{
+			ID:      ac.ID,
+			Name:    ac.Name,
+			Role:    ac.Role,
+			Gender:  ac.Gender,
+			Aliases: ac.Aliases,
+			Avatar:  ac.Avatar,
+		})
 	}
+
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].Role == "Main" && out[j].Role != "Main"
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
 }
 
 func (d *DetailsEnrichmentService) enrichAniLibria(ctx context.Context, det *catalog.CatalogDetails) {
@@ -239,32 +422,30 @@ func (d *DetailsEnrichmentService) enrichAniLibria(ctx context.Context, det *cat
 	if query == "" {
 		return
 	}
-	var shikiHit *struct {
-		ID      int64  `json:"id"`
-		Name    string `json:"name"`
-		Russian string `json:"russian"`
+	if malID := SearchShikimoriAnimeMALID(ctx, d.Client, d.shikiBase(), det.Item.TitleEn, det.Item.TitleRu); malID > 0 {
+		det.Item.MALID = malID
+		d.enrichMALAnime(ctx, det, "anilibria")
+		return
 	}
-	var shikiHits []struct {
-		ID      int64  `json:"id"`
-		Name    string `json:"name"`
-		Russian string `json:"russian"`
-	}
-	_ = doGetJSON(ctx, d.Client, fmt.Sprintf("https://shikimori.io/api/animes?search=%s&limit=5", strings.ReplaceAll(query, " ", "%20")), map[string]string{
-		"User-Agent": "DubDeskStudio/2.0",
-	}, &shikiHits)
-	bestSim := 0.0
-	for i := range shikiHits {
-		h := &shikiHits[i]
-		sim := max(catalog.ComputeTitleSimilarity(query, h.Name), catalog.ComputeTitleSimilarity(det.Item.TitleRu, h.Russian))
-		if sim > bestSim && sim >= 0.45 {
-			bestSim = sim
-			shikiHit = h
+	var alChars []AniListCharacterMeta
+	for _, q := range []string{det.Item.TitleEn, det.Item.TitleRu} {
+		if strings.TrimSpace(q) == "" {
+			continue
+		}
+		if malID, _, chars := FetchAniListAnimeCharactersBySearch(ctx, d.Client, q); malID > 0 || len(chars) > 0 {
+			if malID > 0 {
+				det.Item.MALID = malID
+				d.enrichMALAnime(ctx, det, "anilibria")
+				return
+			}
+			alChars = chars
+			break
 		}
 	}
-	if shikiHit != nil {
-		det.Item.MALID = shikiHit.ID
-		d.enrichMALAnime(ctx, det)
-	} else if det.Item.IMDbID == "" {
+	if len(alChars) > 0 {
+		det.Characters = MergeAnimeCast(alChars, nil, det.Characters, nil, 30)
+	}
+	if det.Item.IMDbID == "" {
 		det.Item.IMDbID = ResolveIMDbIDByTitle(ctx, d.Client, d.CinemetaBaseURL, query, det.Item.Type)
 	}
 }

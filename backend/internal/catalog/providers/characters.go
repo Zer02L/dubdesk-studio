@@ -18,11 +18,19 @@ var reLatinAliasCheck = regexp.MustCompile(`(?i)^[a-z0-9 .,'’-]{2,}$`)
 
 // CharacterSearchService combines AniDB XML, Ani.zip mappings, AniList GraphQL, and Shikimori character search.
 type CharacterSearchService struct {
-	Client *http.Client
+	Client           *http.Client
+	ShikimoriBaseURL string
 }
 
 func NewCharacterSearchService(client *http.Client) *CharacterSearchService {
-	return &CharacterSearchService{Client: client}
+	return &CharacterSearchService{Client: client, ShikimoriBaseURL: "https://shikimori.io"}
+}
+
+func (cs *CharacterSearchService) shikiBase() string {
+	if cs.ShikimoriBaseURL != "" {
+		return strings.TrimRight(cs.ShikimoriBaseURL, "/")
+	}
+	return "https://shikimori.io"
 }
 
 func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalog.CharacterSearchQuery) (*catalog.CharacterSearchResponse, error) {
@@ -69,30 +77,80 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 	}
 
 	if cleanQuery == "" && reValidIMDbID.MatchString(q.IMDbID) {
-		var cast []catalog.CharacterSearchResult
-		if q.Type == "series" || (q.Type != "movie" && q.Episode > 0) {
-			cast, _ = FetchTVmazeEpisodeCast(ctx, cs.Client, q.IMDbID, max(1, q.Season), max(1, q.Episode))
-		}
-		if len(cast) == 0 {
-			if wdChars, err := FetchWikidataCastByIMDb(ctx, cs.Client, q.IMDbID); err == nil && len(wdChars) > 0 {
-				for _, ch := range wdChars {
-					cast = append(cast, catalog.CharacterSearchResult{
-						ID:         ch.ID,
-						Name:       ch.Name,
-						Role:       ch.Role,
-						Gender:     ch.Gender,
-						Avatar:     ch.Avatar,
-						Source:     "Wikidata",
-						AnimeTitle: mappedTitle,
-						Aliases:    ch.Aliases,
-					})
-				}
-			}
-		}
+		cast := cs.fetchIMDbCast(ctx, q.IMDbID, q.Season, q.Episode, q.Type, mappedTitle)
 		return &catalog.CharacterSearchResponse{
 			Characters: cast,
 			Source:     "imdb-cast",
 		}, nil
+	}
+
+	if cleanQuery == "" && mappedTitle != "" {
+		if q.Type == "series" || q.Type == "movie" {
+			if imdbID := ResolveIMDbIDByTitle(ctx, cs.Client, "", mappedTitle, q.Type); imdbID != "" {
+				cast := cs.fetchIMDbCast(ctx, imdbID, q.Season, q.Episode, q.Type, mappedTitle)
+				return &catalog.CharacterSearchResponse{
+					Characters: cast,
+					Source:     "imdb-cast",
+				}, nil
+			}
+			return &catalog.CharacterSearchResponse{
+				Characters: []catalog.CharacterSearchResult{},
+				Source:     "imdb-cast",
+			}, nil
+		}
+
+		if malID := SearchShikimoriAnimeMALID(ctx, cs.Client, cs.shikiBase(), mappedTitle, mappedTitle); malID > 0 {
+			resolvedMAL = malID
+			if mp := ResolveAniZipMapping(ctx, cs.Client, resolvedMAL, 0); mp != nil && mp.AniDBID > 0 {
+				resolvedAniDB = mp.AniDBID
+			}
+			cast, warning := cs.fetchAnimeCast(ctx, resolvedAniDB, resolvedMAL, mappedTitle)
+			return &catalog.CharacterSearchResponse{
+				Characters: cast,
+				Source:     "anime-cast",
+				AniDBID:    resolvedAniDB,
+				Warning:    warning,
+			}, nil
+		}
+		if alMAL, alTitle, alChars := FetchAniListAnimeCharactersBySearch(ctx, cs.Client, mappedTitle); alMAL > 0 || len(alChars) > 0 {
+			if alMAL > 0 {
+				resolvedMAL = alMAL
+				if mp := ResolveAniZipMapping(ctx, cs.Client, resolvedMAL, 0); mp != nil && mp.AniDBID > 0 {
+					resolvedAniDB = mp.AniDBID
+				}
+				cast, warning := cs.fetchAnimeCast(ctx, resolvedAniDB, resolvedMAL, mappedTitle)
+				return &catalog.CharacterSearchResponse{
+					Characters: cast,
+					Source:     "anime-cast",
+					AniDBID:    resolvedAniDB,
+					Warning:    warning,
+				}, nil
+			}
+			if mappedTitle == "" {
+				mappedTitle = alTitle
+			}
+			cast := make([]catalog.CharacterSearchResult, 0, min(30, len(alChars)))
+			for _, al := range alChars {
+				cast = append(cast, catalog.CharacterSearchResult{
+					ID:         fmt.Sprintf("char-al-%d", al.ID),
+					Name:       al.FullName,
+					NativeName: al.NativeName,
+					Role:       al.Role,
+					Gender:     al.Gender,
+					Aliases:    al.Aliases,
+					Avatar:     al.Avatar,
+					AnimeTitle: mappedTitle,
+					Source:     "AniList",
+				})
+				if len(cast) >= 30 {
+					break
+				}
+			}
+			return &catalog.CharacterSearchResponse{
+				Characters: cast,
+				Source:     "anime-cast",
+			}, nil
+		}
 	}
 
 	if len([]rune(cleanQuery)) < 2 {
@@ -109,7 +167,7 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		shikiChars = searchShikimoriCharacters(ctx, cs.Client, cleanQuery)
+		shikiChars = searchShikimoriCharacters(ctx, cs.Client, cs.shikiBase(), cleanQuery)
 	}()
 	go func() {
 		defer wg.Done()
@@ -160,6 +218,30 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 	}, nil
 }
 
+func (cs *CharacterSearchService) fetchIMDbCast(ctx context.Context, imdbID string, season, episode int, mediaType, mappedTitle string) []catalog.CharacterSearchResult {
+	var cast []catalog.CharacterSearchResult
+	if mediaType == "series" || (mediaType != "movie" && episode > 0) {
+		cast, _ = FetchTVmazeEpisodeCast(ctx, cs.Client, imdbID, max(1, season), max(1, episode))
+	}
+	if len(cast) == 0 {
+		if wdChars, err := FetchWikidataCastByIMDb(ctx, cs.Client, imdbID); err == nil && len(wdChars) > 0 {
+			for _, ch := range wdChars {
+				cast = append(cast, catalog.CharacterSearchResult{
+					ID:         ch.ID,
+					Name:       ch.Name,
+					Role:       ch.Role,
+					Gender:     ch.Gender,
+					Avatar:     ch.Avatar,
+					Source:     "Wikidata",
+					AnimeTitle: mappedTitle,
+					Aliases:    ch.Aliases,
+				})
+			}
+		}
+	}
+	return cast
+}
+
 func (cs *CharacterSearchService) fetchAnimeCast(
 	ctx context.Context,
 	resolvedAniDB, resolvedMAL int64,
@@ -185,7 +267,7 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_ = doGetJSON(ctx, cs.Client, fmt.Sprintf("https://shikimori.io/api/animes/%d/roles", resolvedMAL), map[string]string{
+			_ = doGetJSON(ctx, cs.Client, fmt.Sprintf("%s/api/animes/%d/roles", cs.shikiBase(), resolvedMAL), map[string]string{
 				"User-Agent": "DubDeskStudio/2.0",
 			}, &shikiRoles)
 		}()
@@ -205,16 +287,8 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 		for i := range merged {
 			ex := &merged[i]
 			exNames := append([]string{ex.Name}, ex.Aliases...)
-			for _, n := range names {
-				if strings.TrimSpace(n) == "" {
-					continue
-				}
-				kn := catalog.NormalizeCharNameKey(n)
-				for _, e := range exNames {
-					if catalog.NormalizeCharNameKey(e) == kn || catalog.ComputeTitleSimilarity(e, n) >= 0.85 {
-						return ex
-					}
-				}
+			if characterNamesMatch(names, exNames) {
+				return ex
 			}
 		}
 		return nil
@@ -250,20 +324,18 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 		})
 	}
 
+	var unmatchedShiki []catalog.CharacterSearchResult
 	for _, r := range shikiRoles {
 		if r.Character == nil || r.Character.ID == 0 {
 			continue
 		}
 		ruName := strings.TrimSpace(r.Character.Russian)
 		enName := strings.TrimSpace(r.Character.Name)
-		avatar := ""
 		img := r.Character.Image.Preview
 		if img == "" {
 			img = r.Character.Image.Original
 		}
-		if img != "" && !strings.Contains(img, "missing_") {
-			avatar = catalog.SanitizeHTTPSURL("https://shikimori.io" + img)
-		}
+		avatar := resolveShikimoriAssetURL(cs.shikiBase(), img)
 		if ex := findMatch([]string{enName, ruName}); ex != nil {
 			if ruName != "" {
 				ex.Aliases = buildCharacterAliases(append([]string{ex.Name, enName, ruName}, ex.Aliases...)...)
@@ -289,7 +361,7 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 		if resolvedAniDB > 0 {
 			src = fmt.Sprintf("AniDB #%d", resolvedAniDB)
 		}
-		merged = append(merged, catalog.CharacterSearchResult{
+		unmatchedShiki = append(unmatchedShiki, catalog.CharacterSearchResult{
 			ID:         fmt.Sprintf("char-shiki-%d", r.Character.ID),
 			Name:       name,
 			Role:       role,
@@ -300,21 +372,27 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 			AniDBID:    resolvedAniDB,
 			MALID:      resolvedMAL,
 		})
-		if len(merged) >= 25 {
+	}
+	sort.SliceStable(unmatchedShiki, func(i, j int) bool {
+		return unmatchedShiki[i].Role == "Main" && unmatchedShiki[j].Role != "Main"
+	})
+	for _, ch := range unmatchedShiki {
+		if len(merged) >= 30 {
 			break
 		}
+		merged = append(merged, ch)
 	}
 
 	sort.SliceStable(merged, func(i, j int) bool {
 		return merged[i].Role == "Main" && merged[j].Role != "Main"
 	})
-	if len(merged) > 25 {
-		merged = merged[:25]
+	if len(merged) > 30 {
+		merged = merged[:30]
 	}
 	return merged, warning
 }
 
-func searchShikimoriCharacters(ctx context.Context, client *http.Client, cleanQuery string) []catalog.CharacterSearchResult {
+func searchShikimoriCharacters(ctx context.Context, client *http.Client, baseURL, cleanQuery string) []catalog.CharacterSearchResult {
 	var rows []struct {
 		ID      int64  `json:"id"`
 		Name    string `json:"name"`
@@ -324,7 +402,7 @@ func searchShikimoriCharacters(ctx context.Context, client *http.Client, cleanQu
 			Original string `json:"original"`
 		} `json:"image"`
 	}
-	if err := doGetJSON(ctx, client, "https://shikimori.io/api/characters/search?search="+url.QueryEscape(cleanQuery), map[string]string{"User-Agent": "DubDeskStudio/2.0"}, &rows); err != nil {
+	if err := doGetJSON(ctx, client, strings.TrimRight(baseURL, "/")+"/api/characters/search?search="+url.QueryEscape(cleanQuery), map[string]string{"User-Agent": "DubDeskStudio/2.0"}, &rows); err != nil {
 		return nil
 	}
 	var out []catalog.CharacterSearchResult
@@ -336,10 +414,7 @@ func searchShikimoriCharacters(ctx context.Context, client *http.Client, cleanQu
 		if img == "" {
 			img = row.Image.Original
 		}
-		avatar := ""
-		if img != "" && !strings.Contains(img, "missing_") {
-			avatar = catalog.SanitizeHTTPSURL("https://shikimori.io" + img)
-		}
+		avatar := resolveShikimoriAssetURL(baseURL, img)
 		name := strings.TrimSpace(row.Russian)
 		if name == "" {
 			name = strings.TrimSpace(row.Name)

@@ -414,9 +414,9 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 		if df, err := strconv.ParseFloat(c.file.Length, 64); err == nil && df > 0 {
 			durSec = int(math.Round(df))
 		}
-		sourceLabel := "Internet Archive (Оригинал)"
+		sourceLabel := "archive.org (Internet Archive)"
 		if c.isMkv {
-			sourceLabel = "Internet Archive (Clean Softsub MKV)"
+			sourceLabel = "archive.org (Clean Softsub MKV)"
 		}
 		cleanName := strings.TrimSuffix(c.file.Name, regexp.MustCompile(`\.[^.]+$`).FindString(c.file.Name))
 		out = append(out, RankedVideoCandidate{
@@ -425,6 +425,7 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 				ID:              fmt.Sprintf("ia-%s-%s", c.doc.Identifier, c.file.Name),
 				Title:           fmt.Sprintf("%s · %s (%s) · %s", subVerdict.LabelTag, audioBadge, codecTag, cleanName),
 				Provider:        "internet_archive",
+				SourceSite:      "archive.org",
 				SourceLabel:     sourceLabel,
 				StreamURL:       c.url,
 				StreamType:      "mp4",

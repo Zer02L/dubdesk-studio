@@ -55,6 +55,8 @@ const episodeBadge = computed(() => {
 
 const videoChip = computed(() => {
   const p = prep.value;
+  const site = p?.videoSourceSite || projectStore.activeVideoSourceSite;
+  const siteTag = site ? ` · Источник: ${site}` : '';
   if (p?.videoStatus === 'loading') {
     return {
       text: 'Поиск оригинала…',
@@ -63,25 +65,26 @@ const videoChip = computed(() => {
   }
   if (p?.videoStatus === 'clean') {
     return {
-      text: p.videoLabel || 'Оригинал без сабов',
+      text: (p.videoLabel || 'Оригинал без сабов') + (site && !p.videoLabel?.includes(site) ? siteTag : ''),
       cls: 'border-ready/40 bg-ready/15 text-ready',
     };
   }
   if (p?.videoStatus === 'subbed') {
     return {
-      text: p.videoLabel || 'С вшитыми сабами',
+      text: (p.videoLabel || 'С вшитыми сабами') + (site && !p.videoLabel?.includes(site) ? siteTag : ''),
       cls: 'border-amber/40 bg-amber/10 text-amber',
     };
   }
   if (p?.videoStatus === 'dub') {
     return {
-      text: p.videoLabel || 'Дубляж',
+      text: (p.videoLabel || 'Дубляж') + (site && !p.videoLabel?.includes(site) ? siteTag : ''),
       cls: 'border-hairline bg-elevated text-ink-muted',
     };
   }
   if (projectStore.activeVideoUrl) {
+    const base = projectStore.activeVideoLabel || 'Видео готово';
     return {
-      text: projectStore.activeVideoLabel || 'Видео готово',
+      text: site && !base.includes(site) ? `${base}${siteTag}` : base,
       cls: 'border-ready/40 bg-ready/15 text-ready',
     };
   }

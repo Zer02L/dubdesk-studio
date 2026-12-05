@@ -135,11 +135,11 @@ async function importSelected(): Promise<void> {
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-1.5 font-display font-semibold text-ink">
         <UserPlus class="h-3.5 w-3.5 text-amber" />
-        <span>Импорт персонажей (AniList · AniDB · TVmaze · Wikidata)</span>
+        <span>Импорт персонажей (Shikimori · AniList · AniDB · TVmaze · Wikidata)</span>
       </div>
       <div class="flex items-center gap-1.5">
         <button
-          v-if="currentEpisode?.mal_id || currentEpisode?.anidb_id || currentEpisode?.imdb_id"
+          v-if="currentEpisode?.mal_id || currentEpisode?.anidb_id || currentEpisode?.imdb_id || projectStore.snapshot?.project.title_en || projectStore.snapshot?.project.title_ru"
           type="button"
           :disabled="loading"
           class="rounded border border-teal/40 bg-teal/15 px-2 py-0.5 text-[11px] font-medium text-teal hover:bg-teal/25"

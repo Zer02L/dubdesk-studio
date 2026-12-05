@@ -236,6 +236,9 @@
           "proxy_required": {
             "type": "boolean"
           },
+          "source_site": {
+            "type": "string"
+          },
           "url": {
             "minLength": 1,
             "type": "string"
@@ -2087,6 +2090,9 @@
             "type": "integer"
           },
           "source_label": {
+            "type": "string"
+          },
+          "source_site": {
             "type": "string"
           },
           "stream_type": {
@@ -3985,6 +3991,22 @@
             "explode": false,
             "in": "query",
             "name": "title_ru",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title_romaji",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title_ja",
             "schema": {
               "type": "string"
             }

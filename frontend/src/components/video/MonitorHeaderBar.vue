@@ -22,6 +22,7 @@ import { apiClient, normalizeVideosResponse, type OnlineVideoSource } from '../.
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
 import { useTransportStore } from '../../stores/transport';
+import { formatVideoSourceSite, isPriorityVideoSource } from '../../utils/studioConstants';
 
 export type EditorLayoutPreset = 'montage' | 'balanced' | 'watch';
 
@@ -78,6 +79,22 @@ const displayedSources = computed(() => {
 const activeOnlineSource = computed(() =>
   rawSources.value.find((src) => src.stream_url === projectStore.activeVideoUrl) || null
 );
+
+const videoSourceSite = computed(() => {
+  if (projectStore.activeVideoKind === 'syncplay') return 'Syncplay';
+  if (projectStore.activeVideoSourceSite) return projectStore.activeVideoSourceSite;
+  if (activeOnlineSource.value) {
+    return formatVideoSourceSite(
+      activeOnlineSource.value.provider,
+      activeOnlineSource.value.source_site,
+      activeOnlineSource.value.stream_url
+    );
+  }
+  if (projectStore.activeVideoUrl) {
+    return formatVideoSourceSite(undefined, undefined, projectStore.activeVideoUrl) || 'Видеофайл';
+  }
+  return '';
+});
 
 function streamCleanBadge(src: OnlineVideoSource): { label: string; cls: string } {
   if (src.is_original_audio && (!src.subtitle_mode || src.subtitle_mode === 'none') && !src.has_subtitles) {
@@ -160,15 +177,17 @@ function toggleOnlineMenu(): void {
 }
 
 function chooseOnlineSource(src: OnlineVideoSource): void {
+  const site = formatVideoSourceSite(src.provider, src.source_site, src.stream_url);
   void projectStore.persistOnlineVideoSource(
     src.stream_url,
     src.stream_type === 'hls' ? 'hls' : 'mp4',
-    `${src.source_label} · ${src.quality || src.stream_type.toUpperCase()}`,
+    `${site || src.source_label} · ${src.quality || src.stream_type.toUpperCase()}`,
     src.proxy_required,
-    src.duration_sec ? src.duration_sec * 1000 : undefined
+    src.duration_sec ? src.duration_sec * 1000 : undefined,
+    site
   );
   onlineMenuOpen.value = false;
-  toastStore.success(`Загружен поток: ${src.source_label}`);
+  toastStore.success(`Загружен поток: ${site || src.source_label}`);
 }
 
 function handleDocClick(e: MouseEvent): void {
@@ -185,10 +204,21 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
   <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-canvas px-3 py-1.5 text-xs">
     <!-- Left: source status & picker -->
     <div class="flex min-w-0 items-center gap-2">
-      <div class="flex items-center gap-1.5 rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] text-ink">
+      <div
+        :title="sourceBadge"
+        class="flex items-center gap-1.5 rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] text-ink"
+      >
         <Film class="h-3.5 w-3.5 shrink-0 text-amber" />
         <span class="max-w-[200px] truncate">{{ sourceBadge }}</span>
       </div>
+
+      <span
+        v-if="videoSourceSite"
+        :title="`Видео взято с источника: ${videoSourceSite}`"
+        class="shrink-0 rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber"
+      >
+        Источник: {{ videoSourceSite }}
+      </span>
 
       <span
         v-if="activeOnlineSource"
@@ -271,7 +301,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
 
           <div v-if="loadingOnline" class="flex items-center justify-center gap-2 py-6 text-xs text-ink-muted">
             <Loader2 class="h-4 w-4 animate-spin text-amber" />
-            <span>Поиск на AniSub, IA, Kodik, Joy, Rutube...</span>
+            <span>Поиск на yummyanime.tv, old.yummyani.me, anisub.tv...</span>
           </div>
           <div v-else-if="displayedSources.length === 0" class="py-5 text-center text-xs text-ink-muted">
             Потоки не найдены. Попробуйте снять фильтр «Без вшитых сабов» / «Только оригинал» или вставьте URL вручную.
@@ -289,8 +319,18 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
               "
               @click="chooseOnlineSource(src)"
             >
-              <div class="flex items-center justify-between gap-2">
-                <span class="truncate text-[11px] font-semibold text-ink">{{ src.source_label }}</span>
+              <div class="flex flex-wrap items-center justify-between gap-1.5">
+                <div class="flex min-w-0 items-center gap-1">
+                  <span class="shrink-0 rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-amber">
+                    Источник: {{ formatVideoSourceSite(src.provider, src.source_site, src.stream_url) }}
+                  </span>
+                  <span
+                    v-if="isPriorityVideoSource(src.provider, src.source_site)"
+                    class="shrink-0 rounded bg-teal/15 px-1 py-0.5 text-[9px] font-semibold text-teal"
+                  >
+                    Приоритет
+                  </span>
+                </div>
                 <div class="flex shrink-0 items-center gap-1">
                   <span
                     class="rounded border px-1.5 py-0.5 font-mono-tabular text-[9px] font-semibold"
@@ -303,7 +343,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
                   </span>
                 </div>
               </div>
-              <p class="mt-0.5 line-clamp-2 text-[11px] text-ink-muted">{{ src.title }}</p>
+              <p class="mt-1 line-clamp-2 text-[11px] text-ink-muted">{{ src.title }}</p>
             </button>
           </div>
         </div>

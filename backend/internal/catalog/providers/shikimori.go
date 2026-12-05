@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 )
@@ -101,61 +102,26 @@ func (s *Shikimori) Details(ctx context.Context, externalID string) (*catalog.Ca
 			Original string `json:"original"`
 		} `json:"image"`
 	}
-	if err := doGetJSON(ctx, s.Client, fmt.Sprintf("%s/api/animes/%s", s.BaseURL, url.PathEscape(idStr)), nil, &info); err != nil {
-		return nil, err
+	var infoErr error
+	var roles []shikiRoleRow
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		infoErr = doGetJSON(ctx, s.Client, fmt.Sprintf("%s/api/animes/%s", s.BaseURL, url.PathEscape(idStr)), nil, &info)
+	}()
+	go func() {
+		defer wg.Done()
+		_ = doGetJSON(ctx, s.Client, fmt.Sprintf("%s/api/animes/%s/roles", s.BaseURL, url.PathEscape(idStr)), nil, &roles)
+	}()
+	wg.Wait()
+
+	if infoErr != nil {
+		return nil, infoErr
 	}
 
-	var roles []struct {
-		Roles     []string `json:"roles"`
-		Character *struct {
-			ID      int64  `json:"id"`
-			Name    string `json:"name"`
-			Russian string `json:"russian"`
-			Image   struct {
-				Original string `json:"original"`
-			} `json:"image"`
-		} `json:"character"`
-	}
-	_ = doGetJSON(ctx, s.Client, fmt.Sprintf("%s/api/animes/%s/roles", s.BaseURL, url.PathEscape(idStr)), nil, &roles)
-
-	chars := make([]catalog.CatalogCharacter, 0)
-	for _, r := range roles {
-		if r.Character == nil {
-			continue
-		}
-		roleName := "Supporting"
-		for _, tag := range r.Roles {
-			if strings.EqualFold(tag, "Main") {
-				roleName = "Main"
-				break
-			}
-		}
-		avatar := ""
-		if r.Character.Image.Original != "" {
-			if strings.HasPrefix(r.Character.Image.Original, "http") {
-				avatar = r.Character.Image.Original
-			} else {
-				avatar = s.BaseURL + r.Character.Image.Original
-			}
-		}
-		name := strings.TrimSpace(r.Character.Russian)
-		if name == "" {
-			name = strings.TrimSpace(r.Character.Name)
-		}
-		chars = append(chars, catalog.CatalogCharacter{
-			ID:      fmt.Sprintf("shiki-char-%d", r.Character.ID),
-			Name:    name,
-			Role:    roleName,
-			Aliases: buildCharacterAliases(r.Character.Name, r.Character.Russian),
-			Avatar:  avatar,
-		})
-	}
-	sort.SliceStable(chars, func(i, j int) bool {
-		return chars[i].Role == "Main" && chars[j].Role != "Main"
-	})
-	if len(chars) > 28 {
-		chars = chars[:28]
-	}
+	chars := parseShikimoriRoles(s.BaseURL, roles, 60)
 
 	eps := make([]catalog.CatalogEpisode, 0, info.Episodes)
 	durSec := info.Duration * 60
@@ -174,10 +140,7 @@ func (s *Shikimori) Details(ctx context.Context, externalID string) (*catalog.Ca
 	if len(info.AiredOn) >= 4 {
 		year, _ = strconv.Atoi(info.AiredOn[:4])
 	}
-	poster := ""
-	if info.Image.Original != "" {
-		poster = s.BaseURL + info.Image.Original
-	}
+	poster := resolveShikimoriAssetURL(s.BaseURL, info.Image.Original)
 	return &catalog.CatalogDetails{
 		Item: catalog.CatalogItem{
 			ID:            fmt.Sprintf("shikimori:%d", info.ID),
@@ -195,6 +158,144 @@ func (s *Shikimori) Details(ctx context.Context, externalID string) (*catalog.Ca
 		Characters: chars,
 		Episodes:   eps,
 	}, nil
+}
+
+func resolveShikimoriAssetURL(baseURL, rawPath string) string {
+	p := strings.TrimSpace(rawPath)
+	if p == "" || strings.Contains(p, "missing_") {
+		return ""
+	}
+	if strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") {
+		return catalog.SanitizeHTTPSURL(p)
+	}
+	return catalog.SanitizeHTTPSURL(strings.TrimRight(baseURL, "/") + p)
+}
+
+func parseShikimoriRoles(baseURL string, roles []shikiRoleRow, limit int) []catalog.CatalogCharacter {
+	chars := make([]catalog.CatalogCharacter, 0, len(roles))
+	for _, r := range roles {
+		if r.Character == nil || r.Character.ID == 0 {
+			continue
+		}
+		roleName := "Supporting"
+		for _, tag := range r.Roles {
+			if strings.EqualFold(tag, "Main") {
+				roleName = "Main"
+				break
+			}
+		}
+		img := r.Character.Image.Original
+		if img == "" {
+			img = r.Character.Image.Preview
+		}
+		avatar := resolveShikimoriAssetURL(baseURL, img)
+		name := strings.TrimSpace(r.Character.Russian)
+		if name == "" {
+			name = strings.TrimSpace(r.Character.Name)
+		}
+		if name == "" {
+			continue
+		}
+		chars = append(chars, catalog.CatalogCharacter{
+			ID:      fmt.Sprintf("shiki-char-%d", r.Character.ID),
+			Name:    name,
+			Role:    roleName,
+			Aliases: buildCharacterAliases(r.Character.Name, r.Character.Russian),
+			Avatar:  avatar,
+		})
+	}
+	sort.SliceStable(chars, func(i, j int) bool {
+		return chars[i].Role == "Main" && chars[j].Role != "Main"
+	})
+	if limit > 0 && len(chars) > limit {
+		chars = chars[:limit]
+	}
+	return chars
+}
+
+// FetchShikimoriAnimeRoles fetches Main & Supporting character roles (with RU/EN aliases) for a MAL ID.
+func FetchShikimoriAnimeRoles(ctx context.Context, client *http.Client, baseURL string, malID int64) []catalog.CatalogCharacter {
+	if malID <= 0 {
+		return nil
+	}
+	if baseURL == "" {
+		baseURL = "https://shikimori.io"
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+	var roles []shikiRoleRow
+	if err := doGetJSON(ctx, client, fmt.Sprintf("%s/api/animes/%d/roles", baseURL, malID), map[string]string{
+		"User-Agent": "DubDeskStudio/2.0",
+	}, &roles); err != nil {
+		return nil
+	}
+	return parseShikimoriRoles(baseURL, roles, 60)
+}
+
+// SearchShikimoriAnimeMALID resolves the closest Shikimori/MAL anime ID for candidate EN/RU titles.
+func SearchShikimoriAnimeMALID(ctx context.Context, client *http.Client, baseURL, titleEn, titleRu string) int64 {
+	if baseURL == "" {
+		baseURL = "https://shikimori.io"
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+
+	seenQ := make(map[string]struct{})
+	var queries []string
+	addQ := func(s string) {
+		s = strings.TrimSpace(s)
+		if len([]rune(s)) < 2 {
+			return
+		}
+		k := strings.ToLower(s)
+		if _, ok := seenQ[k]; ok {
+			return
+		}
+		seenQ[k] = struct{}{}
+		queries = append(queries, s)
+	}
+	addQ(titleEn)
+	addQ(titleRu)
+	if before, _, ok := strings.Cut(titleEn, ":"); ok && len([]rune(strings.TrimSpace(before))) >= 4 {
+		addQ(before)
+	}
+	if before, _, ok := strings.Cut(titleRu, ":"); ok && len([]rune(strings.TrimSpace(before))) >= 4 {
+		addQ(before)
+	}
+	if len(queries) > 3 {
+		queries = queries[:3]
+	}
+
+	var bestID int64
+	bestSim := 0.0
+	for _, q := range queries {
+		var rows []struct {
+			ID      int64  `json:"id"`
+			Name    string `json:"name"`
+			Russian string `json:"russian"`
+		}
+		endpoint := fmt.Sprintf("%s/api/animes?search=%s&limit=5", baseURL, url.QueryEscape(q))
+		if err := doGetJSON(ctx, client, endpoint, map[string]string{
+			"User-Agent": "DubDeskStudio/2.0",
+		}, &rows); err != nil {
+			continue
+		}
+		for _, h := range rows {
+			sim := 0.0
+			if titleEn != "" {
+				sim = max(sim, catalog.ComputeTitleSimilarity(titleEn, h.Name), catalog.ComputeTitleSimilarity(titleEn, h.Russian))
+			}
+			if titleRu != "" {
+				sim = max(sim, catalog.ComputeTitleSimilarity(titleRu, h.Russian), catalog.ComputeTitleSimilarity(titleRu, h.Name))
+			}
+			if sim >= 0.45 && sim > bestSim {
+				bestSim = sim
+				bestID = h.ID
+			}
+		}
+		if bestSim >= 0.90 {
+			break
+		}
+	}
+	return bestID
 }
 
 func (s *Shikimori) Subtitles(_ context.Context, _ catalog.SubtitleQuery) ([]catalog.SubtitleTrack, error) {

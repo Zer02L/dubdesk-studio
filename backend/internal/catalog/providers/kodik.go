@@ -13,9 +13,10 @@ import (
 )
 
 var (
-	reKodikOrigLabel     = regexp.MustCompile(`(?i)субтитр|subtitles?|оригинал|raw|японск`)
+	reKodikOrigLabel     = regexp.MustCompile(`(?i)субтитр|subtitles?|оригинал|original|raw|японск|japanese|без\s*субтитр|no\s*sub`)
 	reKodikSubTag        = regexp.MustCompile(`(?i)субтитр|sub`)
-	reKodikCleanOrig     = regexp.MustCompile(`(?i)оригинал|raw|без\s*субтитр`)
+	reKodikBezSub        = regexp.MustCompile(`(?i)(?:без\s*субтитр[а-яё]*|(?:no|without)\s*sub(?:titles?)?)`)
+	reKodikCleanOrig     = regexp.MustCompile(`(?i)оригинал|original|raw|без\s*субтитр|японск|japanese|no\s*sub`)
 	reKodikHttpPrefix    = regexp.MustCompile(`(?i)^(?:https?:)?//[a-z0-9.-]+/`)
 	reKodikUrlParams     = regexp.MustCompile(`urlParams\s*=\s*'([^']+)'`)
 	reKodikVInfoType     = regexp.MustCompile(`vInfo\.type\s*=\s*["']([^"']+)["']`)
@@ -37,7 +38,11 @@ func IsAllowedKodikIframe(rawURL string) string {
 		return ""
 	}
 	host := strings.ToLower(u.Hostname())
-	if host == "kodikplayer.com" || strings.HasSuffix(host, ".kodikplayer.com") || host == "kodik.info" || host == "aniqit.com" {
+	if host == "kodikplayer.com" || strings.HasSuffix(host, ".kodikplayer.com") ||
+		host == "kodik.info" ||
+		host == "aniqit.com" ||
+		host == "kodik.cc" || strings.HasSuffix(host, ".kodik.cc") ||
+		host == "kodik.biz" || strings.HasSuffix(host, ".kodik.biz") {
 		return u.String()
 	}
 	return ""
@@ -55,7 +60,11 @@ func IsAllowedKodikTranslation(label string) bool {
 }
 
 func IsCleanOriginalKodikLabel(label string) bool {
-	return reKodikCleanOrig.MatchString(label) && !reKodikSubTag.MatchString(label)
+	if !reKodikCleanOrig.MatchString(label) {
+		return false
+	}
+	stripped := reKodikBezSub.ReplaceAllString(label, " ")
+	return !reKodikSubTag.MatchString(stripped)
 }
 
 func RankKodikTranslation(label string) int {

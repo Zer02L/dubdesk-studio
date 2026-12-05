@@ -54,15 +54,17 @@ function makeItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
 function makeSource(overrides: Partial<OnlineVideoSource> = {}): OnlineVideoSource {
   return {
     id: 'src-1',
-    provider: 'anisubtv',
-    source_label: 'AniSub.tv',
+    provider: 'yummyanime_tv',
+    source_site: 'yummyanime.tv',
+    source_label: 'yummyanime.tv (Оригинал, без субт.)',
     title: 'Episode 1',
-    stream_url: 'https://anisub.watchflix.tech/ep1.mp4',
-    stream_type: 'mp4',
-    quality: '1080p',
+    stream_url: 'https://kodik-cdn.com/ep1.m3u8',
+    stream_type: 'hls',
+    quality: '720p',
     proxy_required: true,
     has_russian_dub: false,
-    has_subtitles: true,
+    has_subtitles: false,
+    subtitle_mode: 'none',
     is_original_audio: true,
     score: 294,
     duration_sec: 1440,
@@ -200,8 +202,9 @@ describe('Catalog -> Studio player immediate transfer', () => {
     await promise;
 
     expect(projectStore.catalogLoading).toBe(false);
-    expect(projectStore.activeVideoUrl).toBe('https://anisub.watchflix.tech/ep1.mp4');
-    expect(projectStore.activeVideoKind).toBe('mp4');
+    expect(projectStore.activeVideoUrl).toBe('https://kodik-cdn.com/ep1.m3u8');
+    expect(projectStore.activeVideoKind).toBe('hls');
+    expect(projectStore.activeVideoSourceSite).toBe('yummyanime.tv');
     expect(projectStore.activeVideoProxyRequired).toBe(true);
     expect(callOrder).toContain('attachUrl');
     expect(callOrder.indexOf('batchChars')).toBeGreaterThan(-1);
@@ -368,7 +371,8 @@ describe('Catalog -> Studio player immediate transfer', () => {
             rel_path: 'https://anisub.watchflix.tech/ep1.mp4',
             codec_info_json: JSON.stringify({
               kind: 'mp4',
-              label: 'AniSub.tv · E01 (1080p)',
+              label: 'anisub.tv · E01 (1080p)',
+              source_site: 'anisub.tv',
               proxy_required: true,
             }),
             audio_track_index: 0,
@@ -383,19 +387,24 @@ describe('Catalog -> Studio player immediate transfer', () => {
     projectStore.resolveDefaultVideoSource();
     expect(projectStore.activeVideoUrl).toBe('https://anisub.watchflix.tech/ep1.mp4');
     expect(projectStore.activeVideoKind).toBe('mp4');
-    expect(projectStore.activeVideoLabel).toBe('AniSub.tv · E01 (1080p)');
+    expect(projectStore.activeVideoLabel).toBe('anisub.tv · E01 (1080p)');
+    expect(projectStore.activeVideoSourceSite).toBe('anisub.tv');
     expect(projectStore.activeVideoProxyRequired).toBe(true);
 
     const src1 = makeSource({
       id: 's1',
-      source_label: 'AniSub.tv',
+      provider: 'anisubtv',
+      source_site: 'anisub.tv',
+      source_label: 'anisub.tv',
       stream_url: 'https://anisub.watchflix.tech/ep1.mp4',
       stream_type: 'mp4',
       proxy_required: true,
     });
     const src2 = makeSource({
       id: 's2',
-      source_label: 'Kodik HLS',
+      provider: 'kodik_yummy',
+      source_site: 'old.yummyani.me',
+      source_label: 'old.yummyani.me (Kodik)',
       stream_url: 'https://kodik-cdn.com/master.m3u8',
       stream_type: 'hls',
       quality: '720p',
@@ -407,6 +416,7 @@ describe('Catalog -> Studio player immediate transfer', () => {
     expect(next?.id).toBe('s2');
     expect(projectStore.activeVideoUrl).toBe('https://kodik-cdn.com/master.m3u8');
     expect(projectStore.activeVideoKind).toBe('hls');
+    expect(projectStore.activeVideoSourceSite).toBe('old.yummyani.me');
     expect(projectStore.activeVideoProxyRequired).toBe(false);
     expect(projectStore.tryNextCatalogVideoFallback()).toBeNull();
   });
@@ -606,5 +616,118 @@ describe('Catalog -> Studio player immediate transfer', () => {
 
     expect(ass).toContain('{\\c&H8800FF&}Привет!');
     expect(ass).toContain('\\N{\\fs41\\c&HDDDDDD&}Hello!');
+  });
+
+  it('pulls anime characters via fallback search and upgrades subbed video to clean original after enrichment', async () => {
+    const projectStore = useProjectStore();
+    const catalogStore = useCatalogStore();
+
+    projectStore.applySnapshot(makeSnapshot());
+
+    const subbedSrc = makeSource({
+      id: 'subbed-first',
+      provider: 'otakujoy',
+      source_site: 'otakujoy.fun',
+      stream_url: 'https://cdnjoyka.ru/subbed.mp4',
+      stream_type: 'mp4',
+      has_subtitles: true,
+      subtitle_mode: 'ru',
+    });
+    const cleanSrc = makeSource({
+      id: 'clean-yummytv',
+      provider: 'yummyanime_tv',
+      source_site: 'yummyanime.tv',
+      stream_url: 'https://kodik-cdn.com/clean.m3u8',
+      stream_type: 'hls',
+      has_subtitles: false,
+      subtitle_mode: 'none',
+    });
+
+    const callOrder: string[] = [];
+    const attachedBodies: Array<{ source_site?: string; url?: string }> = [];
+    let videoCalls = 0;
+
+    vi.spyOn(apiClient, 'GET').mockImplementation((async (url: string) => {
+      if (url === '/api/catalog/details') {
+        return {
+          data: {
+            item: makeItem({ title_romaji: 'Sousou no Frieren' }),
+            characters: [],
+            episodes: [{ number: 1, title: 'Эпизод 1', duration_sec: 1440 }],
+          },
+        };
+      }
+      if (url === '/api/catalog/videos') {
+        videoCalls++;
+        if (videoCalls === 1) {
+          return { data: { sources: [subbedSrc], statuses: [] } };
+        }
+        return { data: { sources: [cleanSrc, subbedSrc], statuses: [] } };
+      }
+      if (url === '/api/catalog/characters/search') {
+        callOrder.push('charSearchFallback');
+        return {
+          data: {
+            characters: [
+              { id: 'c1', name: 'Фрирен', role: 'Main', gender: 'female', source: 'Shikimori', aliases: ['Frieren'] },
+              { id: 'c2', name: 'Химмель', role: 'Supporting', gender: 'male', source: 'AniList', aliases: ['Himmel'] },
+            ],
+          },
+        };
+      }
+      if (url === '/api/projects/{id}/casting/workload') {
+        return { data: { all_conflicts: [], workloads: [] } };
+      }
+      return { data: undefined };
+    }) as unknown as typeof apiClient.GET);
+
+    vi.spyOn(apiClient, 'PATCH').mockResolvedValue({ data: makeSnapshot() } as never);
+    vi.spyOn(apiClient, 'POST').mockImplementation((async (url: string, opts?: { body?: Record<string, unknown> }) => {
+      if (url === '/api/projects/{id}/media/attach-url') {
+        attachedBodies.push((opts?.body || {}) as { source_site?: string; url?: string });
+        return {
+          data: {
+            id: 'm1',
+            project_id: 'proj-test',
+            kind: 'online_stream',
+            rel_path: String(opts?.body?.url || ''),
+            codec_info_json: JSON.stringify({ source_site: opts?.body?.source_site }),
+            audio_track_index: 0,
+            duration_ms: 1440000,
+            sample_rate: 48000,
+            created_at: 2000,
+          },
+        };
+      }
+      if (url === '/api/projects/{id}/characters/batch') {
+        callOrder.push('batchChars');
+        return {
+          data: {
+            characters: [
+              { id: 'ch1', project_id: 'proj-test', name: 'Фрирен', role: 'Main', gender: 'female', color_hex: '#3B82F6', muted: false, solo: false, note: '', aliases: ['Frieren'] },
+              { id: 'ch2', project_id: 'proj-test', name: 'Химмель', role: 'Supporting', gender: 'male', color_hex: '#14B8A6', muted: false, solo: false, note: '', aliases: ['Himmel'] },
+            ],
+          },
+        };
+      }
+      if (url === '/api/projects/{id}/catalog/import-best-subtitles') {
+        callOrder.push('importSubs');
+        return { data: { count: 10, snapshot: makeSnapshot() } };
+      }
+      return { error: { detail: 'none' } };
+    }) as unknown as typeof apiClient.POST);
+
+    await catalogStore.openItemInStudio(makeItem());
+
+    expect(catalogStore.charactersLoading).toBe(false);
+    expect(callOrder).toEqual(['charSearchFallback', 'batchChars', 'importSubs']);
+    expect(projectStore.activeVideoUrl).toBe('https://kodik-cdn.com/clean.m3u8');
+    expect(projectStore.activeVideoSourceSite).toBe('yummyanime.tv');
+    expect(catalogStore.episodePrep?.videoStatus).toBe('clean');
+    expect(catalogStore.episodePrep?.videoSourceSite).toBe('yummyanime.tv');
+    expect(attachedBodies[attachedBodies.length - 1]).toMatchObject({
+      url: 'https://kodik-cdn.com/clean.m3u8',
+      source_site: 'yummyanime.tv',
+    });
   });
 });

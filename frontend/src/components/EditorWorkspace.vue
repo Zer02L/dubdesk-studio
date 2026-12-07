@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
-import { ListVideo, SlidersHorizontal, X } from '@lucide/vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { Film, ListVideo, SlidersHorizontal, X } from '@lucide/vue';
+import { useViewport } from '../composables/useViewport';
 import { useProjectStore } from '../stores/project';
 import { useTransportStore } from '../stores/transport';
 import type { EditorLayoutPreset } from './video/MonitorHeaderBar.vue';
@@ -20,17 +21,41 @@ const emit = defineEmits<{
 
 const projectStore = useProjectStore();
 const transport = useTransportStore();
+const { isMobile } = useViewport();
 
 const layoutPreset = ref<EditorLayoutPreset>('montage');
 const inspectorTab = ref<InspectorTab>('style');
 const compactDrawer = ref<'script' | 'inspector' | null>(null);
 const subtitleDrawerOpen = ref(false);
+const mobileTimelineOpen = ref(false);
+const timelineHeightPx = ref(236);
+
+let resizingTimeline = false;
+let resizeStartY = 0;
+let resizeStartH = 236;
 
 const inspectorTabs: Array<{ id: InspectorTab; label: string }> = [
   { id: 'style', label: 'Субтитры' },
   { id: 'roles', label: 'Роли' },
   { id: 'cue', label: 'Реплика' },
 ];
+
+const showTimeline = computed(() => {
+  if (layoutPreset.value === 'watch') return false;
+  if (isMobile.value) return mobileTimelineOpen.value;
+  return true;
+});
+
+const effectiveTimelineHeight = computed(() => {
+  if (isMobile.value) return 196;
+  if (layoutPreset.value === 'balanced') return Math.min(timelineHeightPx.value, 184);
+  return timelineHeightPx.value;
+});
+
+function openCompactInspector(tab: InspectorTab): void {
+  inspectorTab.value = tab;
+  compactDrawer.value = 'inspector';
+}
 
 function openSubtitleStyler(): void {
   inspectorTab.value = 'style';
@@ -40,6 +65,38 @@ function openSubtitleStyler(): void {
     subtitleDrawerOpen.value = true;
   }
 }
+
+function startTimelineResize(e: PointerEvent): void {
+  if (isMobile.value || layoutPreset.value !== 'montage') return;
+  resizingTimeline = true;
+  resizeStartY = e.clientY;
+  resizeStartH = timelineHeightPx.value;
+  (e.currentTarget as HTMLElement)?.setPointerCapture?.(e.pointerId);
+}
+
+function onTimelineResizeMove(e: PointerEvent): void {
+  if (!resizingTimeline) return;
+  const delta = resizeStartY - e.clientY;
+  timelineHeightPx.value = Math.max(136, Math.min(420, resizeStartH + delta));
+}
+
+function stopTimelineResize(e: PointerEvent): void {
+  if (!resizingTimeline) return;
+  resizingTimeline = false;
+  (e.currentTarget as HTMLElement)?.releasePointerCapture?.(e.pointerId);
+}
+
+function handleEscape(e: KeyboardEvent): void {
+  if (e.key !== 'Escape') return;
+  if (subtitleDrawerOpen.value) {
+    subtitleDrawerOpen.value = false;
+  } else if (compactDrawer.value) {
+    compactDrawer.value = null;
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', handleEscape));
+onBeforeUnmount(() => window.removeEventListener('keydown', handleEscape));
 
 watch(layoutPreset, (val) => {
   if (val === 'montage') {
@@ -72,26 +129,53 @@ watch(
 
       <!-- Center: Video Monitor -->
       <section class="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <!-- Narrow viewport quick drawers -->
+        <!-- Narrow viewport quick drawers & timeline toggle -->
         <div
           v-if="layoutPreset === 'montage'"
-          class="flex items-center justify-between gap-2 border-b border-hairline bg-canvas px-3 py-1 text-[11px] lg:hidden"
+          class="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-hairline bg-canvas px-2.5 py-1 text-[11px] lg:hidden"
         >
           <button
             type="button"
-            class="flex items-center gap-1.5 rounded border border-hairline bg-elevated px-2 py-1 text-ink hover:border-amber/50 md:hidden"
+            class="flex shrink-0 items-center gap-1.5 rounded border px-2 py-1 transition-colors md:hidden"
+            :class="
+              compactDrawer === 'script'
+                ? 'border-amber bg-amber/15 text-amber font-semibold'
+                : 'border-hairline bg-elevated text-ink hover:border-amber/50'
+            "
             @click="compactDrawer = compactDrawer === 'script' ? null : 'script'"
           >
             <ListVideo class="h-3.5 w-3.5 text-amber" />
             <span>Реплики ({{ projectStore.snapshot?.cues.length || 0 }})</span>
           </button>
+
+          <button
+            v-for="tb in inspectorTabs"
+            :key="tb.id"
+            type="button"
+            class="flex shrink-0 items-center gap-1 rounded border px-2 py-1 transition-colors"
+            :class="
+              compactDrawer === 'inspector' && inspectorTab === tb.id
+                ? 'border-amber bg-amber/15 text-amber font-semibold'
+                : 'border-hairline bg-elevated text-ink-muted hover:border-amber/50 hover:text-ink'
+            "
+            @click="openCompactInspector(tb.id)"
+          >
+            <SlidersHorizontal v-if="tb.id === 'style'" class="h-3 w-3 text-amber" />
+            <span>{{ tb.label }}</span>
+          </button>
+
           <button
             type="button"
-            class="ml-auto flex items-center gap-1.5 rounded border border-hairline bg-elevated px-2 py-1 text-ink hover:border-amber/50"
-            @click="compactDrawer = compactDrawer === 'inspector' ? null : 'inspector'"
+            class="ml-auto flex shrink-0 items-center gap-1 rounded border px-2 py-1 transition-colors md:hidden"
+            :class="
+              mobileTimelineOpen
+                ? 'border-teal/60 bg-teal/15 text-teal font-semibold'
+                : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+            "
+            @click="mobileTimelineOpen = !mobileTimelineOpen"
           >
-            <SlidersHorizontal class="h-3.5 w-3.5 text-amber" />
-            <span>Инспектор (Субтитры / Роли / Реплика)</span>
+            <Film class="h-3 w-3" />
+            <span>Таймлайн</span>
           </button>
         </div>
 
@@ -140,7 +224,10 @@ watch(
         @click="compactDrawer = null"
       >
         <div
-          class="flex h-full w-full max-w-[360px] flex-col border-l border-border-strong bg-surface shadow-2xl"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="compactDrawer === 'script' ? 'Сценарий' : 'Инспектор'"
+          class="flex h-full w-[min(360px,92vw)] flex-col border-l border-border-strong bg-surface shadow-2xl"
           @click.stop
         >
           <div class="flex shrink-0 items-center justify-between border-b border-hairline px-3.5 py-2 text-xs">
@@ -191,7 +278,10 @@ watch(
         @click="subtitleDrawerOpen = false"
       >
         <div
-          class="flex h-full w-full max-w-[360px] flex-col border-l border-border-strong bg-surface shadow-2xl"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Настройка субтитров"
+          class="flex h-full w-[min(360px,92vw)] flex-col border-l border-border-strong bg-surface shadow-2xl"
           @click.stop
         >
           <div class="flex shrink-0 items-center justify-between border-b border-hairline px-3.5 py-2 text-xs">
@@ -212,11 +302,28 @@ watch(
       </div>
     </div>
 
+    <!-- Desktop timeline drag-resize splitter -->
+    <div
+      v-if="showTimeline && !isMobile && layoutPreset === 'montage'"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Изменить высоту таймлайна"
+      title="Потяните для изменения высоты таймлайна (двойной клик — сброс)"
+      class="hidden h-1.5 shrink-0 cursor-row-resize items-center justify-center border-t border-hairline bg-canvas transition-colors hover:bg-amber/30 md:flex"
+      @pointerdown="startTimelineResize"
+      @pointermove="onTimelineResizeMove"
+      @pointerup="stopTimelineResize"
+      @pointercancel="stopTimelineResize"
+      @dblclick="timelineHeightPx = 236"
+    >
+      <span class="h-0.5 w-10 rounded-full bg-border-strong" />
+    </div>
+
     <!-- Bottom Multi-Track Timeline -->
     <div
-      v-if="layoutPreset !== 'watch'"
+      v-if="showTimeline"
       class="shrink-0"
-      :class="layoutPreset === 'balanced' ? 'h-[172px] xl:h-[192px]' : 'h-[236px] xl:h-[264px]'"
+      :style="{ height: `${effectiveTimelineHeight}px` }"
     >
       <CanvasTimeline
         @seek="transport.requestSeek($event)"

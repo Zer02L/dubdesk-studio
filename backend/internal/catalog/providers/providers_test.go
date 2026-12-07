@@ -1089,3 +1089,28 @@ func TestSubtitleVideoMatchingHelpers(t *testing.T) {
 		t.Fatal("expected 44m subtitle to be rejected for 24m video")
 	}
 }
+
+func TestPhoneticCharKeyAndTransliteration(t *testing.T) {
+	pairs := [][2]string{
+		{"Кваль", "Qual"},
+		{"Фрирен", "Frieren"},
+		{"Химмель", "Himmel"},
+		{"Ферн", "Fern"},
+		{"Штарк", "Stark"},
+		{"Айзен", "Eisen"},
+		{"Заин", "Sein"},
+		{"Штольц", "Stolz"},
+		{"shtolts", "Stolz"},
+		{"Шварц", "Schwarz"},
+	}
+	for _, pair := range pairs {
+		ka := catalog.PhoneticCharKey(pair[0])
+		kb := catalog.PhoneticCharKey(pair[1])
+		if ka == "" || ka != kb {
+			t.Fatalf("expected PhoneticCharKey(%q)=%q to match PhoneticCharKey(%q)=%q", pair[0], ka, pair[1], kb)
+		}
+	}
+	if tr := catalog.TransliterateCyrillicToLatin("Кваль"); tr != "kval" {
+		t.Fatalf("expected transliteration 'kval', got %q", tr)
+	}
+}

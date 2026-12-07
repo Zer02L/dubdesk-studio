@@ -88,7 +88,7 @@ When the user requests a durable behavior change, record it here or in the relev
 - **Browser Isolation Headers**: `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` are enforced in both Go middleware (`backend/internal/api/router.go`) and the Vite dev server (`frontend/vite.config.ts`).
 - **UI Locale**: Russian primary UI copy (`<html lang="ru">`), retaining English for code identifiers and technical/DAW/provider terms (`HLS`, `Syncplay`, `Double-Ender`, `OPFS`, `REAPER .RPP`, `OpenTimelineIO`, `FFmpeg`, `mpv`, `ASS/SRT/VTT/CSV`, `Rythmo-Band`).
 - **Root Ownership**: Owns `README.md`, `start.sh`, `mise.toml`, `flake.nix`, `.gitignore`, `.github/workflows/ci.yml`, and the gitignored `.dubdesk-data/` runtime directory.
-- **Repo Verification**: `mise run check` (`lint:cgo`, `test:backend`, `test:frontend`, `vuln`), or direct equivalents:
+- **Repo Verification**: `mise run check` (`lint:cgo`, `lint:backend`, `test:backend`, `test:frontend`, `vuln`), or direct equivalents:
   - `cd backend && CGO_ENABLED=0 go test -count=1 ./...`
   - `cd backend && make lint-cgo`
   - `cd frontend && pnpm run typecheck && pnpm run test`

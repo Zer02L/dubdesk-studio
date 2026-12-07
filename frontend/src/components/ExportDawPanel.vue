@@ -123,15 +123,15 @@ async function dispatchAI(kind: 'demucs' | 'whisperx' | 'denoise'): Promise<void
 </script>
 
 <template>
-  <div class="grid gap-4 lg:grid-cols-12">
+  <div class="mx-auto grid w-full max-w-[1440px] gap-3 sm:gap-4 lg:grid-cols-12">
     <!-- Left: DAW Exports & Subtitles -->
-    <section class="space-y-4 rounded-lg border border-hairline bg-surface p-4 text-xs lg:col-span-6">
+    <section class="space-y-4 rounded-lg border border-hairline bg-surface p-3 text-xs sm:p-4 lg:col-span-6">
       <div class="flex items-center gap-2 border-b border-hairline pb-3">
         <Download class="h-4 w-4 shrink-0 text-amber" />
         <h2 class="font-display text-sm font-bold text-ink">Экспорт в DAW (.RPP / .otio) и субтитры</h2>
       </div>
 
-      <div v-if="projectStore.projectId" class="grid gap-2 sm:grid-cols-3">
+      <div v-if="projectStore.projectId" class="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <a
           :href="exportDownloadUrl(projectStore.projectId, 'rpp')"
           class="flex flex-col gap-1 rounded border border-border-strong bg-elevated p-3 hover:border-amber hover:bg-hover"
@@ -206,7 +206,7 @@ async function dispatchAI(kind: 'demucs' | 'whisperx' | 'denoise'): Promise<void
     </section>
 
     <!-- Right: 2-Stage FFmpeg Render & Optional AI Worker -->
-    <section class="space-y-4 rounded-lg border border-hairline bg-surface p-4 text-xs lg:col-span-6">
+    <section class="space-y-4 rounded-lg border border-hairline bg-surface p-3 text-xs sm:p-4 lg:col-span-6">
       <div class="flex items-center gap-2 border-b border-hairline pb-3">
         <Film class="h-4 w-4 shrink-0 text-amber" />
         <h2 class="font-display text-sm font-bold text-ink">Встроенный 2-ступенчатый рендер (FFmpeg)</h2>
@@ -247,7 +247,7 @@ async function dispatchAI(kind: 'demucs' | 'whisperx' | 'denoise'): Promise<void
         <button
           type="button"
           :disabled="renderBusy || !systemStore.health?.ffmpeg.available"
-          class="rounded bg-amber px-4 py-1.5 font-bold text-canvas hover:opacity-90 disabled:opacity-50"
+          class="w-full rounded bg-amber px-4 py-1.5 font-bold text-canvas hover:opacity-90 disabled:opacity-50 sm:w-auto"
           @click="startRender"
         >
           {{ renderBusy ? 'Запуск...' : 'Собрать финал (Sidechain Ducking)' }}

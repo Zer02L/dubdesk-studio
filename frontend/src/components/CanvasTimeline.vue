@@ -7,6 +7,7 @@ import { useTransportStore } from '../stores/transport';
 import TimelineToolbar from './timeline/TimelineToolbar.vue';
 import {
   drawTimelineCanvas,
+  getTimelineLabelWidth,
   TIMELINE_LAYOUT,
   type TimelineLane,
   type TimelineMode,
@@ -100,7 +101,7 @@ async function toggleCharMute(charId: string, nextMuted: boolean): Promise<void>
     params: { path: { charId } },
     body: { muted: nextMuted },
   });
-  await projectStore.openProject(projectStore.projectId);
+  await projectStore.refreshProjectSnapshot();
 }
 
 const {
@@ -188,21 +189,7 @@ async function handleAudioUpload(e: Event): Promise<void> {
 }
 
 async function addCueHere(): Promise<void> {
-  if (!projectStore.projectId) return;
-  const s = Math.round(transport.currentTimeSec * 1000);
-  const { data } = await apiClient.POST('/api/projects/{id}/cues', {
-    params: { path: { id: projectStore.projectId } },
-    body: {
-      character_id: projectStore.snapshot?.characters[0]?.id || '',
-      start_ms: s,
-      end_ms: s + 2500,
-      text: 'Новая реплика',
-    },
-  });
-  if (data) {
-    await projectStore.openProject(projectStore.projectId);
-    projectStore.selectedCueId = data.id;
-  }
+  await projectStore.createCueAt(Math.round(transport.currentTimeSec * 1000));
 }
 
 watch(
@@ -219,7 +206,8 @@ watch(
   ],
   () => {
     if (transport.autoFollow && transport.playing && containerRef.value) {
-      const trackW = Math.max(100, containerRef.value.clientWidth - TIMELINE_LAYOUT.laneLabelWidth);
+      const labelW = getTimelineLabelWidth(containerRef.value.clientWidth);
+      const trackW = Math.max(100, containerRef.value.clientWidth - labelW);
       const visibleSpanSec = trackW / transport.zoomPxPerSec;
       if (
         transport.currentTimeSec > transport.scrollStartSec + visibleSpanSec * 0.85 ||

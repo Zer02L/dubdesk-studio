@@ -1,6 +1,7 @@
 import { onBeforeUnmount, onMounted, ref, type ComputedRef, type Ref } from 'vue';
 import type { CueDTO } from '../../api/client';
 import {
+  getTimelineLabelWidth,
   hitTestTimelineCue,
   TIMELINE_LAYOUT,
   type TimelineDragAction,
@@ -53,6 +54,15 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
     cachedCanvasRect = null;
   }
 
+  function getLabelWidth(providedRect?: DOMRect): number {
+    const w =
+      providedRect?.width ||
+      opts.canvasRef.value?.clientWidth ||
+      opts.containerRef.value?.clientWidth ||
+      800;
+    return getTimelineLabelWidth(w);
+  }
+
   function hitTestEvent(e: MouseEvent, providedRect?: DOMRect) {
     if (!opts.canvasRef.value) return null;
     const rect = providedRect ?? getCanvasRect();
@@ -65,6 +75,7 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
       hasSnapshot: opts.hasSnapshot(),
       zoomPxPerSec: opts.getZoomPxPerSec(),
       scrollStartSec: opts.getScrollStartSec(),
+      laneLabelWidth: getLabelWidth(rect),
     });
   }
 
@@ -75,10 +86,11 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
     if (!rect) return;
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    const { laneLabelWidth, rulerHeight, laneHeight } = TIMELINE_LAYOUT;
+    const { rulerHeight, laneHeight } = TIMELINE_LAYOUT;
+    const labelW = getLabelWidth(rect);
 
     // Toggle Mute on left header click
-    if (x < laneLabelWidth && y >= rulerHeight) {
+    if (x < labelW && y >= rulerHeight) {
       const laneIdx = Math.floor((y - rulerHeight) / laneHeight);
       const ln = opts.lanes.value[laneIdx];
       if (ln && (ln.kind === 'char' || ln.kind === 'audio')) {
@@ -115,7 +127,7 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
 
     const sec = Math.max(
       0,
-      Math.min(opts.getDurationSec(), opts.getScrollStartSec() + (x - laneLabelWidth) / opts.getZoomPxPerSec())
+      Math.min(opts.getDurationSec(), opts.getScrollStartSec() + (x - labelW) / opts.getZoomPxPerSec())
     );
     dragState = { kind: 'scrub' };
     opts.onSeek(sec);
@@ -127,14 +139,14 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
     const rect = getCanvasRect();
     if (!rect) return;
     const x = e.clientX - rect.left;
-    const { laneLabelWidth } = TIMELINE_LAYOUT;
+    const labelW = getLabelWidth(rect);
 
     if (!dragState) {
       const hit = hitTestEvent(e, rect);
       if (hit) {
         cursorStyle.value = hit.zone === 'body' ? 'grab' : 'ew-resize';
       } else {
-        cursorStyle.value = x < laneLabelWidth ? 'pointer' : 'crosshair';
+        cursorStyle.value = x < labelW ? 'pointer' : 'crosshair';
       }
       return;
     }
@@ -145,7 +157,7 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
 
     const sec = Math.max(
       0,
-      Math.min(opts.getDurationSec(), opts.getScrollStartSec() + (x - laneLabelWidth) / opts.getZoomPxPerSec())
+      Math.min(opts.getDurationSec(), opts.getScrollStartSec() + (x - labelW) / opts.getZoomPxPerSec())
     );
     if (dragState.kind === 'scrub') {
       opts.onSeek(sec);
@@ -202,7 +214,7 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
   function fitToProject(): void {
     const wrap = opts.containerRef.value;
     if (!wrap) return;
-    const trackW = Math.max(100, wrap.clientWidth - TIMELINE_LAYOUT.laneLabelWidth);
+    const trackW = Math.max(100, wrap.clientWidth - getTimelineLabelWidth(wrap.clientWidth));
     opts.setScrollStartSec(0);
     opts.setZoomPxPerSec(Math.max(6, Math.min(180, trackW / Math.max(10, opts.getDurationSec()))));
     opts.scheduleDraw();

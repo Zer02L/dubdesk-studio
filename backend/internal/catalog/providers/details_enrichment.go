@@ -218,8 +218,10 @@ func (d *DetailsEnrichmentService) enrichMALAnime(ctx context.Context, det *cata
 func characterNamesMatch(namesA, namesB []string) bool {
 	for _, a := range namesA {
 		ka := catalog.NormalizeCharNameKey(a)
+		pa := catalog.PhoneticCharKey(a)
 		fa := flipCommaName(a)
 		kfa := catalog.NormalizeCharNameKey(fa)
+		pfa := catalog.PhoneticCharKey(fa)
 		for _, b := range namesB {
 			kb := catalog.NormalizeCharNameKey(b)
 			if kb == "" {
@@ -228,9 +230,17 @@ func characterNamesMatch(namesA, namesB []string) bool {
 			if (ka != "" && ka == kb) || (kfa != "" && kfa == kb) {
 				return true
 			}
+			pb := catalog.PhoneticCharKey(b)
+			if len(pb) >= 3 && ((len(pa) >= 3 && catalog.HasCyrillic(a) != catalog.HasCyrillic(b) && pa == pb) || (len(pfa) >= 3 && catalog.HasCyrillic(fa) != catalog.HasCyrillic(b) && pfa == pb)) {
+				return true
+			}
 			if fb := flipCommaName(b); fb != "" {
 				kfb := catalog.NormalizeCharNameKey(fb)
 				if (ka != "" && ka == kfb) || (kfa != "" && kfa == kfb) {
+					return true
+				}
+				pfb := catalog.PhoneticCharKey(fb)
+				if len(pfb) >= 3 && ((len(pa) >= 3 && catalog.HasCyrillic(a) != catalog.HasCyrillic(fb) && pa == pfb) || (len(pfa) >= 3 && catalog.HasCyrillic(fa) != catalog.HasCyrillic(fb) && pfa == pfb)) {
 					return true
 				}
 			}

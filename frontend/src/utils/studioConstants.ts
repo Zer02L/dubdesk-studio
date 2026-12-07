@@ -1,6 +1,45 @@
+import type { MediaAssetDTO } from '../api/client';
 import bridgeCockpitImg from '../assets/images/anime_scene_bridge_cockpit_1796198122881.webp';
 import neonAlleyImg from '../assets/images/anime_scene_neon_alley_1796198126228.webp';
 import noirStationImg from '../assets/images/anime_scene_noir_station_1796198124503.webp';
+
+export interface ProbeAudioStream {
+  index: number;
+  codec_name?: string;
+  language?: string;
+  title?: string;
+}
+
+export interface ProbeSubStream {
+  index: number;
+  codec_name?: string;
+  language?: string;
+  title?: string;
+}
+
+/** Parses ffprobe audio/subtitle streams from the latest original_video asset. */
+export function parseOriginalVideoCodecInfo(mediaAssets?: MediaAssetDTO[]): {
+  audioStreams: ProbeAudioStream[];
+  subtitleStreams: ProbeSubStream[];
+} {
+  const assets = mediaAssets || [];
+  const orig = [...assets].reverse().find((a) => a.kind === 'original_video');
+  if (!orig?.codec_info_json) {
+    return { audioStreams: [], subtitleStreams: [] };
+  }
+  try {
+    const parsed = JSON.parse(orig.codec_info_json) as {
+      audio_streams?: ProbeAudioStream[];
+      subtitle_streams?: ProbeSubStream[];
+    };
+    return {
+      audioStreams: parsed.audio_streams || [],
+      subtitleStreams: parsed.subtitle_streams || [],
+    };
+  } catch {
+    return { audioStreams: [], subtitleStreams: [] };
+  }
+}
 
 export const STUDIO_PALETTE = [
   '#3B82F6',
@@ -210,4 +249,15 @@ export function resolveStreamKind(streamType?: string): 'hls' | 'mp4' | 'mkv' {
   if (streamType === 'hls') return 'hls';
   if (streamType === 'mkv') return 'mkv';
   return 'mp4';
+}
+
+const CHARACTER_ROLE_LABELS: Record<string, string> = {
+  main: 'Главный',
+  supporting: 'Второстепенный',
+  background: 'Эпизодический',
+};
+
+export function formatCharacterRole(role?: string | null): string {
+  const key = (role || '').trim().toLowerCase();
+  return CHARACTER_ROLE_LABELS[key] || (role || '').trim();
 }

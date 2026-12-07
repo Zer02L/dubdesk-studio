@@ -10,6 +10,12 @@ export const TIMELINE_LAYOUT = {
   laneHeight: 38,
 } as const;
 
+export function getTimelineLabelWidth(containerWidth: number): number {
+  if (containerWidth < 520) return 104;
+  if (containerWidth < 768) return 132;
+  return TIMELINE_LAYOUT.laneLabelWidth;
+}
+
 export interface TimelineLane {
   id: string;
   label: string;
@@ -62,17 +68,19 @@ export interface TimelineHitTestState {
   hasSnapshot: boolean;
   zoomPxPerSec: number;
   scrollStartSec: number;
+  laneLabelWidth?: number;
 }
 
 function drawRuler(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
+  labelW: number,
   viewStartSec: number,
   viewEndSec: number,
   pxPerSec: number
 ): void {
-  const { laneLabelWidth, rulerHeight } = TIMELINE_LAYOUT;
+  const { rulerHeight } = TIMELINE_LAYOUT;
 
   ctx.fillStyle = '#14171D';
   ctx.fillRect(0, 0, width, rulerHeight);
@@ -88,8 +96,8 @@ function drawRuler(
   ctx.fillStyle = '#9BA4B5';
   for (let s = firstTick; s <= viewEndSec + stepSec; s += stepSec) {
     if (s < 0) continue;
-    const x = laneLabelWidth + (s - viewStartSec) * pxPerSec;
-    if (x < laneLabelWidth || x > width) continue;
+    const x = labelW + (s - viewStartSec) * pxPerSec;
+    if (x < labelW || x > width) continue;
     ctx.strokeStyle = '#252A35';
     ctx.beginPath();
     ctx.moveTo(x, rulerHeight - 5);
@@ -102,17 +110,18 @@ function drawRuler(
 function drawLaneBackgrounds(
   ctx: CanvasRenderingContext2D,
   width: number,
+  labelW: number,
   trackAreaW: number,
   lanes: TimelineLane[]
 ): Map<string, number> {
-  const { laneLabelWidth, rulerHeight, laneHeight } = TIMELINE_LAYOUT;
+  const { rulerHeight, laneHeight } = TIMELINE_LAYOUT;
   const laneIdxById = new Map<string, number>();
 
   lanes.forEach((ln, idx) => {
     laneIdxById.set(ln.id, idx);
     const y = rulerHeight + idx * laneHeight;
     ctx.fillStyle = idx % 2 === 0 ? '#11141A' : '#0F1217';
-    ctx.fillRect(laneLabelWidth, y, trackAreaW, laneHeight);
+    ctx.fillRect(labelW, y, trackAreaW, laneHeight);
 
     ctx.strokeStyle = '#1E232E';
     ctx.beginPath();
@@ -127,13 +136,14 @@ function drawLaneBackgrounds(
 function drawCueBlocks(
   ctx: CanvasRenderingContext2D,
   width: number,
+  labelW: number,
   viewStartSec: number,
   viewEndSec: number,
   pxPerSec: number,
   laneIdxById: Map<string, number>,
   state: TimelineRenderState
 ): void {
-  const { laneLabelWidth, rulerHeight, laneHeight } = TIMELINE_LAYOUT;
+  const { rulerHeight, laneHeight } = TIMELINE_LAYOUT;
   const visibleCues = filterVisibleCues(state.sortedCues, viewStartSec * 1000, viewEndSec * 1000);
 
   for (const cue of visibleCues) {
@@ -151,9 +161,9 @@ function drawCueBlocks(
       endMs = state.dragState.curEndMs;
     }
 
-    const x1 = laneLabelWidth + (startMs / 1000 - viewStartSec) * pxPerSec;
-    const x2 = laneLabelWidth + (endMs / 1000 - viewStartSec) * pxPerSec;
-    const clampedX = Math.max(laneLabelWidth, x1);
+    const x1 = labelW + (startMs / 1000 - viewStartSec) * pxPerSec;
+    const x2 = labelW + (endMs / 1000 - viewStartSec) * pxPerSec;
+    const clampedX = Math.max(labelW, x1);
     const w = Math.max(4, Math.min(width, x2) - clampedX);
     const y = rulerHeight + laneIdx * laneHeight + 5;
     const h = laneHeight - 10;
@@ -187,13 +197,14 @@ function drawCueBlocks(
 function drawAudioWaveforms(
   ctx: CanvasRenderingContext2D,
   width: number,
+  labelW: number,
   viewStartSec: number,
   viewEndSec: number,
   pxPerSec: number,
   laneIdxById: Map<string, number>,
   state: TimelineRenderState
 ): void {
-  const { laneLabelWidth, rulerHeight, laneHeight } = TIMELINE_LAYOUT;
+  const { rulerHeight, laneHeight } = TIMELINE_LAYOUT;
 
   for (const tr of state.audioTracks) {
     const laneIdx = laneIdxById.get(tr.id);
@@ -204,8 +215,8 @@ function drawAudioWaveforms(
     const trEndSec = trStartSec + Math.max(1, tr.duration_ms / 1000);
     if (trEndSec < viewStartSec || trStartSec > viewEndSec) continue;
 
-    const xStart = Math.max(laneLabelWidth, laneLabelWidth + (trStartSec - viewStartSec) * pxPerSec);
-    const xEnd = Math.min(width, laneLabelWidth + (trEndSec - viewStartSec) * pxPerSec);
+    const xStart = Math.max(labelW, labelW + (trStartSec - viewStartSec) * pxPerSec);
+    const xEnd = Math.min(width, labelW + (trEndSec - viewStartSec) * pxPerSec);
     const barSpan = Math.max(2, xEnd - xStart);
 
     ctx.fillStyle = tr.muted ? 'rgba(100,116,139,0.16)' : 'rgba(20, 184, 166, 0.16)';
@@ -225,7 +236,7 @@ function drawAudioWaveforms(
     const bucketsPerPx = Math.max(1, Math.round(bucketsPerSec / pxPerSec));
     for (let px = 0; px < barSpan; px++) {
       const audioSec =
-        (xStart + px - laneLabelWidth) / pxPerSec + viewStartSec - trStartSec + tr.offset_ms / 1000;
+        (xStart + px - labelW) / pxPerSec + viewStartSec - trStartSec + tr.offset_ms / 1000;
       const bucket = Math.floor(audioSec * bucketsPerSec);
       if (bucket < 0 || bucket >= minArr.length) continue;
       let maxAbs = 0;
@@ -243,33 +254,41 @@ function drawAudioWaveforms(
 function drawTrackHeaders(
   ctx: CanvasRenderingContext2D,
   height: number,
+  labelW: number,
   lanes: TimelineLane[]
 ): void {
-  const { laneLabelWidth, rulerHeight, laneHeight } = TIMELINE_LAYOUT;
+  const { rulerHeight, laneHeight } = TIMELINE_LAYOUT;
 
   ctx.fillStyle = '#14171D';
-  ctx.fillRect(0, rulerHeight, laneLabelWidth, height - rulerHeight);
+  ctx.fillRect(0, rulerHeight, labelW, height - rulerHeight);
   ctx.strokeStyle = '#252A35';
   ctx.beginPath();
-  ctx.moveTo(laneLabelWidth, 0);
-  ctx.lineTo(laneLabelWidth, height);
+  ctx.moveTo(labelW, 0);
+  ctx.lineTo(labelW, height);
   ctx.stroke();
 
   lanes.forEach((ln, idx) => {
     const y = rulerHeight + idx * laneHeight;
     ctx.fillStyle = ln.color;
     ctx.fillRect(6, y + 7, 3.5, laneHeight - 14);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(13, y, Math.max(24, labelW - 30), laneHeight);
+    ctx.clip();
+
     ctx.fillStyle = ln.muted ? '#6C7486' : '#E6EAF2';
     ctx.font = '600 11px "Manrope", sans-serif';
-    ctx.fillText(ln.label.slice(0, 17), 15, y + 16);
+    ctx.fillText(ln.label, 15, y + 16);
     ctx.fillStyle = '#9BA4B5';
     ctx.font = '10px "Manrope", sans-serif';
-    ctx.fillText((ln.sub || '').slice(0, 21), 15, y + 29);
+    ctx.fillText(ln.sub || '', 15, y + 29);
+    ctx.restore();
 
     if (ln.muted || ln.solo) {
       ctx.fillStyle = ln.solo ? '#F59E0B' : '#DC2626';
       ctx.font = 'bold 9px "JetBrains Mono", monospace';
-      ctx.fillText(ln.solo ? 'S' : 'M', laneLabelWidth - 14, y + 15);
+      ctx.fillText(ln.solo ? 'S' : 'M', labelW - 14, y + 15);
     }
   });
 }
@@ -278,13 +297,13 @@ function drawPlayhead(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
+  labelW: number,
   currentTimeSec: number,
   viewStartSec: number,
   pxPerSec: number
 ): void {
-  const { laneLabelWidth } = TIMELINE_LAYOUT;
-  const playX = laneLabelWidth + (currentTimeSec - viewStartSec) * pxPerSec;
-  if (playX < laneLabelWidth || playX > width) return;
+  const playX = labelW + (currentTimeSec - viewStartSec) * pxPerSec;
+  if (playX < labelW || playX > width) return;
 
   ctx.strokeStyle = '#F59E0B';
   ctx.lineWidth = 2;
@@ -306,8 +325,10 @@ export function drawTimelineCanvas(
   state: TimelineRenderState
 ): void {
   const dpr = window.devicePixelRatio || 1;
-  const width = Math.max(480, containerWidth);
+  const width = Math.max(280, containerWidth);
   const height = canvasHeight;
+  const labelW = getTimelineLabelWidth(width);
+
   if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
@@ -324,21 +345,21 @@ export function drawTimelineCanvas(
 
   const pxPerSec = state.zoomPxPerSec;
   const viewStartSec = Math.max(0, state.scrollStartSec);
-  const trackAreaW = Math.max(100, width - TIMELINE_LAYOUT.laneLabelWidth);
+  const trackAreaW = Math.max(100, width - labelW);
   const viewEndSec = viewStartSec + trackAreaW / pxPerSec;
 
-  drawRuler(ctx, width, height, viewStartSec, viewEndSec, pxPerSec);
-  const laneIdxById = drawLaneBackgrounds(ctx, width, trackAreaW, state.lanes);
+  drawRuler(ctx, width, height, labelW, viewStartSec, viewEndSec, pxPerSec);
+  const laneIdxById = drawLaneBackgrounds(ctx, width, labelW, trackAreaW, state.lanes);
 
   if (state.hasSnapshot && state.mode !== 'audio') {
-    drawCueBlocks(ctx, width, viewStartSec, viewEndSec, pxPerSec, laneIdxById, state);
+    drawCueBlocks(ctx, width, labelW, viewStartSec, viewEndSec, pxPerSec, laneIdxById, state);
   }
   if (state.hasSnapshot && state.mode === 'audio' && state.showWaveform) {
-    drawAudioWaveforms(ctx, width, viewStartSec, viewEndSec, pxPerSec, laneIdxById, state);
+    drawAudioWaveforms(ctx, width, labelW, viewStartSec, viewEndSec, pxPerSec, laneIdxById, state);
   }
 
-  drawTrackHeaders(ctx, height, state.lanes);
-  drawPlayhead(ctx, width, height, state.currentTimeSec, viewStartSec, pxPerSec);
+  drawTrackHeaders(ctx, height, labelW, state.lanes);
+  drawPlayhead(ctx, width, height, labelW, state.currentTimeSec, viewStartSec, pxPerSec);
 }
 
 /**
@@ -349,12 +370,13 @@ export function hitTestTimelineCue(
   y: number,
   state: TimelineHitTestState
 ): TimelineCueHit | null {
-  const { laneLabelWidth, rulerHeight, laneHeight } = TIMELINE_LAYOUT;
+  const { rulerHeight, laneHeight } = TIMELINE_LAYOUT;
+  const labelW = state.laneLabelWidth ?? TIMELINE_LAYOUT.laneLabelWidth;
   if (!state.hasSnapshot || state.mode === 'audio') return null;
-  if (x < laneLabelWidth || y < rulerHeight) return null;
+  if (x < labelW || y < rulerHeight) return null;
 
   const pxPerSec = state.zoomPxPerSec;
-  const sec = Math.max(0, state.scrollStartSec + (x - laneLabelWidth) / pxPerSec);
+  const sec = Math.max(0, state.scrollStartSec + (x - labelW) / pxPerSec);
   const laneIdx = Math.floor((y - rulerHeight) / laneHeight);
   const lane = state.lanes[laneIdx];
   if (!lane) return null;
@@ -371,8 +393,8 @@ export function hitTestTimelineCue(
         ? cue.character_id === lane.id
         : state.charToActor.get(cue.character_id || '') === lane.id;
     if (!matchesLane) continue;
-    const x1 = laneLabelWidth + (cue.start_ms / 1000 - state.scrollStartSec) * pxPerSec;
-    const x2 = laneLabelWidth + (cue.end_ms / 1000 - state.scrollStartSec) * pxPerSec;
+    const x1 = labelW + (cue.start_ms / 1000 - state.scrollStartSec) * pxPerSec;
+    const x2 = labelW + (cue.end_ms / 1000 - state.scrollStartSec) * pxPerSec;
     if (x >= x1 - 4 && x <= x2 + 4) {
       let zone: 'left' | 'right' | 'body' = 'body';
       if (x2 - x1 >= 12) {

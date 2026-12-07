@@ -251,11 +251,11 @@ function onPointerUp(e: PointerEvent): void {
 </script>
 
 <template>
-  <div class="shrink-0 bg-[#0F1218] px-3 pt-2 pb-1">
+  <div class="shrink-0 bg-scrubber px-3 pt-2 pb-1">
     <div
       ref="trackEl"
       :aria-label="scrubberAriaLabel"
-      class="group relative h-5 cursor-pointer select-none flex items-center"
+      class="group relative flex h-7 cursor-pointer items-center select-none sm:h-5"
       @pointerenter="refreshTrackRect"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
@@ -263,7 +263,7 @@ function onPointerUp(e: PointerEvent): void {
       @pointerleave="hoverSec = null; emit('hover-change', null)"
     >
       <!-- Base rail -->
-      <div class="relative h-2 w-full overflow-hidden rounded-full bg-hairline group-hover:h-2.5 transition-all">
+      <div class="relative h-2 w-full origin-center overflow-hidden rounded-full bg-hairline transition-transform group-hover:scale-y-125">
         <!-- Loop region -->
         <div
           v-if="loopCue"

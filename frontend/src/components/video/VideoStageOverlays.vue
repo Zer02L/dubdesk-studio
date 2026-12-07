@@ -29,17 +29,19 @@ const emit = defineEmits<{
     <img
       :src="props.storyboardFrame.src"
       alt="Раскадровка серии"
+      loading="lazy"
+      decoding="async"
       class="h-full w-full object-cover opacity-55 transition-opacity duration-300"
     />
     <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/60" />
 
-    <div class="pointer-events-none absolute top-3 left-3 flex items-center gap-2 rounded bg-black/65 px-2.5 py-1 text-[11px] text-ink-muted backdrop-blur-xs">
+    <div class="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-2 rounded bg-black/65 px-2.5 py-1 text-[11px] text-ink-muted backdrop-blur-xs sm:top-3 sm:left-3">
       <span>{{ props.storyboardFrame.caption }}</span>
     </div>
 
     <div
       v-if="!props.uploadStatus && !props.catalogLoading"
-      class="pointer-events-auto relative z-10 flex flex-col items-center gap-2 rounded-xl border border-border-strong/70 bg-surface/85 px-5 py-3 text-center shadow-2xl backdrop-blur-xs"
+      class="pointer-events-auto relative z-10 mx-3 flex max-w-[92%] flex-col items-center gap-2 rounded-xl border border-border-strong/70 bg-surface/85 px-4 py-2.5 text-center shadow-2xl backdrop-blur-xs sm:px-5 sm:py-3"
       @click.stop
     >
       <p class="text-xs font-medium text-ink">Видео не прикреплено — активен режим раскадровки</p>

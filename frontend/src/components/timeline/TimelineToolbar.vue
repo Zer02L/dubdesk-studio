@@ -38,8 +38,8 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-[#111318] px-3 py-1.5">
-    <div class="flex flex-wrap items-center gap-1.5">
+  <div class="no-scrollbar flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-hairline bg-panel px-2.5 py-1.5 sm:flex-wrap sm:px-3">
+    <div class="flex shrink-0 items-center gap-1.5">
       <button
         v-for="m in [
           { id: 'characters', label: 'Персонажи' },
@@ -86,7 +86,7 @@ const emit = defineEmits<{
       </button>
     </div>
 
-    <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+    <div class="flex shrink-0 items-center gap-1.5 text-[11px]">
       <button
         v-if="props.conflictCount > 0"
         type="button"

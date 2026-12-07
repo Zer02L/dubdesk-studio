@@ -9,7 +9,7 @@ import {
   Trash2,
   Upload,
 } from '@lucide/vue';
-import { apiClient, audioStreamUrl, type CueTakeDTO } from '../api/client';
+import { audioStreamUrl, type CueTakeDTO } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
 import { useTransportStore } from '../stores/transport';
@@ -99,31 +99,15 @@ function setEndFromPlayhead(): void {
 }
 
 async function createCueHere(): Promise<void> {
-  if (!projectStore.projectId) return;
-  const s = Math.round(transport.currentTimeSec * 1000);
-  const { data } = await apiClient.POST('/api/projects/{id}/cues', {
-    params: { path: { id: projectStore.projectId } },
-    body: {
-      character_id: projectStore.snapshot?.characters[0]?.id || '',
-      start_ms: s,
-      end_ms: s + 2500,
-      text: 'Новая реплика',
-    },
-  });
-  if (data) {
-    await projectStore.openProject(projectStore.projectId);
-    projectStore.selectedCueId = data.id;
-  }
+  await projectStore.createCueAt(Math.round(transport.currentTimeSec * 1000));
 }
 
 async function deleteSelectedCue(): Promise<void> {
-  if (!selectedCue.value || !projectStore.projectId) return;
-  await apiClient.DELETE('/api/cues/{cueId}', {
-    params: { path: { cueId: selectedCue.value.id } },
-  });
-  projectStore.selectedCueId = null;
-  await projectStore.openProject(projectStore.projectId);
-  toastStore.info('Реплика удалена');
+  if (!selectedCue.value) return;
+  const ok = await projectStore.deleteCue(selectedCue.value.id);
+  if (ok) {
+    toastStore.info('Реплика удалена');
+  }
 }
 
 function cleanupRecorder(): void {
@@ -346,7 +330,7 @@ onBeforeUnmount(() => {
       <!-- Status pills -->
       <div>
         <label class="mb-1 block text-[11px] font-medium text-ink-muted">Статус реплики</label>
-        <div class="grid grid-cols-4 gap-1">
+        <div class="grid grid-cols-2 gap-1 sm:grid-cols-4">
           <button
             v-for="(meta, key) in CUE_STATUS_META"
             :key="key"
@@ -405,6 +389,7 @@ onBeforeUnmount(() => {
               type="button"
               :disabled="uploadingTake"
               title="Загрузить WAV/MP3 дубль"
+              aria-label="Загрузить файл дубля"
               class="rounded border border-hairline bg-elevated p-1 text-ink-muted hover:text-ink"
               @click="takeInputEl?.click()"
             >
@@ -443,6 +428,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 title="Прослушать дубль"
+                aria-label="Прослушать дубль"
                 class="rounded border border-hairline bg-surface p-1 text-ink-muted hover:text-ink"
                 @click="playTake(tk)"
               >
@@ -451,6 +437,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 :title="selectedCue.active_take_id === tk.id ? 'Активный дубль' : 'Выбрать активным'"
+                aria-label="Выбрать дубль активным"
                 class="rounded border p-1 transition-colors"
                 :class="
                   selectedCue.active_take_id === tk.id
@@ -464,6 +451,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 title="Удалить дубль"
+                aria-label="Удалить дубль"
                 class="rounded border border-hairline bg-surface p-1 text-ink-subtle hover:border-record/50 hover:text-record"
                 @click="removeTake(tk.id)"
               >

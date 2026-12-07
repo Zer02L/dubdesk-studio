@@ -465,6 +465,60 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function createCueAt(
+    startMs: number,
+    opts?: {
+      characterId?: string;
+      durationMs?: number;
+      text?: string;
+      secondaryText?: string;
+    }
+  ): Promise<CueDTO | null> {
+    if (!projectId.value) return null;
+    const safeStart = Math.max(0, Math.round(startMs));
+    const safeDur = Math.max(150, Math.round(opts?.durationMs ?? 2500));
+    const characterId = opts?.characterId ?? snapshot.value?.characters[0]?.id ?? '';
+    const { data, error: apiErr } = await apiClient.POST('/api/projects/{id}/cues', {
+      params: { path: { id: projectId.value } },
+      body: {
+        character_id: characterId,
+        start_ms: safeStart,
+        end_ms: safeStart + safeDur,
+        text: opts?.text ?? 'Новая реплика',
+        secondary_text: opts?.secondaryText,
+      },
+    });
+    if (apiErr || !data) return null;
+    await refreshProjectSnapshot();
+    selectedCueId.value = data.id;
+    return { ...data, takes: data.takes || [] };
+  }
+
+  async function duplicateCue(cueId: string): Promise<CueDTO | null> {
+    const cue = snapshot.value?.cues.find((c) => c.id === cueId);
+    if (!cue) return null;
+    const dur = Math.max(400, cue.end_ms - cue.start_ms);
+    return createCueAt(cue.end_ms + 100, {
+      characterId: cue.character_id || '',
+      durationMs: dur,
+      text: cue.text,
+      secondaryText: cue.secondary_text,
+    });
+  }
+
+  async function deleteCue(cueId: string): Promise<boolean> {
+    if (!projectId.value) return false;
+    const { error: apiErr } = await apiClient.DELETE('/api/cues/{cueId}', {
+      params: { path: { cueId } },
+    });
+    if (apiErr) return false;
+    if (selectedCueId.value === cueId) {
+      selectedCueId.value = null;
+    }
+    await refreshProjectSnapshot();
+    return true;
+  }
+
   async function updateProjectMeta(patch: {
     title_ru?: string;
     title_en?: string;
@@ -737,6 +791,9 @@ export const useProjectStore = defineStore('project', () => {
     updateSubtitleStyleLocal,
     activateSubtitleStyleLocal,
     updateCue,
+    createCueAt,
+    duplicateCue,
+    deleteCue,
     updateTrack,
     updateProjectMeta,
     batchCreateCharacters,

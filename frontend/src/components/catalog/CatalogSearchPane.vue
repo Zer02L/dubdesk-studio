@@ -68,7 +68,7 @@ function formatScoreTooltip(item: CatalogItem): string {
 </script>
 
 <template>
-  <aside class="flex h-full min-h-0 flex-col border-r border-hairline bg-surface text-xs">
+  <aside class="flex min-h-0 flex-1 flex-col bg-surface text-xs">
     <div class="shrink-0 space-y-2 border-b border-hairline bg-canvas p-3">
       <form class="flex gap-1.5" @submit.prevent="emit('search')">
         <div class="relative flex-1">

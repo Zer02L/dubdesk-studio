@@ -99,7 +99,7 @@ async function runSearch(loadCastFromTitle = false, forceEpisodeCast = false): P
 
     // Pre-select missing Main/Supporting characters for convenience
     const nextSel = new Set<string>();
-    for (const ch of norm.characters.slice(0, 12)) {
+    for (const ch of results.value.slice(0, 12)) {
       if (!isAlreadyInProject(ch)) {
         nextSel.add(ch.id);
       }

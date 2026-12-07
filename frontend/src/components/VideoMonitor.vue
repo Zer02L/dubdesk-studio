@@ -6,7 +6,7 @@ import { useRoomStore } from '../stores/room';
 import { useToastStore } from '../stores/toast';
 import { useTransportStore } from '../stores/transport';
 import { computeFileQuickFingerprint } from '../sync/roomClient';
-import { pickStoryboardFrame } from '../utils/studioConstants';
+import { parseOriginalVideoCodecInfo, pickStoryboardFrame } from '../utils/studioConstants';
 import { buildPrefixMaxEnd, findActiveCue } from '../utils/timelineMath';
 import MonitorHeaderBar, { type EditorLayoutPreset } from './video/MonitorHeaderBar.vue';
 import SubtitleOverlay from './video/SubtitleOverlay.vue';
@@ -19,13 +19,6 @@ import { useRoomPlaybackSync } from './video/useRoomPlaybackSync';
 import { useVideoEngines } from './video/useVideoEngines';
 import { useVideoTransport } from './video/useVideoTransport';
 import RythmoBand from './RythmoBand.vue';
-
-interface ProbeAudioStream {
-  index: number;
-  codec_name?: string;
-  language?: string;
-  title?: string;
-}
 
 const props = withDefaults(
   defineProps<{
@@ -79,17 +72,9 @@ const activeCueOverlay = computed<CueDTO | null>(() =>
   findActiveCue(sortedCues.value, transport.currentTimeSec * 1000, sortedCuesPrefixMaxEnd.value)
 );
 
-const sourceAudioStreams = computed<ProbeAudioStream[]>(() => {
-  const assets = projectStore.snapshot?.media_assets || [];
-  const orig = [...assets].reverse().find((a) => a.kind === 'original_video');
-  if (!orig?.codec_info_json) return [];
-  try {
-    const parsed = JSON.parse(orig.codec_info_json) as { audio_streams?: ProbeAudioStream[] };
-    return parsed.audio_streams || [];
-  } catch {
-    return [];
-  }
-});
+const sourceAudioStreams = computed(
+  () => parseOriginalVideoCodecInfo(projectStore.snapshot?.media_assets).audioStreams
+);
 
 const sync = useRoomPlaybackSync({
   videoEl,
@@ -236,7 +221,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     ref="stageContainerEl"
-    class="flex h-full min-h-0 flex-col overflow-hidden bg-[#0A0C10]"
+    class="flex h-full min-h-0 flex-col overflow-hidden bg-canvas-deep"
   >
     <input ref="uploadInputEl" type="file" accept="video/*,.mkv" class="hidden" @change="handleLocalVideoUpload" />
     <input ref="syncplayInputEl" type="file" accept="video/*,.mkv" class="hidden" @change="handleSyncplayLocalFile" />
@@ -261,7 +246,7 @@ onBeforeUnmount(() => {
 
     <!-- Video Theater Stage -->
     <div
-      class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black select-none"
+      class="relative flex min-h-[180px] flex-1 items-center justify-center overflow-hidden bg-black select-none sm:min-h-[220px]"
       @dragover.prevent="dragOver = true"
       @dragleave="dragOver = false"
       @drop.prevent="handleDropVideo"

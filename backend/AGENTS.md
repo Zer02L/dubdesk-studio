@@ -6,7 +6,7 @@ Pure-Go (`CGO_ENABLED=0`, Go 1.27) backend module (`github.com/dubdesk/dubdesk-s
 
 ## Ownership
 
-- Owns `go.mod`, `go.sum`, `Makefile`, `sqlc.yaml`, `.air.toml` (Air live-reload config; `tmp/` is its gitignored build dir), build output `dist/`, and the `cmd/` directory wrapper (`cmd/dubdesk/` is the sole binary).
+- Owns `go.mod`, `go.sum`, `Makefile`, `sqlc.yaml`, `.golangci.yml` (golangci-lint v2 `standard` linters, excludes `internal/store/sqlc`), `.air.toml` (Air live-reload config; `tmp/` is its gitignored build dir), build output `dist/`, and the `cmd/` directory wrapper (`cmd/dubdesk/` is the sole binary).
 - Delegates binary entrypoint details to [cmd/dubdesk/AGENTS.md](cmd/dubdesk/AGENTS.md) and domain/infrastructure packages to [internal/AGENTS.md](internal/AGENTS.md).
 
 ## Local Contracts

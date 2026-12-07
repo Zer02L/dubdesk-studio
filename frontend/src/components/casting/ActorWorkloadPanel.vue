@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { AlertTriangle, Check, ChevronDown, Palette, Plus, Trash2, Users, Wand2 } from '@lucide/vue';
+import { AlertTriangle, Check, ChevronDown, Palette, Pencil, Plus, Trash2, Users, Wand2 } from '@lucide/vue';
 import { apiClient, normalizeWorkload } from '../../api/client';
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
@@ -305,7 +305,7 @@ async function deleteActor(actorId: string): Promise<void> {
               />
               <div
                 v-if="openColorActorId === act.id"
-                class="absolute top-5 left-0 z-30 w-44 rounded-lg border border-border-strong bg-surface p-2 shadow-xl"
+                class="absolute top-5 left-0 z-30 w-44 max-w-[calc(100vw-3rem)] rounded-lg border border-border-strong bg-surface p-2 shadow-xl"
                 @click.stop
               >
                 <div class="mb-1.5 flex items-center justify-between text-[10px] text-ink-subtle">
@@ -352,19 +352,29 @@ async function deleteActor(actorId: string): Promise<void> {
                   v-model="editingNameDraft"
                   type="text"
                   aria-label="Новое имя актёра"
-                  class="min-w-0 flex-1 rounded border border-amber bg-canvas px-1.5 py-0.5 font-display text-sm font-bold text-ink focus:outline-none"
+                  class="min-w-0 flex-1 rounded border border-amber bg-canvas px-1.5 py-0.5 font-display text-sm font-bold text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
                   @keydown.enter.prevent="commitNameEdit(act.id, act.name)"
                   @keydown.escape.prevent="cancelNameEdit"
                   @blur="commitNameEdit(act.id, act.name)"
                 />
-                <span
-                  v-else
-                  title="Дважды нажмите, чтобы изменить имя"
-                  class="cursor-text truncate rounded px-0.5 font-display text-sm font-bold text-ink transition-colors hover:bg-canvas/70"
-                  @dblclick="startEditName(act.id, act.name)"
-                >
-                  {{ act.name }}
-                </span>
+                <template v-else>
+                  <span
+                    title="Дважды нажмите, чтобы изменить имя"
+                    class="cursor-text truncate rounded px-0.5 font-display text-sm font-bold text-ink transition-colors hover:bg-canvas/70"
+                    @dblclick="startEditName(act.id, act.name)"
+                  >
+                    {{ act.name }}
+                  </span>
+                  <button
+                    type="button"
+                    title="Переименовать актёра"
+                    :aria-label="`Переименовать актёра ${act.name}`"
+                    class="shrink-0 rounded p-0.5 text-ink-subtle transition-colors hover:bg-canvas hover:text-amber"
+                    @click="startEditName(act.id, act.name)"
+                  >
+                    <Pencil class="h-3 w-3" />
+                  </button>
+                </template>
 
                 <div class="flex shrink-0 overflow-hidden rounded border border-hairline bg-canvas">
                   <button
@@ -394,7 +404,7 @@ async function deleteActor(actorId: string): Promise<void> {
 
                 <div
                   v-if="openVoiceActorId === act.id"
-                  class="absolute top-6 left-0 z-30 w-56 rounded-lg border border-border-strong bg-surface p-1.5 shadow-xl"
+                  class="absolute top-6 left-0 z-30 w-56 max-w-[calc(100vw-3rem)] rounded-lg border border-border-strong bg-surface p-1.5 shadow-xl"
                   @click.stop
                 >
                   <div class="max-h-44 space-y-0.5 overflow-y-auto pr-0.5">
@@ -418,7 +428,7 @@ async function deleteActor(actorId: string): Promise<void> {
                       v-model="customVoiceDraft"
                       type="text"
                       placeholder="Свой тембр..."
-                      class="min-w-0 flex-1 rounded border border-hairline bg-canvas px-1.5 py-0.5 text-[11px] text-ink focus:border-amber focus:outline-none"
+                      class="min-w-0 flex-1 rounded border border-hairline bg-canvas px-1.5 py-0.5 text-[11px] text-ink focus:border-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
                     />
                     <button
                       type="submit"

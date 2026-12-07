@@ -14,7 +14,7 @@ function runAction(item: ToastItem): void {
   <div
     aria-live="polite"
     aria-atomic="false"
-    class="pointer-events-none fixed right-4 bottom-4 z-50 flex w-full max-w-sm flex-col gap-2"
+    class="pointer-events-none fixed inset-x-3 bottom-[4.5rem] z-50 flex flex-col gap-2 sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-full sm:max-w-sm"
   >
     <div
       v-for="item in toastStore.items"

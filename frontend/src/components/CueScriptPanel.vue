@@ -7,8 +7,9 @@ import {
   Mic,
   Plus,
   Search,
+  X,
 } from '@lucide/vue';
-import { apiClient, uploadSubtitlesMultipart, type CueDTO } from '../api/client';
+import { uploadSubtitlesMultipart, type CueDTO } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
 import { useTransportStore } from '../stores/transport';
@@ -176,21 +177,9 @@ function selectAndSeek(cue: CueDTO): void {
 }
 
 async function addCueAtPlayhead(): Promise<void> {
-  if (!projectStore.projectId) return;
-  const startMs = Math.round(transport.currentTimeSec * 1000);
-  const { data } = await apiClient.POST('/api/projects/{id}/cues', {
-    params: { path: { id: projectStore.projectId } },
-    body: {
-      character_id: filterCharId.value || characters.value[0]?.id || '',
-      start_ms: startMs,
-      end_ms: startMs + 2500,
-      text: 'Новая реплика',
-    },
+  await projectStore.createCueAt(Math.round(transport.currentTimeSec * 1000), {
+    characterId: filterCharId.value || characters.value[0]?.id || '',
   });
-  if (data) {
-    await projectStore.openProject(projectStore.projectId);
-    projectStore.selectedCueId = data.id;
-  }
 }
 
 async function handleSubtitleFile(e: Event, mode: 'replace' | 'secondary'): Promise<void> {
@@ -284,15 +273,24 @@ async function handleSwapLanguages(): Promise<void> {
     </div>
 
     <!-- Search & filters -->
-    <div class="shrink-0 space-y-1.5 border-b border-hairline bg-[#111318] p-2.5 text-xs">
+    <div class="shrink-0 space-y-1.5 border-b border-hairline bg-panel p-2.5 text-xs">
       <div class="relative">
         <Search class="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
         <input
           v-model="search"
           type="text"
           placeholder="Поиск по тексту или роли..."
-          class="w-full rounded border border-hairline bg-elevated py-1 pr-2 pl-7 text-xs text-ink placeholder:text-ink-subtle"
+          class="w-full rounded border border-hairline bg-elevated py-1 pr-7 pl-7 text-xs text-ink placeholder:text-ink-subtle"
         />
+        <button
+          v-if="search"
+          type="button"
+          aria-label="Очистить поиск"
+          class="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-ink-subtle hover:text-ink"
+          @click="search = ''"
+        >
+          <X class="h-3 w-3" />
+        </button>
       </div>
 
       <div class="flex items-center gap-1.5">
@@ -405,7 +403,7 @@ async function handleSwapLanguages(): Promise<void> {
                 </span>
                 <span
                   class="h-1.5 w-1.5 rounded-full"
-                  :class="CUE_STATUS_META[cue.status]?.dotCls || 'bg-zinc-500'"
+                  :class="CUE_STATUS_META[cue.status]?.dotCls || 'bg-ink-subtle'"
                   :title="CUE_STATUS_META[cue.status]?.label || cue.status"
                 />
                 <span class="font-mono-tabular text-ink-subtle">

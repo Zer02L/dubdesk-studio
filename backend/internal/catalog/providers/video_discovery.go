@@ -81,6 +81,9 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 		seenCore[k] = struct{}{}
 		coreTerms = append(coreTerms, s)
 	}
+	if len(coreTerms) == 0 && len([]rune(titleRu)) >= 2 {
+		coreTerms = append(coreTerms, titleRu)
+	}
 
 	type providerRun struct {
 		name    string

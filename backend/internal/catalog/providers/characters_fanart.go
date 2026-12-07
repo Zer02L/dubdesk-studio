@@ -210,7 +210,7 @@ func fetchSafebooruFanArt(ctx context.Context, client *http.Client, baseURL, cha
 	if charTag == "" || len(animeTitles) == 0 {
 		return nil
 	}
-	tagsQuery := charTag
+	var tagsQuery string
 	if copyrightTag != "" {
 		tagsQuery = charTag + "+" + url.QueryEscape(copyrightTag)
 	} else {

@@ -256,3 +256,43 @@ func TestDefaultCatalogTopAnimeByScoreAndSkipOptimization(t *testing.T) {
 			shikiCalls.Load(), jikanCalls.Load(), len(respAnime.Items))
 	}
 }
+
+func TestDedupeAndRankCatalogItems_TitleEnMergeAndRomajiRank(t *testing.T) {
+	items := []catalog.CatalogItem{
+		{
+			Provider:     "shikimori",
+			Type:         "anime",
+			TitleRu:      "Провожающая в последний путь Фрирен",
+			TitleEn:      "Frieren: Beyond Journey's End",
+			Score:        "9.32",
+			ScoreSources: []catalog.CatalogScoreSource{{Source: "shikimori", Label: "Shikimori", Score: "9.32"}},
+		},
+		{
+			Provider:     "anilibria",
+			Type:         "anime",
+			TitleRu:      "Фрирен",
+			TitleEn:      "Frieren: Beyond Journey's End",
+			TitleRomaji:  "Sousou no Frieren",
+			Score:        "9.10",
+			ScoreSources: []catalog.CatalogScoreSource{{Source: "anilibria", Label: "AniLibria", Score: "9.10"}},
+		},
+		{
+			Provider: "imdb",
+			Type:     "anime",
+			TitleRu:  "Фрирен: Другая история",
+			TitleEn:  "Another Story",
+			Score:    "9.90",
+		},
+	}
+
+	got := catalog.DedupeAndRankCatalogItems("Sousou no Frieren", items)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 items after TitleEn dedup, got %d (%+v)", len(got), got)
+	}
+	if got[0].TitleRomaji != "Sousou no Frieren" {
+		t.Fatalf("expected TitleRomaji match to rank first, got %+v", got[0])
+	}
+	if len(got[0].ScoreSources) != 2 {
+		t.Fatalf("expected merged score sources from TitleEn dedup, got %+v", got[0].ScoreSources)
+	}
+}

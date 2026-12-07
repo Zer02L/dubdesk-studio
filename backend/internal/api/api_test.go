@@ -705,7 +705,7 @@ func TestBatchCharactersDedupeAndAvatarPriority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	var out struct {
 		Characters []api.CharacterDTO `json:"characters"`
 	}

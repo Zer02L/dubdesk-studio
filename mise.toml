@@ -98,8 +98,8 @@ description = "Run govulncheck security audit on Go backend"
 run = "cd backend && CGO_ENABLED=0 govulncheck ./..."
 
 [tasks.check]
-description = "Run CGo purity check, backend tests, frontend tests, and govulncheck"
-depends = ["lint:cgo", "test:backend", "test:frontend", "vuln"]
+description = "Run CGo purity check, backend lint, backend tests, frontend tests, and govulncheck"
+depends = ["lint:cgo", "lint:backend", "test:backend", "test:frontend", "vuln"]
 
 [tasks.release]
 description = "Cross-compile Linux, Windows, and macOS release binaries with embedded UI"

@@ -170,9 +170,10 @@ func SearchAnisubTvEpisode(ctx context.Context, client *http.Client, titleEn, ti
 					score += 14
 				}
 			} else {
-				if category == "anime" {
+				switch category {
+				case "anime":
 					score += 16
-				} else if category == "movie" {
+				case "movie":
 					score -= 18
 				}
 			}

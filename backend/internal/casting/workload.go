@@ -350,11 +350,12 @@ func AutoBalance(cues []Cue, characters []Character, actors []Actor, minGapMs in
 			aGender := actorGenders[a]
 			gp := 0.0
 			if cGender != "neutral" {
-				if aGender == cGender {
+				switch aGender {
+				case cGender:
 					gp = 0
-				} else if aGender == "neutral" {
+				case "neutral":
 					gp = 40
-				} else {
+				default:
 					gp = 100000
 				}
 			}
@@ -519,9 +520,10 @@ func AutoBalance(cues []Cue, characters []Character, actors []Actor, minGapMs in
 		if bestType == 0 {
 			break
 		}
-		if bestType == 1 {
+		switch bestType {
+		case 1:
 			setActor(bestS1, bestTargetA)
-		} else if bestType == 2 {
+		case 2:
 			a1, a2 := assignedActor[bestS1], assignedActor[bestS2]
 			setActor(bestS1, a2)
 			setActor(bestS2, a1)

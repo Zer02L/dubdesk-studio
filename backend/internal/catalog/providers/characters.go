@@ -33,6 +33,13 @@ func sortCharacterResultsForDisplay(chars []catalog.CharacterSearchResult) {
 	})
 }
 
+type cachedAnimeCast struct {
+	chars      []catalog.CharacterSearchResult
+	episodeMap map[string]map[int]bool
+	warning    string
+	expiresAt  time.Time
+}
+
 // CharacterSearchService combines AniDB XML, Ani.zip mappings, AniList GraphQL, Shikimori, Jikan (MAL), Kitsu, TVmaze, Wikidata, Wikipedia, and Danbooru/Safebooru fan art character search.
 type CharacterSearchService struct {
 	Client           *http.Client
@@ -43,6 +50,9 @@ type CharacterSearchService struct {
 	WikiEnBaseURL    string
 	DanbooruBaseURL  string
 	SafebooruBaseURL string
+
+	castMu    sync.Mutex
+	castCache map[string]cachedAnimeCast
 }
 
 func NewCharacterSearchService(client *http.Client) *CharacterSearchService {
@@ -151,7 +161,9 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 				resolvedAniDB = mp.AniDBID
 			}
 			cast, episodeMap, warning := cs.fetchAnimeCast(ctx, resolvedAniDB, resolvedMAL, mappedTitle)
-			return animeCastResponse(cast, episodeMap, warning, q.Episode, resolvedAniDB), nil
+			if len(cast) > 0 {
+				return animeCastResponse(cast, episodeMap, warning, q.Episode, resolvedAniDB), nil
+			}
 		}
 		if alMAL, alTitle, alChars := FetchAniListAnimeCharactersBySearch(ctx, cs.Client, mappedTitle); alMAL > 0 || len(alChars) > 0 {
 			if alMAL > 0 {
@@ -160,7 +172,9 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 					resolvedAniDB = mp.AniDBID
 				}
 				cast, episodeMap, warning := cs.fetchAnimeCast(ctx, resolvedAniDB, resolvedMAL, mappedTitle)
-				return animeCastResponse(cast, episodeMap, warning, q.Episode, resolvedAniDB), nil
+				if len(cast) > 0 {
+					return animeCastResponse(cast, episodeMap, warning, q.Episode, resolvedAniDB), nil
+				}
 			}
 			if mappedTitle == "" {
 				mappedTitle = alTitle
@@ -183,10 +197,32 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 			if len(cast) > 30 {
 				cast = cast[:30]
 			}
-			return &catalog.CharacterSearchResponse{
-				Characters: cast,
-				Source:     "anime-cast",
-			}, nil
+			if len(cast) > 0 {
+				return &catalog.CharacterSearchResponse{
+					Characters: cast,
+					Source:     "anime-cast",
+				}, nil
+			}
+		}
+		if q.Type == "" {
+			if imdbID := ResolveIMDbIDByTitle(ctx, cs.Client, "", mappedTitle, "series"); imdbID != "" {
+				cast, source := cs.fetchIMDbCast(ctx, imdbID, q.Season, q.Episode, "series", mappedTitle)
+				if len(cast) > 0 {
+					return &catalog.CharacterSearchResponse{
+						Characters: cast,
+						Source:     source,
+					}, nil
+				}
+			}
+			if imdbID := ResolveIMDbIDByTitle(ctx, cs.Client, "", mappedTitle, "movie"); imdbID != "" {
+				cast, source := cs.fetchIMDbCast(ctx, imdbID, 0, 0, "movie", mappedTitle)
+				if len(cast) > 0 {
+					return &catalog.CharacterSearchResponse{
+						Characters: cast,
+						Source:     source,
+					}, nil
+				}
+			}
 		}
 	}
 
@@ -215,8 +251,15 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 		}
 	}
 
-	sctx, cancel := context.WithTimeout(ctx, 4000*time.Millisecond)
+	sctx, cancel := context.WithTimeout(ctx, 2800*time.Millisecond)
 	defer cancel()
+
+	latinQuery := cleanQuery
+	if catalog.HasCyrillic(cleanQuery) {
+		if tr := catalog.TransliterateCyrillicToLatin(cleanQuery); len([]rune(tr)) >= 2 {
+			latinQuery = tr
+		}
+	}
 
 	var shikiChars, anilistChars, jikanChars, kitsuChars, wikiChars, animeCast, imdbCast []catalog.CharacterSearchResult
 	var warning string
@@ -225,18 +268,21 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 	go func() {
 		defer wg.Done()
 		shikiChars = searchShikimoriCharacters(sctx, cs.Client, cs.shikiBase(), cleanQuery)
+		if len(shikiChars) == 0 && latinQuery != cleanQuery {
+			shikiChars = searchShikimoriCharacters(sctx, cs.Client, cs.shikiBase(), latinQuery)
+		}
 	}()
 	go func() {
 		defer wg.Done()
-		anilistChars = SearchAniListCharactersByName(sctx, cs.Client, cleanQuery)
+		anilistChars = SearchAniListCharactersByName(sctx, cs.Client, latinQuery)
 	}()
 	go func() {
 		defer wg.Done()
-		jikanChars = SearchJikanCharacters(sctx, cs.Client, cs.jikanBase(), cleanQuery)
+		jikanChars = SearchJikanCharacters(sctx, cs.Client, cs.jikanBase(), latinQuery)
 	}()
 	go func() {
 		defer wg.Done()
-		kitsuChars = SearchKitsuCharacters(sctx, cs.Client, cs.kitsuBase(), cleanQuery)
+		kitsuChars = SearchKitsuCharacters(sctx, cs.Client, cs.kitsuBase(), latinQuery)
 	}()
 	if !hasTitleContext {
 		wg.Add(1)
@@ -249,23 +295,54 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			animeCast, _, warning = cs.fetchAnimeCast(ctx, resolvedAniDB, resolvedMAL, mappedTitle)
+			animeCast, _, warning = cs.fetchAnimeCast(sctx, resolvedAniDB, resolvedMAL, mappedTitle)
 		}()
 	} else if reValidIMDbID.MatchString(q.IMDbID) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			imdbCast, _ = cs.fetchIMDbCast(ctx, q.IMDbID, q.Season, q.Episode, q.Type, mappedTitle)
+			imdbCast, _ = cs.fetchIMDbCast(sctx, q.IMDbID, q.Season, q.Episode, q.Type, mappedTitle)
 		}()
 	}
 	wg.Wait()
 
-	if len(anilistChars) == 0 && len(shikiChars) > 0 {
-		for _, a := range shikiChars[0].Aliases {
-			if reLatinAliasCheck.MatchString(a) {
-				anilistChars = SearchAniListCharactersByName(sctx, cs.Client, a)
-				break
+	if len(anilistChars) == 0 {
+		var resolvedEnglish string
+		for _, ch := range animeCast {
+			if characterExactMatches(cleanQuery, ch) {
+				for _, cand := range append([]string{ch.Name}, ch.Aliases...) {
+					if reLatinAliasCheck.MatchString(cand) {
+						resolvedEnglish = cand
+						break
+					}
+				}
+				if resolvedEnglish != "" {
+					break
+				}
 			}
+		}
+		if resolvedEnglish == "" && len(shikiChars) > 0 {
+			for _, a := range append([]string{shikiChars[0].Name}, shikiChars[0].Aliases...) {
+				if reLatinAliasCheck.MatchString(a) {
+					resolvedEnglish = a
+					break
+				}
+			}
+		}
+		if resolvedEnglish != "" && !strings.EqualFold(resolvedEnglish, latinQuery) {
+			var rw sync.WaitGroup
+			rw.Add(2)
+			go func() {
+				defer rw.Done()
+				anilistChars = SearchAniListCharactersByName(sctx, cs.Client, resolvedEnglish)
+			}()
+			go func() {
+				defer rw.Done()
+				if len(jikanChars) == 0 {
+					jikanChars = SearchJikanCharacters(sctx, cs.Client, cs.jikanBase(), resolvedEnglish)
+				}
+			}()
+			rw.Wait()
 		}
 	}
 
@@ -353,16 +430,22 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 		}
 
 		if len(combined) > 0 {
+			extraCtx, extraCancel := context.WithTimeout(ctx, 1800*time.Millisecond)
+			defer extraCancel()
 			var extraWG sync.WaitGroup
+			var jikanPicsMu sync.Mutex
 			var jikanPics []string
-			if len(charPicIDs) > 0 {
+			for _, cid := range charPicIDs {
 				extraWG.Add(1)
-				go func() {
+				go func(charID int64) {
 					defer extraWG.Done()
-					for _, cid := range charPicIDs {
-						jikanPics = append(jikanPics, FetchJikanCharacterPictures(sctx, cs.Client, cs.jikanBase(), cid)...)
+					pics := FetchJikanCharacterPictures(extraCtx, cs.Client, cs.jikanBase(), charID)
+					if len(pics) > 0 {
+						jikanPicsMu.Lock()
+						jikanPics = append(jikanPics, pics...)
+						jikanPicsMu.Unlock()
 					}
-				}()
+				}(cid)
 			}
 			if q.Type != "series" && q.Type != "movie" {
 				charNames := append([]string{combined[0].Name, cleanQuery}, combined[0].Aliases...)
@@ -372,7 +455,7 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 					go func() {
 						defer extraWG.Done()
 						fanArtResults = FetchCharacterFanArt(
-							sctx,
+							extraCtx,
 							cs.Client,
 							cs.danbooruBase(),
 							cs.safebooruBase(),
@@ -503,6 +586,18 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 	resolvedAniDB, resolvedMAL int64,
 	mappedTitle string,
 ) ([]catalog.CharacterSearchResult, map[string]map[int]bool, string) {
+	cacheKey := fmt.Sprintf("%s|%s|%d|%d", cs.shikiBase(), cs.jikanBase(), resolvedAniDB, resolvedMAL)
+	cs.castMu.Lock()
+	if cs.castCache != nil {
+		if entry, ok := cs.castCache[cacheKey]; ok && time.Now().Before(entry.expiresAt) {
+			cs.castMu.Unlock()
+			out := make([]catalog.CharacterSearchResult, len(entry.chars))
+			copy(out, entry.chars)
+			return out, entry.episodeMap, entry.warning
+		}
+	}
+	cs.castMu.Unlock()
+
 	var anidbChars []catalog.CharacterSearchResult
 	var anidbEpisodeMap map[string]map[int]bool
 	var warning string
@@ -645,7 +740,7 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 		return unmatchedShiki[i].Role == "Main" && unmatchedShiki[j].Role != "Main"
 	})
 	for _, ch := range unmatchedShiki {
-		if len(merged) >= 30 {
+		if len(merged) >= 120 {
 			break
 		}
 		merged = append(merged, ch)
@@ -661,7 +756,7 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 			ex.Aliases = buildCharacterAliases(append(ex.Aliases, jk.Aliases...)...)
 			continue
 		}
-		if len(merged) < 30 {
+		if len(merged) < 120 {
 			jk.AnimeTitle = animeTitle
 			jk.AniDBID = resolvedAniDB
 			jk.Avatars = appendUniqueAvatar(jk.Avatars, jk.Avatar)
@@ -670,8 +765,23 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 	}
 
 	sortCharacterResultsForDisplay(merged)
-	if len(merged) > 30 {
-		merged = merged[:30]
+	if len(merged) > 120 {
+		merged = merged[:120]
+	}
+	if len(merged) > 0 {
+		cs.castMu.Lock()
+		if cs.castCache == nil {
+			cs.castCache = make(map[string]cachedAnimeCast)
+		}
+		cachedCopy := make([]catalog.CharacterSearchResult, len(merged))
+		copy(cachedCopy, merged)
+		cs.castCache[cacheKey] = cachedAnimeCast{
+			chars:      cachedCopy,
+			episodeMap: anidbEpisodeMap,
+			warning:    warning,
+			expiresAt:  time.Now().Add(5 * time.Minute),
+		}
+		cs.castMu.Unlock()
 	}
 	return merged, anidbEpisodeMap, warning
 }
@@ -727,6 +837,9 @@ func filterAnimeCastByEpisode(cast []catalog.CharacterSearchResult, episodeMap m
 
 func animeCastResponse(cast []catalog.CharacterSearchResult, episodeMap map[string]map[int]bool, warning string, episode int, anidbID int64) *catalog.CharacterSearchResponse {
 	filtered, applied := filterAnimeCastByEpisode(cast, episodeMap, episode)
+	if !applied && len(filtered) > 30 {
+		filtered = filtered[:30]
+	}
 	source := "anime-cast"
 	if applied {
 		source = "anime-cast-episode"
@@ -852,11 +965,18 @@ func characterTokenMatches(query string, ch catalog.CharacterSearchResult) bool 
 		}
 		matchedAll := true
 		for _, qt := range qTokens {
+			pqt := catalog.PhoneticCharKey(qt)
 			found := false
 			for _, ct := range cTokens {
 				if qt == ct {
 					found = true
 					break
+				}
+				if len(pqt) >= 3 && catalog.HasCyrillic(qt) != catalog.HasCyrillic(ct) {
+					if pct := catalog.PhoneticCharKey(ct); len(pct) >= 3 && pqt == pct {
+						found = true
+						break
+					}
 				}
 			}
 			if !found {

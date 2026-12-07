@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import type { CatalogItem } from '../api/client';
-import { type TorrentVideoFile, useCatalogStore } from '../stores/catalog';
+import { type TorrentSearchItem, type TorrentVideoFile, useCatalogStore } from '../stores/catalog';
 import CatalogSearchPane from './catalog/CatalogSearchPane.vue';
 import EpisodeDetailsPane from './catalog/EpisodeDetailsPane.vue';
 import TorrentDetailsPane from './catalog/TorrentDetailsPane.vue';
@@ -14,14 +14,30 @@ const emit = defineEmits<{
 
 const catalogStore = useCatalogStore();
 const browseMode = ref<'catalog' | 'torrents'>('catalog');
+const torrentPane = ref<'list' | 'details'>('list');
 const launchingFileId = ref<number | null>(null);
 
+const isCatalogDetailsView = computed(
+  () => browseMode.value === 'catalog' && catalogStore.catalogPane === 'details'
+);
+
 function inspectItem(item: CatalogItem): void {
+  catalogStore.catalogPane = 'details';
   void catalogStore.inspectItem(item);
+}
+
+function inspectTorrent(item: TorrentSearchItem): void {
+  torrentPane.value = 'details';
+  void catalogStore.inspectTorrent(item);
+}
+
+function switchToCatalog(): void {
+  browseMode.value = 'catalog';
 }
 
 function switchToTorrents(): void {
   browseMode.value = 'torrents';
+  torrentPane.value = 'list';
   if (!catalogStore.torrentQuery && catalogStore.query.trim()) {
     void catalogStore.searchTorrents(catalogStore.query.trim());
   }
@@ -29,6 +45,7 @@ function switchToTorrents(): void {
 
 function openTorrentsWithQuery(q: string): void {
   browseMode.value = 'torrents';
+  torrentPane.value = 'list';
   const cleaned = q.trim();
   if (cleaned) {
     void catalogStore.searchTorrents(cleaned);
@@ -54,8 +71,17 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="grid h-full min-h-0 flex-1 overflow-hidden lg:grid-cols-12">
-    <div class="flex min-h-0 flex-col overflow-hidden border-r border-hairline bg-surface lg:col-span-4 xl:col-span-3">
+  <div class="flex h-full min-h-0 flex-1 overflow-hidden lg:grid lg:grid-cols-12">
+    <div
+      class="min-h-0 flex-1 flex-col overflow-hidden bg-surface lg:col-span-4 lg:border-r lg:border-hairline xl:col-span-3"
+      :class="
+        isCatalogDetailsView
+          ? 'hidden'
+          : (browseMode === 'catalog' ? catalogStore.catalogPane : torrentPane) === 'list'
+            ? 'flex lg:flex lg:flex-initial'
+            : 'hidden lg:flex lg:flex-initial'
+      "
+    >
       <div class="grid shrink-0 grid-cols-2 gap-1 border-b border-hairline bg-canvas px-3 pt-2.5 pb-2 text-xs">
         <button
           type="button"
@@ -65,7 +91,7 @@ onMounted(() => {
               ? 'border-amber bg-amber/20 text-amber'
               : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
           "
-          @click="browseMode = 'catalog'"
+          @click="switchToCatalog"
         >
           Каталог
         </button>
@@ -104,14 +130,26 @@ onMounted(() => {
         :torrserve-available="catalogStore.torrserveAvailable"
         :selected-hash="catalogStore.selectedTorrent?.info_hash || null"
         @search="catalogStore.searchTorrents()"
-        @select="catalogStore.inspectTorrent($event)"
+        @select="inspectTorrent"
       />
     </div>
-    <div class="min-h-0 overflow-hidden lg:col-span-8 xl:col-span-9">
+
+    <div
+      class="min-h-0 flex-col overflow-hidden"
+      :class="
+        isCatalogDetailsView
+          ? 'flex flex-1 lg:col-span-12'
+          : (browseMode === 'catalog' ? catalogStore.catalogPane : torrentPane) === 'details'
+            ? 'flex flex-1 lg:col-span-8 lg:flex xl:col-span-9'
+            : 'hidden lg:col-span-8 lg:flex xl:col-span-9'
+      "
+    >
       <EpisodeDetailsPane
         v-if="browseMode === 'catalog'"
         :details="catalogStore.details"
         :loading="catalogStore.detailsLoading"
+        :show-back-button="true"
+        @back="catalogStore.catalogPane = 'list'"
         @go-to-casting="emit('go-to-casting')"
         @applied-to-studio="emit('applied-to-studio')"
         @open-torrents="openTorrentsWithQuery"
@@ -124,6 +162,8 @@ onMounted(() => {
         :error="catalogStore.torrentFilesError"
         :torrserve-available="catalogStore.torrserveAvailable"
         :launching-file-id="launchingFileId"
+        :show-back-button="true"
+        @back="torrentPane = 'list'"
         @load-magnet="catalogStore.loadTorrentFilesByMagnet($event)"
         @play-file="handlePlayTorrentFile"
       />

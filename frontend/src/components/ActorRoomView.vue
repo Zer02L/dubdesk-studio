@@ -195,29 +195,29 @@ async function persistLatency(ms: number): Promise<void> {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="mx-auto w-full max-w-[1440px] space-y-3 sm:space-y-4">
     <!-- Autoplay Unlock Gate -->
     <section
       v-if="!roomStore.studioEntered"
-      class="flex flex-col items-center justify-center gap-4 rounded-lg border border-border-strong bg-surface p-8 text-center"
+      class="flex flex-col items-center justify-center gap-4 rounded-lg border border-border-strong bg-surface p-4 text-center sm:p-8"
     >
       <Radio class="h-10 w-10 text-amber" />
-      <h2 class="font-display text-lg font-bold text-ink">Вход в комнату синхронной записи (Double-Ender)</h2>
+      <h2 class="font-display text-base font-bold text-ink sm:text-lg">Вход в комнату синхронной записи (Double-Ender)</h2>
       <p class="max-w-lg text-xs text-ink-muted">
         Один клик разблокирует воспроизведение видео, NTP-синхронизацию часов, AudioWorklet 48 кГц PCM и локальный буфер OPFS в браузере.
       </p>
-      <div class="flex flex-wrap items-center justify-center gap-2 text-xs">
+      <div class="flex w-full max-w-xl flex-wrap items-center justify-center gap-2 text-xs">
         <input
           v-model="roomStore.displayName"
           type="text"
           aria-label="Ваше имя в комнате"
           placeholder="Ваше имя"
-          class="rounded border border-border-strong bg-elevated px-3 py-2 text-ink"
+          class="w-full rounded border border-border-strong bg-elevated px-3 py-2 text-ink sm:w-auto sm:flex-1"
         />
         <select
           v-model="roomStore.role"
           aria-label="Роль в комнате"
-          class="rounded border border-border-strong bg-elevated px-3 py-2 text-ink"
+          class="w-full rounded border border-border-strong bg-elevated px-3 py-2 text-ink sm:w-auto"
         >
           <option value="host">Режиссёр (Хост)</option>
           <option value="actor">Актёр озвучки</option>
@@ -226,7 +226,7 @@ async function persistLatency(ms: number): Promise<void> {
         <select
           v-model="roomStore.selectedActorId"
           aria-label="Профиль актёра"
-          class="rounded border border-border-strong bg-elevated px-3 py-2 text-ink"
+          class="w-full rounded border border-border-strong bg-elevated px-3 py-2 text-ink sm:w-auto"
         >
           <option value="">Без привязки к актёру</option>
           <option v-for="a in projectStore.snapshot?.actors || []" :key="a.id" :value="a.id">
@@ -255,12 +255,12 @@ async function persistLatency(ms: number): Promise<void> {
 
     <template v-else>
       <!-- Top Controls Strip -->
-      <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-hairline bg-surface p-3 text-xs">
-        <div class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-hairline bg-surface p-2.5 text-xs sm:gap-3 sm:p-3">
+        <div class="flex w-full flex-wrap items-center gap-2 lg:w-auto">
           <select
             v-model="roomStore.selectedActorId"
             aria-label="Выберите вашу роль актёра"
-            class="rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-ink"
+            class="w-full rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-ink sm:w-auto"
             @change="roomStore.updatePresence()"
           >
             <option value="">Все реплики</option>
@@ -272,7 +272,7 @@ async function persistLatency(ms: number): Promise<void> {
           <select
             :value="roomStore.anchor.bufferingPolicy"
             aria-label="Политика буферизации"
-            class="rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-ink"
+            class="w-full rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-ink sm:w-auto"
             @change="setBufferingPolicy(($event.target as HTMLSelectElement).value as 'strict' | 'free_run')"
           >
             <option value="strict">Strict Sync (ждать отстающих)</option>
@@ -282,7 +282,7 @@ async function persistLatency(ms: number): Promise<void> {
           <select
             :value="roomStore.anchor.videoDeliveryMode"
             aria-label="Режим доставки видео"
-            class="rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-ink"
+            class="w-full rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-ink sm:w-auto"
             @change="setDeliveryMode(($event.target as HTMLSelectElement).value as 'hub_hls' | 'direct_cdn' | 'syncplay')"
           >
             <option value="hub_hls">HLS с хаба хоста</option>
@@ -330,9 +330,11 @@ async function persistLatency(ms: number): Promise<void> {
         {{ micError }}
       </p>
 
-      <div class="grid gap-4 lg:grid-cols-12">
+      <div class="grid gap-3 sm:gap-4 lg:grid-cols-12">
         <div class="space-y-3 lg:col-span-8">
-          <VideoMonitor />
+          <div class="h-[240px] overflow-hidden rounded-lg border border-hairline sm:h-[340px] lg:h-[440px]">
+            <VideoMonitor compact-room-mode />
+          </div>
           <RythmoBand
             :cues="projectStore.snapshot?.cues || []"
             :characters="projectStore.snapshot?.characters || []"

@@ -12,6 +12,24 @@ export default defineConfig({
   worker: {
     format: 'es',
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-vue',
+              test: /node_modules\/(vue|@vue|pinia)\//,
+            },
+            {
+              name: 'vendor-icons',
+              test: /node_modules\/@lucide\/vue\//,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     host: '127.0.0.1',
     port: 5173,

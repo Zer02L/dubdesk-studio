@@ -15,14 +15,8 @@ import {
   normalizeSubtitleBgMode,
   normalizeSubtitleBottomOffset,
   normalizeSubtitleFontFamily,
+  parseOriginalVideoCodecInfo,
 } from '../utils/studioConstants';
-
-interface ProbeSubStream {
-  index: number;
-  codec_name?: string;
-  language?: string;
-  title?: string;
-}
 
 const projectStore = useProjectStore();
 const toastStore = useToastStore();
@@ -40,17 +34,9 @@ const activeRecord = computed(() => {
   return list.find((s) => s.is_active) || list[0] || null;
 });
 
-const embeddedSubStreams = computed<ProbeSubStream[]>(() => {
-  const assets = projectStore.snapshot?.media_assets || [];
-  const orig = [...assets].reverse().find((a) => a.kind === 'original_video');
-  if (!orig?.codec_info_json) return [];
-  try {
-    const parsed = JSON.parse(orig.codec_info_json) as { subtitle_streams?: ProbeSubStream[] };
-    return parsed.subtitle_streams || [];
-  } catch {
-    return [];
-  }
-});
+const embeddedSubStreams = computed(
+  () => parseOriginalVideoCodecInfo(projectStore.snapshot?.media_assets).subtitleStreams
+);
 
 const draft = ref<SubtitleStyle | null>(null);
 let syncingFromRecord = false;

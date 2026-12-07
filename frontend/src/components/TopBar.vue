@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import {
   Activity,
   AudioLines,
@@ -7,9 +7,9 @@ import {
   Download,
   Film,
   FolderPlus,
-  Globe,
   Keyboard,
   Link2,
+  MoreVertical,
   Radio,
   Search,
   Share2,
@@ -18,7 +18,8 @@ import {
   Users,
   X,
 } from '@lucide/vue';
-import { useProjectStore } from '../stores/project';
+import { useDismissible } from '../composables/useDismissible';
+import { charactersInCurrentEpisode, useProjectStore } from '../stores/project';
 import { useRoomStore } from '../stores/room';
 import { useSystemStore } from '../stores/system';
 import { useToastStore } from '../stores/toast';
@@ -44,17 +45,30 @@ const systemStore = useSystemStore();
 const toastStore = useToastStore();
 
 const projectMenuOpen = ref(false);
+const projectMenuBtnRef = ref<HTMLElement | null>(null);
+const projectMenuElRef = ref<HTMLElement | null>(null);
+const mobileToolsOpen = ref(false);
+const mobileToolsBtnRef = ref<HTMLElement | null>(null);
+const mobileToolsElRef = ref<HTMLElement | null>(null);
+
 const newTitleRu = ref('');
 const newTitleEn = ref('');
 const confirmDelete = ref(false);
 const projectBusy = ref(false);
 
+useDismissible(projectMenuOpen, [projectMenuBtnRef, projectMenuElRef], () => {
+  projectMenuOpen.value = false;
+  confirmDelete.value = false;
+});
+useDismissible(mobileToolsOpen, [mobileToolsBtnRef, mobileToolsElRef], () => {
+  mobileToolsOpen.value = false;
+});
+
 const conflictCount = computed(() => projectStore.workload?.all_conflicts.length || 0);
 const cueCount = computed(() => projectStore.snapshot?.cues.length || 0);
-const charCount = computed(() => projectStore.snapshot?.characters.length || 0);
-const assignedCharCount = computed(
-  () => (projectStore.snapshot?.characters || []).filter((c) => Boolean(c.actor_id)).length
-);
+const episodeCast = computed(() => charactersInCurrentEpisode(projectStore.snapshot));
+const charCount = computed(() => episodeCast.value.length);
+const assignedCharCount = computed(() => episodeCast.value.filter((c) => Boolean(c.actor_id)).length);
 const participantCount = computed(() => roomStore.participants.length);
 const episodeBadge = computed(() => {
   const ep = projectStore.snapshot?.episode;
@@ -141,20 +155,13 @@ async function copyLanInvite(): Promise<void> {
     emit('open-system', 'network');
   }
 }
-
-function onKeyDown(e: KeyboardEvent): void {
-  if (projectMenuOpen.value && e.key === 'Escape') projectMenuOpen.value = false;
-}
-
-onMounted(() => window.addEventListener('keydown', onKeyDown));
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
 </script>
 
 <template>
-  <header class="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-canvas px-3 select-none">
+  <header class="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-canvas px-2.5 select-none sm:px-3">
     <!-- Left Zone: Brand + Project Switcher + Episode Badge -->
-    <div class="flex min-w-0 items-center gap-2">
-      <div class="flex items-center gap-1.5 pr-1">
+    <div class="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2 md:flex-initial">
+      <div class="flex shrink-0 items-center gap-1.5 pr-0.5 sm:pr-1">
         <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-amber text-canvas shadow">
           <Clapperboard class="h-4 w-4" />
         </div>
@@ -166,7 +173,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
       <select
         :value="projectStore.projectId"
         aria-label="Активный проект"
-        class="max-w-[170px] truncate rounded border border-hairline bg-elevated px-2 py-1 text-xs font-medium text-ink sm:max-w-[210px]"
+        class="min-w-0 flex-1 truncate rounded border border-hairline bg-elevated px-2 py-1 text-xs font-medium text-ink md:flex-initial md:max-w-[210px]"
         @change="handleSelectProject"
       >
         <option v-for="p in projectStore.projectsList" :key="p.id" :value="p.id">
@@ -182,18 +189,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
       </span>
 
       <button
+        ref="projectMenuBtnRef"
         type="button"
         aria-label="Создать или удалить проект"
         title="Создать / удалить проект"
-        class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-amber/60 hover:text-amber transition-colors"
+        class="shrink-0 rounded border border-hairline bg-elevated p-1.5 text-ink-muted transition-colors hover:border-amber/60 hover:text-amber"
         @click="projectMenuOpen = !projectMenuOpen; confirmDelete = false"
       >
         <FolderPlus class="h-3.5 w-3.5" />
       </button>
     </div>
 
-    <!-- Center Zone: 3-Step Workflow + Collaboration Tabs -->
-    <nav class="flex h-full items-stretch gap-1 overflow-x-auto">
+    <!-- Center Zone: 3-Step Workflow + Collaboration Tabs (md+) -->
+    <nav class="hidden h-full items-stretch gap-1 overflow-x-auto md:flex">
       <template v-for="tab in tabs" :key="tab.id">
         <span
           v-if="tab.dividerBefore"
@@ -202,7 +210,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
         />
         <button
           type="button"
-          class="relative flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-xs font-semibold transition-colors sm:px-3"
+          class="relative flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-xs font-semibold transition-colors lg:px-3"
           :class="
             activeTab === tab.id
               ? 'border-amber text-amber'
@@ -212,7 +220,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
         >
           <span
             v-if="tab.step"
-            class="hidden h-4 w-4 items-center justify-center rounded-full font-mono-tabular text-[10px] font-bold sm:inline-flex"
+            class="inline-flex h-4 w-4 items-center justify-center rounded-full font-mono-tabular text-[10px] font-bold"
             :class="activeTab === tab.id ? 'bg-amber text-canvas' : 'bg-elevated text-ink-muted'"
           >
             {{ tab.step }}
@@ -248,7 +256,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
       <button
         type="button"
         title="Подключить видео по URL или файлу"
-        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-amber/60 hover:text-ink sm:flex"
+        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-amber/60 hover:text-ink md:flex"
         @click="emit('open-video-url')"
       >
         <Link2 class="h-3.5 w-3.5 text-amber" />
@@ -258,7 +266,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
       <button
         type="button"
         title="Онлайн-аудио и сдвиг таймингов"
-        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-teal/60 hover:text-teal sm:flex"
+        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-teal/60 hover:text-teal md:flex"
         @click="emit('open-online-audio')"
       >
         <AudioLines class="h-3.5 w-3.5 text-teal" />
@@ -279,7 +287,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
         type="button"
         aria-label="Сеть, FFmpeg и диагностика системы"
         title="Сеть, FFmpeg и диагностика системы"
-        class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink"
+        class="hidden rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink md:block"
         @click="emit('open-system', 'network')"
       >
         <Activity
@@ -292,26 +300,91 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
         type="button"
         aria-label="Справка по горячим клавишам"
         title="Справка по горячим клавишам (?)"
-        class="hidden rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink sm:block"
+        class="hidden rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink md:block"
         @click="emit('open-hotkeys')"
       >
         <Keyboard class="h-3.5 w-3.5" />
       </button>
 
+      <!-- Mobile tools overflow trigger -->
+      <div class="relative md:hidden">
+        <button
+          ref="mobileToolsBtnRef"
+          type="button"
+          aria-label="Инструменты студии"
+          class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink"
+          @click="mobileToolsOpen = !mobileToolsOpen"
+        >
+          <MoreVertical class="h-3.5 w-3.5" />
+        </button>
+
+        <div
+          v-if="mobileToolsOpen"
+          ref="mobileToolsElRef"
+          class="absolute top-full right-0 z-50 mt-1.5 w-56 rounded-xl border border-border-strong bg-surface p-1.5 text-xs shadow-2xl"
+        >
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
+            @click="emit('open-video-url'); mobileToolsOpen = false"
+          >
+            <Link2 class="h-3.5 w-3.5 text-amber" />
+            <span>Видео по URL / файлу</span>
+          </button>
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
+            @click="emit('open-online-audio'); mobileToolsOpen = false"
+          >
+            <AudioLines class="h-3.5 w-3.5 text-teal" />
+            <span>Онлайн-аудио и сдвиг</span>
+          </button>
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
+            @click="void copyLanInvite(); mobileToolsOpen = false"
+          >
+            <Share2 class="h-3.5 w-3.5 text-teal" />
+            <span>Скопировать LAN-ссылку</span>
+          </button>
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
+            @click="emit('open-system', 'network'); mobileToolsOpen = false"
+          >
+            <Activity
+              class="h-3.5 w-3.5"
+              :class="systemStore.health?.ffmpeg.available ? 'text-ready' : 'text-amber'"
+            />
+            <span>Сеть и FFmpeg</span>
+          </button>
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
+            @click="emit('open-hotkeys'); mobileToolsOpen = false"
+          >
+            <Keyboard class="h-3.5 w-3.5 text-ink-muted" />
+            <span>Горячие клавиши</span>
+          </button>
+        </div>
+      </div>
+
       <button
         type="button"
-        class="flex items-center gap-1.5 rounded bg-amber px-3 py-1 text-xs font-bold text-canvas transition-colors hover:bg-amber/90"
+        aria-label="Открыть быстрый экспорт"
+        class="flex items-center gap-1.5 rounded bg-amber px-2.5 py-1 text-xs font-bold text-canvas transition-colors hover:bg-amber/90 sm:px-3"
         @click="emit('open-export')"
       >
         <Download class="h-3.5 w-3.5" />
-        <span>Экспорт</span>
+        <span class="hidden sm:inline">Экспорт</span>
       </button>
     </div>
 
     <!-- Project Create / Manage Popover -->
     <div
       v-if="projectMenuOpen"
-      class="absolute top-full left-3 z-50 mt-1.5 w-80 rounded-xl border border-border-strong bg-surface p-3.5 text-xs shadow-2xl"
+      ref="projectMenuElRef"
+      class="absolute top-full left-3 z-50 mt-1.5 w-[min(20rem,calc(100vw-1.5rem))] rounded-xl border border-border-strong bg-surface p-3.5 text-xs shadow-2xl"
     >
       <div class="mb-2.5 flex items-center justify-between border-b border-hairline pb-2">
         <span class="font-display font-bold text-ink">Управление проектами</span>

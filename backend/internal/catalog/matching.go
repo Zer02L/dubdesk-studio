@@ -137,6 +137,88 @@ func NormalizeCharNameKey(raw string) string {
 	return strings.ReplaceAll(NormalizeTitle(raw), " ", "")
 }
 
+// HasCyrillic reports whether s contains at least one Cyrillic rune.
+func HasCyrillic(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Cyrillic, r) {
+			return true
+		}
+	}
+	return false
+}
+
+var cyrillicToLatinMap = map[rune]string{
+	'а': "a", 'б': "b", 'в': "v", 'г': "g", 'д': "d",
+	'е': "e", 'ё': "e", 'ж': "zh", 'з': "z", 'и': "i",
+	'й': "y", 'к': "k", 'л': "l", 'м': "m", 'н': "n",
+	'о': "o", 'п': "p", 'р': "r", 'с': "s", 'т': "t",
+	'у': "u", 'ф': "f", 'х': "h", 'ц': "ts", 'ч': "ch",
+	'ш': "sh", 'щ': "shch", 'ъ': "", 'ы': "y", 'ь': "",
+	'э': "e", 'ю': "yu", 'я': "ya",
+	'і': "i", 'ї': "yi", 'є': "ye", 'ґ': "g",
+}
+
+// TransliterateCyrillicToLatin converts Cyrillic characters into clean Latin for cross-script search.
+func TransliterateCyrillicToLatin(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if rep, ok := cyrillicToLatinMap[r]; ok {
+			b.WriteString(rep)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+var phoneticReplacer = strings.NewReplacer(
+	"shch", "sh",
+	"sch", "sh",
+	"sht", "st",
+	"shp", "sp",
+	"qu", "kv",
+	"ph", "f",
+	"ck", "k",
+	"kh", "h",
+	"tz", "s",
+	"ts", "s",
+	"ce", "se",
+	"ci", "si",
+	"cy", "sy",
+	"c", "k",
+	"w", "v",
+	"z", "s",
+	"ey", "ai",
+	"ei", "ai",
+	"ay", "ai",
+	"ie", "i",
+	"ee", "i",
+	"oo", "u",
+	"ou", "u",
+	"yu", "u",
+	"yo", "o",
+)
+
+// PhoneticCharKey produces a script-agnostic phonetic key so Cyrillic names
+// (e.g. "Кваль", "Штарк", "Химмель") match Latin/Romaji ("Qual", "Stark", "Himmel").
+func PhoneticCharKey(raw string) string {
+	lat := NormalizeTitle(TransliterateCyrillicToLatin(raw))
+	lat = strings.ReplaceAll(lat, " ", "")
+	if lat == "" {
+		return ""
+	}
+	folded := phoneticReplacer.Replace(lat)
+	var b strings.Builder
+	var prev rune
+	for _, r := range folded {
+		if r != prev {
+			b.WriteRune(r)
+			prev = r
+		}
+	}
+	return b.String()
+}
+
 // SanitizeHTTPSURL converts protocol-relative or http links to clean https URLs when safe.
 func SanitizeHTTPSURL(raw string) string {
 	s := strings.TrimSpace(raw)
@@ -278,6 +360,15 @@ func DedupeAndRankCatalogItems(query string, items []CatalogItem) []CatalogItem 
 				}
 			}
 		}
+		if dupIdx < 0 && item.TitleEn != "" {
+			for i := range deduped {
+				ex := &deduped[i]
+				if ex.TitleEn != "" && item.Type == ex.Type && ComputeTitleSimilarity(item.TitleEn, ex.TitleEn) >= 0.90 {
+					dupIdx = i
+					break
+				}
+			}
+		}
 		if dupIdx >= 0 {
 			ex := &deduped[dupIdx]
 			if ex.MALID == 0 && item.MALID > 0 {
@@ -368,8 +459,13 @@ func DedupeAndRankCatalogItems(query string, items []CatalogItem) []CatalogItem 
 	}
 
 	scoreOf := func(it CatalogItem) float64 {
-		rel := max(ComputeTitleSimilarity(q, it.TitleRu), ComputeTitleSimilarity(q, it.TitleEn)) * 10
-		return rel + metaBonus(it)
+		rel := max(
+			ComputeTitleSimilarity(q, it.TitleRu),
+			ComputeTitleSimilarity(q, it.TitleEn),
+			ComputeTitleSimilarity(q, it.TitleRomaji),
+			ComputeTitleSimilarity(q, it.TitleJa),
+		) * 20
+		return rel + metaBonus(it) + parseCatalogScore(it.Score)*0.15
 	}
 
 	sort.SliceStable(deduped, func(i, j int) bool {

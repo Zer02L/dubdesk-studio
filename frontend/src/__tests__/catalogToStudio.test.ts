@@ -772,6 +772,46 @@ describe('Episode-scoped character import', () => {
     expect(added).toBeGreaterThanOrEqual(0);
   });
 
+  it('falls back to main title cast when cue-text filtering finds zero matches', async () => {
+    setActivePinia(createPinia());
+    const projectStore = useProjectStore();
+    const catalogStore = useCatalogStore();
+    const snap = makeSnapshot({
+      episode: {
+        id: 'ep-1',
+        project_id: 'proj-test',
+        mal_id: 52991,
+        anilibria_id: 0,
+        anidb_id: 0,
+        imdb_id: '',
+        media_type: 'anime',
+        season: 1,
+        episode_num: 1,
+        episode_title: 'Episode 1',
+        poster_url: '',
+      },
+      cues: [
+        { text: 'Просто реплика без имён', secondary_text: '' },
+      ] as never,
+    });
+    projectStore.applySnapshot(snap);
+
+    vi.spyOn(apiClient, 'GET').mockResolvedValue({
+      data: {
+        characters: [
+          { id: 'c1', name: 'Фрирен', role: 'Main', gender: 'female', aliases: [], source: 'Shikimori' },
+        ],
+        source: 'shikimori',
+      },
+    } as never);
+    const batch = vi.spyOn(projectStore, 'batchCreateCharacters').mockResolvedValue([] as never);
+
+    await catalogStore.pullCharactersForCurrentProject();
+
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch.mock.calls[0][0].map((c) => c.name)).toEqual(['Фрирен']);
+  });
+
   it('deduplicates by name/alias and prioritizes characters with avatars', async () => {
     const { dedupeAndRankCharacters } = await import('../stores/catalog');
     const chars = [
@@ -800,5 +840,24 @@ describe('Episode-scoped casting', () => {
       cues: [{ id: 'cue-1', character_id: 'in', text: 'Реплика', secondary_text: '' }] as never,
     });
     expect(charactersInCurrentEpisode(snap).map((ch) => ch.id)).toEqual(['in']);
+  });
+
+  it('matches Cyrillic character names to Latin cast portraits and localizes character roles', async () => {
+    const { findIllustratedAvatarMatch } = await import('../stores/catalog/characterMatching');
+    const { formatCharacterRole } = await import('../utils/studioConstants');
+
+    const pool = [
+      { id: '1', name: 'Qual', role: 'Supporting', gender: 'male', aliases: [], avatar: 'https://img/qual.jpg', source: 'AniList' },
+      { id: '2', name: 'Himmel', role: 'Main', gender: 'male', aliases: [], avatar: 'https://img/himmel.jpg', source: 'AniList' },
+      { id: '3', name: 'Stark', role: 'Main', gender: 'male', aliases: [], avatar: 'https://img/stark.jpg', source: 'AniList' },
+    ];
+
+    expect(findIllustratedAvatarMatch({ name: 'Кваль' }, pool)?.id).toBe('1');
+    expect(findIllustratedAvatarMatch({ name: 'Химмель' }, pool)?.id).toBe('2');
+    expect(findIllustratedAvatarMatch({ name: 'Штарк' }, pool)?.id).toBe('3');
+
+    expect(formatCharacterRole('Main')).toBe('Главный');
+    expect(formatCharacterRole('Supporting')).toBe('Второстепенный');
+    expect(formatCharacterRole('Background')).toBe('Эпизодический');
   });
 });

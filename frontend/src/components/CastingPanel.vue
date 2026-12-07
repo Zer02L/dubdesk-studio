@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { ArrowLeft, Film, Mic, Play, Subtitles, Users } from '@lucide/vue';
 import { proxiedImageUrl } from '../api/client';
 import { useCatalogStore } from '../stores/catalog';
@@ -17,12 +17,16 @@ const emit = defineEmits<{
 const projectStore = useProjectStore();
 const catalogStore = useCatalogStore();
 
+const mobileSection = ref<'roles' | 'actors'>('roles');
+
 const snap = computed(() => projectStore.snapshot);
 const prep = computed(() => catalogStore.episodePrep);
 
 const episodeCast = computed(() => charactersInCurrentEpisode(snap.value));
 const assignedRolesCount = computed(() => episodeCast.value.filter((ch) => Boolean(ch.actor_id)).length);
 const totalRolesCount = computed(() => episodeCast.value.length);
+const actorsCount = computed(() => snap.value?.actors.length || 0);
+const conflictCount = computed(() => projectStore.workload?.all_conflicts.length || 0);
 
 const unassignedCount = computed(
   () =>
@@ -97,22 +101,22 @@ const cuesCount = computed(() => (snap.value?.cues || []).length);
 </script>
 
 <template>
-  <div class="mx-auto flex h-full w-full max-w-[1440px] flex-col gap-3.5 overflow-y-auto p-4 text-xs">
+  <div class="mx-auto flex h-full min-h-0 w-full max-w-[1440px] flex-col gap-2.5 overflow-y-auto p-2.5 text-xs sm:gap-3.5 sm:p-4 lg:overflow-hidden">
     <!-- Step 2 Header Bar -->
-    <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-hairline bg-surface px-4 py-3">
-      <div class="flex min-w-0 items-center gap-3">
+    <div class="flex shrink-0 flex-col gap-2.5 rounded-lg border border-hairline bg-surface px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3 lg:flex-row lg:items-center lg:justify-between">
+      <div class="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center sm:gap-3">
         <button
           type="button"
           class="flex shrink-0 items-center gap-1 rounded border border-hairline bg-elevated px-2.5 py-1.5 text-[11px] font-medium text-ink-muted transition-colors hover:border-border-strong hover:text-ink"
           @click="emit('back-to-catalog')"
         >
           <ArrowLeft class="h-3.5 w-3.5" />
-          <span>Каталог</span>
+          <span class="hidden sm:inline">Каталог</span>
         </button>
 
         <div
           v-if="snap?.episode?.poster_url"
-          class="h-11 w-8 shrink-0 overflow-hidden rounded border border-hairline bg-elevated"
+          class="hidden h-11 w-8 shrink-0 overflow-hidden rounded border border-hairline bg-elevated sm:block"
         >
           <img
             :src="proxiedImageUrl(snap.episode.poster_url)"
@@ -123,17 +127,17 @@ const cuesCount = computed(() => (snap.value?.cues || []).length);
           />
         </div>
 
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <span class="shrink-0 rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber">
               Шаг 2 · Роли
             </span>
-            <h2 class="truncate font-display text-sm font-bold text-ink">
+            <h2 class="min-w-0 truncate font-display text-sm font-bold text-ink">
               {{ headerTitle }}
             </h2>
             <span
               v-if="episodeBadge"
-              class="rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-ink-muted"
+              class="shrink-0 rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-ink-muted"
             >
               {{ episodeBadge }}
             </span>
@@ -141,18 +145,18 @@ const cuesCount = computed(() => (snap.value?.cues || []).length);
 
           <!-- Preparation status chips -->
           <div class="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono-tabular text-[10px]">
-            <span class="flex items-center gap-1 rounded border px-2 py-0.5 font-semibold" :class="videoChip.cls">
-              <Film class="h-3 w-3" />
-              <span>{{ videoChip.text }}</span>
+            <span class="flex min-w-0 max-w-full items-center gap-1 rounded border px-2 py-0.5 font-semibold" :class="videoChip.cls">
+              <Film class="h-3 w-3 shrink-0" />
+              <span class="truncate">{{ videoChip.text }}</span>
             </span>
 
-            <span class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-0.5 text-ink-muted">
-              <Subtitles class="h-3 w-3 text-teal" />
+            <span class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-hairline bg-elevated px-2 py-0.5 text-ink-muted">
+              <Subtitles class="h-3 w-3 shrink-0 text-teal" />
               <span>Титры: {{ cuesCount }} репл.</span>
             </span>
 
-            <span class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-0.5 text-ink-muted">
-              <Users class="h-3 w-3 text-amber" />
+            <span class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-hairline bg-elevated px-2 py-0.5 text-ink-muted">
+              <Users class="h-3 w-3 shrink-0 text-amber" />
               <span>
                 Роли:
                 <strong :class="assignedRolesCount > 0 ? 'text-ready' : 'text-amber'">
@@ -161,7 +165,7 @@ const cuesCount = computed(() => (snap.value?.cues || []).length);
               </span>
             </span>
 
-            <span class="rounded bg-elevated px-2 py-0.5 text-ink-muted">
+            <span class="shrink-0 whitespace-nowrap rounded bg-elevated px-2 py-0.5 text-ink-muted">
               Без актёра в репликах:
               <strong :class="unassignedCount > 0 ? 'text-amber' : 'text-ready'">{{ unassignedCount }}</strong>
             </span>
@@ -169,32 +173,65 @@ const cuesCount = computed(() => (snap.value?.cues || []).length);
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:shrink-0">
         <button
           type="button"
-          class="flex items-center gap-1.5 rounded border border-hairline bg-elevated px-3 py-1.5 text-[11px] font-semibold text-ink-muted transition-colors hover:border-border-strong hover:text-ink"
+          class="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded border border-hairline bg-elevated px-3 py-1.5 text-[11px] font-semibold text-ink-muted transition-colors hover:border-border-strong hover:text-ink sm:flex-initial"
           @click="emit('go-to-room')"
         >
-          <Mic class="h-3.5 w-3.5 text-record" />
+          <Mic class="h-3.5 w-3.5 shrink-0 text-record" />
           <span>Комната записи</span>
         </button>
 
         <button
           type="button"
-          class="flex items-center gap-1.5 rounded bg-amber px-4 py-1.5 text-xs font-bold text-canvas transition-colors hover:bg-amber/90"
+          class="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded bg-amber px-4 py-1.5 text-xs font-bold text-canvas transition-colors hover:bg-amber/90 sm:flex-initial"
           @click="emit('go-to-player')"
         >
-          <Play class="h-3.5 w-3.5 fill-current" />
+          <Play class="h-3.5 w-3.5 shrink-0 fill-current" />
           <span>Перейти в плеер и к озвучке →</span>
         </button>
       </div>
     </div>
 
-    <div class="grid min-h-0 flex-1 gap-4 lg:grid-cols-12">
-      <section class="flex min-h-[420px] flex-col rounded-lg border border-hairline bg-surface p-3.5 lg:col-span-7">
-        <RoleAssignmentList />
+    <!-- Mobile/tablet section switcher (< lg) -->
+    <div class="grid shrink-0 grid-cols-2 gap-1 rounded-lg border border-hairline bg-surface p-1 lg:hidden">
+      <button
+        type="button"
+        class="flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition-colors"
+        :class="mobileSection === 'roles' ? 'bg-amber text-canvas' : 'text-ink-muted hover:text-ink'"
+        @click="mobileSection = 'roles'"
+      >
+        <span>Персонажи ({{ totalRolesCount }})</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition-colors"
+        :class="mobileSection === 'actors' ? 'bg-amber text-canvas' : 'text-ink-muted hover:text-ink'"
+        @click="mobileSection = 'actors'"
+      >
+        <span>Актёры ({{ actorsCount }})</span>
+        <span
+          v-if="conflictCount > 0"
+          class="rounded px-1 font-mono-tabular text-[10px] font-bold"
+          :class="mobileSection === 'actors' ? 'bg-canvas text-record' : 'bg-record/20 text-record'"
+        >
+          {{ conflictCount }}
+        </span>
+      </button>
+    </div>
+
+    <div class="flex min-h-0 flex-1 flex-col gap-3 lg:grid lg:grid-cols-12 lg:gap-4">
+      <section
+        class="min-h-[320px] flex-1 flex-col overflow-hidden rounded-lg border border-hairline bg-surface p-3 sm:p-3.5 lg:col-span-7 lg:flex lg:min-h-0"
+        :class="mobileSection === 'roles' ? 'flex' : 'hidden lg:flex'"
+      >
+        <RoleAssignmentList @focus-actors="mobileSection = 'actors'" />
       </section>
-      <section class="flex min-h-[420px] flex-col rounded-lg border border-hairline bg-surface p-3.5 lg:col-span-5">
+      <section
+        class="min-h-[320px] flex-1 flex-col overflow-hidden rounded-lg border border-hairline bg-surface p-3 sm:p-3.5 lg:col-span-5 lg:flex lg:min-h-0"
+        :class="mobileSection === 'actors' ? 'flex' : 'hidden lg:flex'"
+      >
         <ActorWorkloadPanel @jump-to-time="emit('jump-to-time', $event)" />
       </section>
     </div>

@@ -468,17 +468,17 @@ function onPointerLeave(): void {
 <template>
   <div
     data-testid="fullscreen-timeline-overlay"
-    class="absolute bottom-full inset-x-0 z-40 border-t border-hairline/90 bg-[#0D1017]/95 px-3 pt-2 pb-2 shadow-2xl backdrop-blur-md"
+    class="absolute bottom-full inset-x-0 z-40 border-t border-hairline/90 bg-overlay-surface/95 px-2.5 pt-2 pb-2 shadow-2xl backdrop-blur-md sm:px-3"
   >
     <!-- Header row -->
-    <div class="mb-2 flex items-center justify-between gap-2">
-      <div class="flex min-w-0 items-center gap-2.5">
+    <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex min-w-0 items-center gap-2 sm:gap-2.5">
         <span class="shrink-0 text-xs font-medium text-ink-muted">
           {{ mode === 'actors' ? `Таймлайн актёров (${lanes.length})` : `Таймлайн персонажей (${lanes.length})` }}
         </span>
         <span
           data-testid="fullscreen-timeline-timecode"
-          class="shrink-0 rounded-md border border-hairline bg-[#090B10] px-2.5 py-0.5 font-mono-tabular text-xs font-semibold text-amber"
+          class="shrink-0 rounded-md border border-hairline bg-overlay-well px-2.5 py-0.5 font-mono-tabular text-xs font-semibold text-amber"
         >
           {{ headerTimecode }}
         </span>
@@ -490,12 +490,12 @@ function onPointerLeave(): void {
       <div
         role="group"
         aria-label="Группировка таймлайна"
-        class="inline-flex shrink-0 items-center rounded-md border border-hairline bg-[#11141B] p-0.5 text-[11px]"
+        class="inline-flex shrink-0 items-center rounded-md border border-hairline bg-overlay-bar p-0.5 text-[11px]"
       >
         <button
           type="button"
           class="rounded px-2.5 py-0.5 transition-colors"
-          :class="mode === 'actors' ? 'bg-[#1D222D] font-semibold text-amber' : 'text-ink-muted hover:text-ink'"
+          :class="mode === 'actors' ? 'bg-overlay-active font-semibold text-amber' : 'text-ink-muted hover:text-ink'"
           @click="emit('update:mode', 'actors')"
         >
           По актёрам
@@ -503,7 +503,7 @@ function onPointerLeave(): void {
         <button
           type="button"
           class="rounded px-2.5 py-0.5 transition-colors"
-          :class="mode === 'characters' ? 'bg-[#1D222D] font-semibold text-amber' : 'text-ink-muted hover:text-ink'"
+          :class="mode === 'characters' ? 'bg-overlay-active font-semibold text-amber' : 'text-ink-muted hover:text-ink'"
           @click="emit('update:mode', 'characters')"
         >
           По персонажам
@@ -513,7 +513,7 @@ function onPointerLeave(): void {
 
     <!-- Scrollable multi-lane timeline canvas -->
     <div
-      class="max-h-[224px] overflow-y-auto overflow-x-hidden rounded-md border border-hairline bg-[#0A0C11]"
+      class="max-h-[224px] overflow-y-auto overflow-x-hidden rounded-md border border-hairline bg-canvas-deep"
       @scroll="invalidateRect"
     >
       <div v-if="!lanes.length" class="px-3 py-4 text-center text-xs text-ink-muted">
@@ -535,7 +535,7 @@ function onPointerLeave(): void {
 
         <!-- Subtle left contrast scrim for lane labels -->
         <div
-          class="pointer-events-none absolute inset-y-0 left-0 w-28 bg-gradient-to-r from-[#0A0C11]/70 via-[#0A0C11]/35 to-transparent"
+          class="pointer-events-none absolute inset-y-0 left-0 w-28 bg-gradient-to-r from-canvas-deep/70 via-canvas-deep/35 to-transparent"
         />
 
         <!-- Floating lane pills -->
@@ -547,7 +547,7 @@ function onPointerLeave(): void {
             :style="{ height: `${LANE_HEIGHT}px` }"
           >
             <span
-              class="inline-flex max-w-[140px] items-center gap-1.5 rounded bg-[#10131A]/90 px-1.5 py-0.5 text-[10px] font-medium text-ink ring-1 ring-white/10"
+              class="inline-flex max-w-[140px] items-center gap-1.5 rounded bg-overlay-pill/90 px-1.5 py-0.5 text-[10px] font-medium text-ink ring-1 ring-white/10"
             >
               <span
                 class="h-1.5 w-1.5 shrink-0 rounded-full"

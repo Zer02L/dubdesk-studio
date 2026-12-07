@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { Film, Globe, Link2, RotateCcw, Upload, X } from '@lucide/vue';
+import { Film, Globe, Link2, RotateCcw, Upload } from '@lucide/vue';
 import { uploadMediaMultipart } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
 import { formatVideoSourceSite } from '../utils/studioConstants';
+import BaseModal from './ui/BaseModal.vue';
 
 const props = defineProps<{
   open: boolean;
@@ -84,81 +85,71 @@ async function handleFile(e: Event): Promise<void> {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
-    @click.self="emit('close')"
+  <BaseModal
+    :open="open"
+    title="Источник видео монитора"
+    max-width="lg"
+    close-label="Закрыть источник видео"
+    @close="emit('close')"
   >
+    <template #icon>
+      <Film class="h-4 w-4 shrink-0 text-amber" />
+    </template>
+
     <input ref="fileInputEl" type="file" accept="video/*,.mkv" class="hidden" @change="handleFile" />
 
-    <div class="w-full max-w-lg rounded-xl border border-border-strong bg-surface p-5 text-xs shadow-2xl">
-      <div class="mb-4 flex items-center justify-between border-b border-hairline pb-3">
-        <div class="flex items-center gap-2 font-display text-sm font-bold text-ink">
-          <Film class="h-4 w-4 text-amber" />
-          <span>Источник видео монитора</span>
+    <form class="space-y-3" @submit.prevent="applyUrl">
+      <div>
+        <label class="mb-1 block text-[11px] font-medium text-ink-muted">
+          Прямая ссылка (.m3u8 HLS или .mp4 HTTPS)
+        </label>
+        <div class="relative">
+          <Link2 class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+          <input
+            v-model="urlInput"
+            type="url"
+            placeholder="https://cache.libria.fun/.../master.m3u8"
+            class="w-full rounded border border-border-strong bg-elevated py-2 pr-3 pl-8 text-xs text-ink placeholder:text-ink-subtle"
+          />
         </div>
-        <button
-          type="button"
-          class="rounded p-1 text-ink-muted hover:bg-hover hover:text-ink"
-          @click="emit('close')"
-        >
-          <X class="h-4 w-4" />
-        </button>
       </div>
 
-      <form class="space-y-3" @submit.prevent="applyUrl">
-        <div>
-          <label class="mb-1 block text-[11px] font-medium text-ink-muted">
-            Прямая ссылка (.m3u8 HLS или .mp4 HTTPS)
-          </label>
-          <div class="relative">
-            <Link2 class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
-            <input
-              v-model="urlInput"
-              type="url"
-              placeholder="https://cache.libria.fun/.../master.m3u8"
-              class="w-full rounded border border-border-strong bg-elevated py-2 pr-3 pl-8 text-xs text-ink placeholder:text-ink-subtle"
-            />
-          </div>
-        </div>
+      <label class="flex cursor-pointer items-center justify-between gap-2 rounded border border-hairline bg-elevated/70 px-3 py-2 text-[11px] text-ink-muted">
+        <span class="flex items-center gap-1.5">
+          <Globe class="h-3.5 w-3.5 shrink-0 text-teal" />
+          Проксировать через сервер (если блокирует CORS)
+        </span>
+        <input v-model="useProxy" type="checkbox" class="accent-amber" />
+      </label>
 
-        <label class="flex cursor-pointer items-center justify-between rounded border border-hairline bg-elevated/70 px-3 py-2 text-[11px] text-ink-muted">
-          <span class="flex items-center gap-1.5">
-            <Globe class="h-3.5 w-3.5 text-teal" />
-            Проксировать через сервер (если блокирует CORS)
-          </span>
-          <input v-model="useProxy" type="checkbox" class="accent-amber" />
-        </label>
-
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
-          <div class="flex items-center gap-1.5">
-            <button
-              type="button"
-              :disabled="uploading"
-              class="flex items-center gap-1.5 rounded border border-border-strong bg-elevated px-3 py-1.5 font-medium text-ink hover:border-amber/60"
-              @click="fileInputEl?.click()"
-            >
-              <Upload class="h-3.5 w-3.5 text-amber" />
-              <span>{{ uploading ? 'Загрузка...' : 'Загрузить файл' }}</span>
-            </button>
-            <button
-              type="button"
-              class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2.5 py-1.5 text-ink-muted hover:text-ink"
-              @click="resetToStoryboard"
-            >
-              <RotateCcw class="h-3.5 w-3.5" />
-              <span>Раскадровка</span>
-            </button>
-          </div>
-
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+        <div class="flex flex-wrap items-center gap-1.5">
           <button
-            type="submit"
-            class="rounded bg-amber px-4 py-1.5 font-bold text-canvas hover:bg-amber/90"
+            type="button"
+            :disabled="uploading"
+            class="flex items-center gap-1.5 rounded border border-border-strong bg-elevated px-3 py-1.5 font-medium text-ink hover:border-amber/60"
+            @click="fileInputEl?.click()"
           >
-            Подключить URL
+            <Upload class="h-3.5 w-3.5 text-amber" />
+            <span>{{ uploading ? 'Загрузка...' : 'Загрузить файл' }}</span>
+          </button>
+          <button
+            type="button"
+            class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2.5 py-1.5 text-ink-muted hover:text-ink"
+            @click="resetToStoryboard"
+          >
+            <RotateCcw class="h-3.5 w-3.5" />
+            <span>Раскадровка</span>
           </button>
         </div>
-      </form>
-    </div>
-  </div>
+
+        <button
+          type="submit"
+          class="w-full rounded bg-amber px-4 py-1.5 font-bold text-canvas hover:bg-amber/90 sm:w-auto"
+        >
+          Подключить URL
+        </button>
+      </div>
+    </form>
+  </BaseModal>
 </template>

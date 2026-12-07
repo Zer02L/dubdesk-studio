@@ -2,15 +2,15 @@
 import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { AlertTriangle, X } from '@lucide/vue';
 import TopBar, { type StudioTab } from './components/TopBar.vue';
-import EditorWorkspace from './components/EditorWorkspace.vue';
+import MobileBottomNav from './components/MobileBottomNav.vue';
 import ToastHost from './components/ToastHost.vue';
-import { apiClient } from './api/client';
+import { useGlobalHotkeys } from './composables/useGlobalHotkeys';
 import { useProjectStore } from './stores/project';
 import { useRoomStore } from './stores/room';
 import { useSystemStore } from './stores/system';
-import { useToastStore } from './stores/toast';
 import { useTransportStore } from './stores/transport';
 
+const EditorWorkspace = defineAsyncComponent(() => import('./components/EditorWorkspace.vue'));
 const CatalogView = defineAsyncComponent(() => import('./components/CatalogView.vue'));
 const CastingPanel = defineAsyncComponent(() => import('./components/CastingPanel.vue'));
 const ActorRoomView = defineAsyncComponent(() => import('./components/ActorRoomView.vue'));
@@ -35,7 +35,6 @@ const ffmpegBannerDismissed = ref(false);
 const projectStore = useProjectStore();
 const roomStore = useRoomStore();
 const systemStore = useSystemStore();
-const toastStore = useToastStore();
 const transport = useTransportStore();
 
 function openSystemModal(tab: 'network' | 'ffmpeg'): void {
@@ -43,184 +42,34 @@ function openSystemModal(tab: 'network' | 'ffmpeg'): void {
   systemModalOpen.value = true;
 }
 
-function stepSelectedCue(delta: number): void {
-  const cues = [...(projectStore.snapshot?.cues || [])].sort((a, b) => a.start_ms - b.start_ms);
-  if (!cues.length) return;
-  const idx = cues.findIndex((c) => c.id === projectStore.selectedCueId);
-  const nextIdx = idx === -1 ? 0 : Math.max(0, Math.min(cues.length - 1, idx + delta));
-  const cue = cues[nextIdx];
-  if (cue) {
-    projectStore.selectedCueId = cue.id;
-    transport.requestSeek(cue.start_ms / 1000);
-  }
-}
-
-async function createCueAtPlayhead(): Promise<void> {
-  if (!projectStore.projectId) return;
-  const s = Math.round(transport.currentTimeSec * 1000);
-  const { data } = await apiClient.POST('/api/projects/{id}/cues', {
-    params: { path: { id: projectStore.projectId } },
-    body: {
-      character_id: projectStore.snapshot?.characters[0]?.id || '',
-      start_ms: s,
-      end_ms: s + 2500,
-      text: 'Новая реплика',
-    },
-  });
-  if (data) {
-    await projectStore.openProject(projectStore.projectId);
-    projectStore.selectedCueId = data.id;
-    toastStore.info('Реплика добавлена');
-  }
-}
-
-async function duplicateSelectedCue(): Promise<void> {
-  const id = projectStore.selectedCueId;
-  const cue = id ? projectStore.snapshot?.cues.find((c) => c.id === id) : null;
-  if (!cue || !projectStore.projectId) return;
-  const dur = Math.max(400, cue.end_ms - cue.start_ms);
-  const { data } = await apiClient.POST('/api/projects/{id}/cues', {
-    params: { path: { id: projectStore.projectId } },
-    body: {
-      character_id: cue.character_id || '',
-      start_ms: cue.end_ms + 100,
-      end_ms: cue.end_ms + 100 + dur,
-      text: cue.text,
-      secondary_text: cue.secondary_text,
-    },
-  });
-  if (data) {
-    await projectStore.openProject(projectStore.projectId);
-    projectStore.selectedCueId = data.id;
-    toastStore.info('Реплика продублирована');
-  }
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
-}
-
-function handleGlobalKeyDown(e: KeyboardEvent): void {
-  if (e.key === 'Escape') {
+useGlobalHotkeys({
+  activeTab,
+  modalOpenRefs: [
+    systemModalOpen,
+    hotkeysModalOpen,
+    videoUrlModalOpen,
+    onlineAudioModalOpen,
+    exportModalOpen,
+  ],
+  onOpenHotkeys: () => {
+    hotkeysModalOpen.value = true;
+  },
+  onCloseTopModal: () => {
     if (videoUrlModalOpen.value) {
       videoUrlModalOpen.value = false;
-      return;
+      return true;
     }
     if (onlineAudioModalOpen.value) {
       onlineAudioModalOpen.value = false;
-      return;
+      return true;
     }
     if (exportModalOpen.value) {
       exportModalOpen.value = false;
-      return;
+      return true;
     }
-  }
-
-  if (
-    systemModalOpen.value ||
-    hotkeysModalOpen.value ||
-    videoUrlModalOpen.value ||
-    onlineAudioModalOpen.value ||
-    exportModalOpen.value
-  ) {
-    return;
-  }
-  if (isEditableTarget(e.target)) return;
-
-  if (e.key === '?') {
-    e.preventDefault();
-    hotkeysModalOpen.value = true;
-    return;
-  }
-
-  if (e.altKey) {
-    const tabMap: Record<string, StudioTab> = {
-      Digit1: 'catalog',
-      Digit2: 'casting',
-      Digit3: 'studio',
-      Digit4: 'room',
-      Digit5: 'export',
-    };
-    const nextTab = tabMap[e.code];
-    if (nextTab) {
-      e.preventDefault();
-      activeTab.value = nextTab;
-      return;
-    }
-    if (e.code === 'ArrowUp') {
-      e.preventDefault();
-      stepSelectedCue(-1);
-      return;
-    }
-    if (e.code === 'ArrowDown') {
-      e.preventDefault();
-      stepSelectedCue(1);
-      return;
-    }
-  }
-
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-
-  // Layout-independent KeyboardEvent.code bindings (identical across EN & RU keyboards)
-  switch (e.code) {
-    case 'Space':
-      e.preventDefault();
-      if (!e.repeat) transport.requestTogglePlay();
-      break;
-    case 'KeyJ':
-      e.preventDefault();
-      transport.requestSeek(transport.currentTimeSec - 2);
-      break;
-    case 'KeyK':
-      e.preventDefault();
-      if (transport.playing) transport.requestTogglePlay();
-      break;
-    case 'KeyL':
-      e.preventDefault();
-      transport.requestSeek(transport.currentTimeSec + 2);
-      break;
-    case 'ArrowLeft':
-      e.preventDefault();
-      transport.requestSeek(transport.currentTimeSec - (e.shiftKey ? 1 : 0.1));
-      break;
-    case 'ArrowRight':
-      e.preventDefault();
-      transport.requestSeek(transport.currentTimeSec + (e.shiftKey ? 1 : 0.1));
-      break;
-    case 'BracketLeft':
-      e.preventDefault();
-      stepSelectedCue(-1);
-      break;
-    case 'BracketRight':
-      e.preventDefault();
-      stepSelectedCue(1);
-      break;
-    case 'KeyN':
-      e.preventDefault();
-      void createCueAtPlayhead();
-      break;
-    case 'KeyD':
-      e.preventDefault();
-      void duplicateSelectedCue();
-      break;
-    case 'KeyM':
-      e.preventDefault();
-      transport.toggleMuted();
-      break;
-    case 'KeyS':
-      e.preventDefault();
-      transport.showSubtitles = !transport.showSubtitles;
-      break;
-    case 'KeyR':
-      e.preventDefault();
-      if (projectStore.selectedCueId) {
-        transport.toggleLoopCue(projectStore.selectedCueId);
-      }
-      break;
-  }
-}
+    return false;
+  },
+});
 
 watch(
   () => projectStore.projectId,
@@ -230,7 +79,6 @@ watch(
 );
 
 onMounted(async () => {
-  window.addEventListener('keydown', handleGlobalKeyDown);
   await Promise.all([systemStore.refresh(), projectStore.fetchProjectsList()]);
 
   const params = new URLSearchParams(window.location.search);
@@ -251,13 +99,12 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', handleGlobalKeyDown);
   roomStore.client.disconnect();
 });
 </script>
 
 <template>
-  <div class="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink">
+  <div class="flex h-dvh w-full flex-col overflow-hidden bg-canvas text-ink">
     <TopBar
       v-model:activeTab="activeTab"
       @open-video-url="videoUrlModalOpen = true"
@@ -270,7 +117,7 @@ onBeforeUnmount(() => {
     <!-- Compact FFmpeg missing warning strip -->
     <div
       v-if="systemStore.health && !systemStore.health.ffmpeg.available && !ffmpegBannerDismissed"
-      class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber/30 bg-[#18150E] px-4 py-1.5 text-xs"
+      class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber/30 bg-amber-tint px-3 py-1.5 text-xs sm:px-4"
     >
       <div class="flex items-center gap-2 text-amber">
         <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
@@ -299,13 +146,13 @@ onBeforeUnmount(() => {
 
     <!-- Main Full-Viewport Workspace -->
     <main class="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div v-if="projectStore.loading && !projectStore.snapshot" class="flex flex-1 items-center justify-center p-8 text-xs text-ink-muted">
+      <div v-if="projectStore.loading && !projectStore.snapshot" class="flex flex-1 items-center justify-center p-6 text-xs text-ink-muted sm:p-8">
         Загрузка студии и проектов...
       </div>
 
       <div
         v-else-if="projectStore.error"
-        class="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
+        class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center sm:p-8"
       >
         <p class="text-sm text-record">{{ projectStore.error }}</p>
         <button
@@ -319,7 +166,7 @@ onBeforeUnmount(() => {
 
       <div
         v-else-if="!projectStore.snapshot"
-        class="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
+        class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center sm:p-8"
       >
         <h1 class="font-display text-lg font-bold text-ink">Добро пожаловать в DubDesk Studio</h1>
         <p class="max-w-md text-xs text-ink-muted">
@@ -360,15 +207,17 @@ onBeforeUnmount(() => {
           "
         />
 
-        <div v-else-if="activeTab === 'room'" class="min-h-0 flex-1 overflow-y-auto p-4">
+        <div v-else-if="activeTab === 'room'" class="min-h-0 flex-1 overflow-y-auto p-2.5 sm:p-4">
           <ActorRoomView />
         </div>
 
-        <div v-else-if="activeTab === 'export'" class="min-h-0 flex-1 overflow-y-auto p-4">
+        <div v-else-if="activeTab === 'export'" class="min-h-0 flex-1 overflow-y-auto p-2.5 sm:p-4">
           <ExportDawPanel @open-settings="openSystemModal" />
         </div>
       </template>
     </main>
+
+    <MobileBottomNav v-model:activeTab="activeTab" />
 
     <VideoUrlModal v-if="videoUrlModalOpen" :open="videoUrlModalOpen" @close="videoUrlModalOpen = false" />
     <OnlineAudioModal v-if="onlineAudioModalOpen" :open="onlineAudioModalOpen" @close="onlineAudioModalOpen = false" />

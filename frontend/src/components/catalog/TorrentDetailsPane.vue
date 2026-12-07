@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Copy, ExternalLink, Film, HardDrive, Link2, Loader2, Play } from '@lucide/vue';
+import { ArrowLeft, Copy, ExternalLink, Film, HardDrive, Link2, Loader2, Play } from '@lucide/vue';
 import type { TorrentSearchItem, TorrentVideoFile } from '../../stores/catalog';
 import { useToastStore } from '../../stores/toast';
 
@@ -11,11 +11,13 @@ const props = defineProps<{
   error: string;
   torrserveAvailable: boolean;
   launchingFileId?: number | null;
+  showBackButton?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'play-file', file: TorrentVideoFile): void;
   (e: 'load-magnet', magnetOrHash: string): void;
+  (e: 'back'): void;
 }>();
 
 const toastStore = useToastStore();
@@ -53,8 +55,19 @@ function filteredFiles(): TorrentVideoFile[] {
 
 <template>
   <section class="flex h-full min-h-0 flex-col bg-canvas text-xs">
+    <div v-if="showBackButton" class="flex shrink-0 items-center border-b border-hairline bg-surface px-3 py-2 lg:hidden">
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 rounded border border-hairline bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-amber/60"
+        @click="emit('back')"
+      >
+        <ArrowLeft class="h-3.5 w-3.5 text-amber" />
+        <span>Назад к раздачам</span>
+      </button>
+    </div>
+
     <div class="shrink-0 border-b border-hairline bg-surface p-3">
-      <form class="flex items-center gap-2" @submit.prevent="submitManualMagnet">
+      <form class="flex flex-col gap-2 sm:flex-row sm:items-center" @submit.prevent="submitManualMagnet">
         <div class="relative flex-1">
           <Link2 class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
           <input
@@ -150,7 +163,7 @@ function filteredFiles(): TorrentVideoFile[] {
           <div
             v-for="file in filteredFiles()"
             :key="file.id"
-            class="flex items-center justify-between gap-3 rounded-lg border border-hairline bg-surface px-3 py-2 hover:border-border-strong"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-surface px-3 py-2 hover:border-border-strong sm:flex-nowrap sm:gap-3"
           >
             <div class="min-w-0 flex-1">
               <div class="truncate font-medium text-ink" :title="file.path">{{ file.name }}</div>

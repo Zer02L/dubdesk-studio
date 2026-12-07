@@ -40,13 +40,14 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
 </script>
 
 <template>
-  <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-hairline bg-[#111318] px-3 py-1.5 text-xs">
+  <div class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-hairline bg-panel px-2.5 py-1.5 text-xs sm:gap-2 sm:px-3">
     <!-- Left transport group -->
-    <div class="flex items-center gap-1.5">
+    <div class="flex flex-wrap items-center gap-1 sm:gap-1.5">
       <button
         type="button"
         title="Назад 2 сек (J)"
-        class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink transition-colors"
+        aria-label="Назад 2 секунды"
+        class="rounded border border-hairline bg-elevated p-2 text-ink-muted transition-colors hover:border-border-strong hover:text-ink sm:p-1.5"
         @click="emit('seek-by', -2)"
       >
         <RotateCcw class="h-3.5 w-3.5" />
@@ -55,7 +56,8 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
       <button
         type="button"
         title="Предыдущая реплика ([)"
-        class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink transition-colors"
+        aria-label="Предыдущая реплика"
+        class="rounded border border-hairline bg-elevated p-2 text-ink-muted transition-colors hover:border-border-strong hover:text-ink sm:p-1.5"
         @click="emit('step-cue', -1)"
       >
         <SkipBack class="h-3.5 w-3.5" />
@@ -64,7 +66,8 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
       <button
         type="button"
         :title="playing ? 'Пауза (Space)' : 'Воспроизведение (Space)'"
-        class="flex h-7 w-9 items-center justify-center rounded bg-amber text-canvas hover:bg-amber/90 transition-colors"
+        :aria-label="playing ? 'Пауза' : 'Воспроизведение'"
+        class="flex h-8 w-10 items-center justify-center rounded bg-amber text-canvas transition-colors hover:bg-amber/90 sm:h-7 sm:w-9"
         @click="emit('toggle-play')"
       >
         <Pause v-if="playing" class="h-4 w-4 fill-current" />
@@ -74,7 +77,8 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
       <button
         type="button"
         title="Следующая реплика (])"
-        class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink transition-colors"
+        aria-label="Следующая реплика"
+        class="rounded border border-hairline bg-elevated p-2 text-ink-muted transition-colors hover:border-border-strong hover:text-ink sm:p-1.5"
         @click="emit('step-cue', 1)"
       >
         <SkipForward class="h-3.5 w-3.5" />
@@ -83,7 +87,8 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
       <button
         type="button"
         title="Вперёд 2 сек (L)"
-        class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink transition-colors"
+        aria-label="Вперёд 2 секунды"
+        class="rounded border border-hairline bg-elevated p-2 text-ink-muted transition-colors hover:border-border-strong hover:text-ink sm:p-1.5"
         @click="emit('seek-by', 2)"
       >
         <RotateCw class="h-3.5 w-3.5" />
@@ -93,7 +98,8 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
         type="button"
         :disabled="!hasSelectedCue"
         title="Зациклить выбранную реплику (R)"
-        class="rounded border p-1.5 transition-colors disabled:opacity-40"
+        aria-label="Зациклить выбранную реплику"
+        class="rounded border p-2 transition-colors disabled:opacity-40 sm:p-1.5"
         :class="
           isLoopingSelectedCue
             ? 'border-teal/60 bg-teal/15 text-teal'
@@ -104,15 +110,24 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
         <Repeat class="h-3.5 w-3.5" />
       </button>
 
-      <div class="ml-1.5 font-mono-tabular text-[11px] text-ink">
+      <div class="ml-1 font-mono-tabular text-[11px] text-ink sm:ml-1.5">
         <span>{{ formatFullTimecode(currentTimeSec * 1000) }}</span>
-        <span class="mx-1 text-ink-subtle">/</span>
+        <span class="mx-0.5 text-ink-subtle sm:mx-1">/</span>
         <span class="text-ink-muted">{{ formatFullTimecode(durationSec * 1000) }}</span>
       </div>
     </div>
 
     <!-- Right rate, volume, hotkeys, fullscreen -->
     <div class="flex items-center gap-1.5">
+      <select
+        :value="rate"
+        aria-label="Скорость воспроизведения"
+        class="rounded border border-hairline bg-elevated px-1.5 py-1 font-mono-tabular text-[10px] text-ink sm:hidden"
+        @change="emit('set-rate', Number(($event.target as HTMLSelectElement).value))"
+      >
+        <option v-for="r in rates" :key="r" :value="r">{{ r }}x</option>
+      </select>
+
       <div class="hidden items-center overflow-hidden rounded border border-hairline bg-elevated sm:flex">
         <button
           v-for="r in rates"
@@ -138,7 +153,8 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
       <button
         type="button"
         :title="isFullscreen ? 'Выйти из кинорежима' : 'Кинорежим (во весь экран)'"
-        class="rounded border border-hairline bg-elevated p-1 text-ink-muted hover:border-border-strong hover:text-ink transition-colors"
+        :aria-label="isFullscreen ? 'Выйти из кинорежима' : 'Кинорежим'"
+        class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted transition-colors hover:border-border-strong hover:text-ink sm:p-1"
         @click="emit('toggle-fullscreen')"
       >
         <Maximize2 class="h-3.5 w-3.5" />

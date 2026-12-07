@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { ref } from 'vue';
 import { Keyboard } from '@lucide/vue';
+import { useDismissible } from '../../composables/useDismissible';
 
 const open = ref(false);
 const rootEl = ref<HTMLElement | null>(null);
+
+useDismissible(open, [rootEl], () => {
+  open.value = false;
+});
 
 const items = [
   { key: 'Space', desc: 'Пауза / Старт' },
@@ -13,15 +18,6 @@ const items = [
   { key: 'N / D', desc: 'Новая / Дубликат реплики' },
   { key: 'R / S / M', desc: 'Цикл / Субтитры / Звук' },
 ];
-
-function handleDocClick(e: MouseEvent): void {
-  if (open.value && rootEl.value && e.target instanceof Node && !rootEl.value.contains(e.target)) {
-    open.value = false;
-  }
-}
-
-onMounted(() => document.addEventListener('mousedown', handleDocClick));
-onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick));
 </script>
 
 <template>
@@ -29,7 +25,8 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
     <button
       type="button"
       title="Горячие клавиши плеера"
-      class="rounded border border-hairline bg-elevated p-1 text-ink-muted hover:border-border-strong hover:text-ink transition-colors"
+      aria-label="Горячие клавиши плеера"
+      class="rounded border border-hairline bg-elevated p-1.5 text-ink-muted transition-colors hover:border-border-strong hover:text-ink sm:p-1"
       @click="open = !open"
     >
       <Keyboard class="h-3.5 w-3.5" />
@@ -37,7 +34,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
 
     <div
       v-if="open"
-      class="absolute bottom-full right-0 z-40 mb-1.5 w-60 rounded-lg border border-border-strong bg-surface p-2.5 text-[11px] shadow-2xl"
+      class="absolute bottom-full right-0 z-40 mb-1.5 w-[min(15rem,calc(100vw-1.5rem))] rounded-lg border border-border-strong bg-surface p-2.5 text-[11px] shadow-2xl"
     >
       <div class="mb-1.5 font-display font-semibold text-ink">Клавиши управления</div>
       <div class="space-y-1">

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog/providers"
@@ -274,7 +275,7 @@ func TestShikimoriAliasesCinemetaTVmazeWikidata(t *testing.T) {
 
 func TestVideoPriorityAndSubtitleMovieQueries(t *testing.T) {
 	// 1. DedupeAndSortVideoSources excludes RU dubs and orders original+none -> original+ru -> original+en,
-	// prioritizing yummyanime_tv -> kodik_yummy -> anisubtv -> secondary providers within each tier.
+	// prioritizing anisubtv -> yummyanime_tv -> kodik_yummy -> secondary providers within each tier.
 	candidates := []providers.RankedVideoCandidate{
 		{Rank: 1, Source: catalog.OnlineVideoSource{ID: "dub", Provider: "anilibria", StreamURL: "https://ex/dub.mp4", StreamType: "mp4", IsOriginalAudio: false, HasRussianDub: true}},
 		{Rank: 1, Source: catalog.OnlineVideoSource{ID: "dub-lang", Provider: "jutsu_tv", StreamURL: "https://ex/dub-lang.mp4", StreamType: "mp4", IsOriginalAudio: false, Language: "ru", AudioType: "dub"}},
@@ -288,7 +289,7 @@ func TestVideoPriorityAndSubtitleMovieQueries(t *testing.T) {
 		{Rank: 10, Source: catalog.OnlineVideoSource{ID: "clean-yummytv", Provider: "yummyanime_tv", StreamURL: "https://ex/clean-yummytv.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: false, SubtitleMode: "none"}},
 	}
 	sorted := providers.DedupeAndSortVideoSources(candidates)
-	wantOrder := []string{"clean-yummytv", "clean-oldyummy", "clean-anisub", "clean-ia", "ru-yummytv", "ru-oldyummy", "ru-joy", "en-sub"}
+	wantOrder := []string{"clean-anisub", "clean-yummytv", "clean-oldyummy", "clean-ia", "ru-yummytv", "ru-oldyummy", "ru-joy", "en-sub"}
 	if len(sorted) != len(wantOrder) {
 		t.Fatalf("expected %d sorted sources, got %d: %+v", len(wantOrder), len(sorted), sorted)
 	}
@@ -690,7 +691,7 @@ func TestVideoSourcesInterleavedAcrossSites(t *testing.T) {
 		}},
 	}
 	got := providers.DedupeAndSortVideoSources(candidates)
-	want := []string{"yummy-1", "anisub-1", "ia-1", "yummy-2", "yummy-3"}
+	want := []string{"anisub-1", "yummy-1", "ia-1", "yummy-2", "yummy-3"}
 	if len(got) != len(want) {
 		t.Fatalf("expected %d sources, got %d: %+v", len(want), len(got), got)
 	}
@@ -822,5 +823,269 @@ func TestStrictCharacterFilteringAndFanArt(t *testing.T) {
 	}
 	if res.Characters[2].Source != "Фан-арт · Safebooru" || len(res.Characters[2].Avatars) != 1 || res.Characters[2].Avatars[0] != "https://safebooru.org/samples/gabimaru_safe.jpg" {
 		t.Fatalf("unexpected Safebooru fan art result: %+v", res.Characters[2])
+	}
+}
+
+func TestSearchNyaaTorrServeEpisodes(t *testing.T) {
+	nyaaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cat := r.URL.Query().Get("c")
+		w.Header().Set("Content-Type", "application/xml")
+		if cat == "1_4" {
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:nyaa="https://nyaa.si/xmlns/nyaa" version="2.0">
+  <channel>
+    <item>
+      <title>[AI-Raws] Sousou no Frieren (01-28) (BD 1920x1080)</title>
+      <link>https://nyaa.si/download/1.torrent</link>
+      <nyaa:infoHash>0123456789abcdef0123456789abcdef01234567</nyaa:infoHash>
+      <nyaa:seeders>42</nyaa:seeders>
+      <nyaa:size>12.4 GiB</nyaa:size>
+      <nyaa:categoryId>1_4</nyaa:categoryId>
+      <nyaa:trusted>Yes</nyaa:trusted>
+    </item>
+    <item>
+      <title>[AniLibria] Sousou no Frieren - 03 (RUS DUB)</title>
+      <link>https://nyaa.si/download/2.torrent</link>
+      <nyaa:infoHash>fedcba9876543210fedcba9876543210fedcba98</nyaa:infoHash>
+      <nyaa:seeders>99</nyaa:seeders>
+      <nyaa:size>500 MiB</nyaa:size>
+      <nyaa:categoryId>1_4</nyaa:categoryId>
+    </item>
+  </channel>
+</rss>`))
+			return
+		}
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel></channel></rss>`))
+	}))
+	defer nyaaSrv.Close()
+
+	prevBase := providers.NyaaBaseURLOverride
+	providers.NyaaBaseURLOverride = nyaaSrv.URL
+	defer func() { providers.NyaaBaseURLOverride = prevBase }()
+
+	knabenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"hits": [
+				{
+					"title": "[SubsPlease] Sousou no Frieren - 05 (1080p) [1234ABCD].mkv",
+					"hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"bytes": 1400000000,
+					"seeders": 320,
+					"cachedOrigin": "Nyaa.si",
+					"category": "Anime / Subbed",
+					"details": "https://nyaa.iss.ink/view/100",
+					"virusDetection": 0.1
+				},
+				{
+					"title": "Frieren.Crack.Setup.exe",
+					"hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+					"bytes": 5000000,
+					"seeders": 999,
+					"category": "Anime / Raw",
+					"virusDetection": 0.95
+				}
+			]
+		}`))
+	}))
+	defer knabenSrv.Close()
+
+	tcsvSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"torrents": [
+				{
+					"infohash": "cccccccccccccccccccccccccccccccccccccccc",
+					"name": "[VCB-Studio] Sousou no Frieren [Ma10p_1080p]",
+					"size_bytes": 10000000000,
+					"seeders": 85
+				},
+				{
+					"infohash": "dddddddddddddddddddddddddddddddddddddddd",
+					"name": "Random Untrusted Torrent.zip",
+					"size_bytes": 100000,
+					"seeders": 500
+				}
+			]
+		}`))
+	}))
+	defer tcsvSrv.Close()
+
+	prevKnaben := providers.KnabenBaseURLOverride
+	prevTCSV := providers.TorrentsCSVBaseURLOverride
+	prevTT := providers.TokyoToshokanBaseURLOverride
+	providers.KnabenBaseURLOverride = knabenSrv.URL
+	providers.TorrentsCSVBaseURLOverride = tcsvSrv.URL
+	providers.TokyoToshokanBaseURLOverride = "http://127.0.0.1:1"
+	defer func() {
+		providers.KnabenBaseURLOverride = prevKnaben
+		providers.TorrentsCSVBaseURLOverride = prevTCSV
+		providers.TokyoToshokanBaseURLOverride = prevTT
+	}()
+
+	tsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/echo":
+			_, _ = w.Write([]byte("MatriX.134"))
+		case "/torrents":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"file_stats": [
+					{"id": 1, "path": "Frieren/NCOP01.mkv", "length": 80000000},
+					{"id": 2, "path": "Frieren/Sousou no Frieren - 03 [BD 1080p].mkv", "length": 450000000},
+					{"id": 3, "path": "Frieren/Sousou no Frieren - 04 [BD 1080p].mkv", "length": 460000000}
+				]
+			}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer tsSrv.Close()
+
+	cands := providers.SearchNyaaTorrServeEpisodes(
+		context.Background(),
+		&http.Client{Timeout: 5 * time.Second},
+		tsSrv.URL,
+		[]string{"Sousou no Frieren"},
+		"葬送のフリーレン",
+		1,
+		3,
+		false,
+	)
+	if len(cands) != 1 {
+		t.Fatalf("expected 1 clean Nyaa TorrServe candidate, got %d: %+v", len(cands), cands)
+	}
+	src := cands[0].Source
+	if src.Provider != "nyaa_torrserve" || src.SourceSite != "nyaa.si" {
+		t.Fatalf("unexpected provider/site: %+v", src)
+	}
+	if src.SubtitleMode != "none" || src.HasSubtitles || !src.IsOriginalAudio {
+		t.Fatalf("expected clean original-audio no-sub source, got %+v", src)
+	}
+	if src.StreamType != "mkv" || !strings.Contains(src.StreamURL, "/api/proxy/torrserve?hash=0123456789abcdef0123456789abcdef01234567&index=2") {
+		t.Fatalf("expected episode 03 index=2 stream URL, got %+v", src)
+	}
+
+	// Interactive search & file listing
+	items, err := providers.SearchNyaaTorrentsInteractive(context.Background(), &http.Client{Timeout: 5 * time.Second}, "Frieren", "raw", true)
+	if err != nil {
+		t.Fatalf("SearchNyaaTorrentsInteractive failed: %v", err)
+	}
+	if len(items) != 1 || !items[0].IsCleanRaw || !items[0].Trusted || items[0].Category != "raw" {
+		t.Fatalf("unexpected interactive torrent items: %+v", items)
+	}
+	files, hash, err := providers.ListTorrServeVideoFiles(context.Background(), &http.Client{Timeout: 5 * time.Second}, tsSrv.URL, items[0].Magnet)
+	if err != nil {
+		t.Fatalf("ListTorrServeVideoFiles failed: %v", err)
+	}
+	if hash != "0123456789abcdef0123456789abcdef01234567" || len(files) != 3 {
+		t.Fatalf("unexpected file list (%s): %+v", hash, files)
+	}
+
+	multiItems, err := providers.SearchNyaaTorrentsInteractive(context.Background(), &http.Client{Timeout: 5 * time.Second}, "Frieren", "clean_web", false)
+	if err != nil {
+		t.Fatalf("multi-source SearchNyaaTorrentsInteractive failed: %v", err)
+	}
+	if len(multiItems) != 3 {
+		t.Fatalf("expected 3 trusted items (nyaa + knaben + torrents-csv), got %d: %+v", len(multiItems), multiItems)
+	}
+}
+
+func TestSeaDexAndTokyoToshokanAndConsumet(t *testing.T) {
+	// 1. Mock AniList GraphQL + SeaDex PocketBase
+	alSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"Media":{"id":154587}}}`))
+	}))
+	defer alSrv.Close()
+
+	sdHash := "fedcba9876543210fedcba9876543210fedcba98"
+	sdSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[{"alID":154587,"expand":{"trs":[{"infoHash":"` + sdHash + `","isBest":true,"dualAudio":true,"releaseGroup":"JySzE","tracker":"Nyaa"}]}}]}`))
+	}))
+	defer sdSrv.Close()
+
+	oldAL := providers.AniListGraphQLURLOverride
+	oldSD := providers.SeaDexBaseURLOverride
+	providers.AniListGraphQLURLOverride = alSrv.URL
+	providers.SeaDexBaseURLOverride = sdSrv.URL
+	defer func() {
+		providers.AniListGraphQLURLOverride = oldAL
+		providers.SeaDexBaseURLOverride = oldSD
+	}()
+
+	rels, err := providers.FetchSeaDexReleasesByMAL(context.Background(), &http.Client{Timeout: 5 * time.Second}, 52991)
+	if err != nil || len(rels) != 1 || rels[0].InfoHash != sdHash || !rels[0].IsBest {
+		t.Fatalf("unexpected SeaDex releases: rels=%+v err=%v", rels, err)
+	}
+
+	// 2. Mock Tokyo Toshokan RSS (base32 BTIH magnet)
+	ttSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>
+			<item>
+				<category>Anime</category>
+				<title>[SubsPlease] Frieren - 03 (1080p) [ABCDEF12].mkv</title>
+				<link>https://nyaa.si/view/12345/torrent</link>
+				<description><![CDATA[<a href="magnet:?xt=urn:btih:AEBAGBAFAYDQQCIKBMGA2DQPCAIREEYU">Magnet Link</a><br />Size: 1.4 GiB]]></description>
+			</item>
+		</channel></rss>`))
+	}))
+	defer ttSrv.Close()
+
+	oldTT := providers.TokyoToshokanBaseURLOverride
+	providers.TokyoToshokanBaseURLOverride = ttSrv.URL
+	defer func() { providers.TokyoToshokanBaseURLOverride = oldTT }()
+
+	ttItems, err := providers.SearchTokyoToshokanRSS(context.Background(), &http.Client{Timeout: 5 * time.Second}, "Frieren", false)
+	if err != nil || len(ttItems) != 1 || ttItems[0].InfoHash != "0102030405060708090a0b0c0d0e0f1011121314" {
+		t.Fatalf("unexpected TokyoToshokan items: items=%+v err=%v", ttItems, err)
+	}
+
+	// 3. Mock Consumet (/anime/zoro)
+	consSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/anime/zoro/info"):
+			_, _ = w.Write([]byte(`{"id":"frieren-1","title":"Sousou no Frieren","episodes":[{"id":"frieren-1$ep$3","number":3,"title":"Killing Magic"}]}`))
+		case strings.HasPrefix(r.URL.Path, "/anime/zoro/watch"):
+			_, _ = w.Write([]byte(`{"headers":{"Referer":"https://megacloud.tv/"},"sources":[{"url":"https://cdn.example/master.m3u8","isM3U8":true,"quality":"auto"}],"subtitles":[{"url":"https://cdn.example/ru.vtt","lang":"Russian"},{"url":"https://cdn.example/en.vtt","lang":"English"}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"results":[{"id":"frieren-1","title":"Sousou no Frieren","sub":28}]}`))
+		}
+	}))
+	defer consSrv.Close()
+
+	cands := providers.SearchConsumetEpisodes(context.Background(), &http.Client{Timeout: 5 * time.Second}, consSrv.URL, []string{"Sousou no Frieren"}, 3)
+	if len(cands) != 1 || cands[0].Source.Provider != "consumet" || cands[0].Source.StreamType != "hls" || cands[0].Source.SubtitleURL != "https://cdn.example/ru.vtt" {
+		t.Fatalf("unexpected Consumet candidates: %+v", cands)
+	}
+}
+
+func TestSubtitleVideoMatchingHelpers(t *testing.T) {
+	if !providers.SubtitleTrackMatchesEpisode("[SubsPlease] Frieren - 03 (1080p).ass", 3) {
+		t.Fatal("expected episode 3 filename to match episode 3")
+	}
+	if providers.SubtitleTrackMatchesEpisode("[SubsPlease] Frieren - 05 (1080p).ass", 3) {
+		t.Fatal("expected episode 5 filename to be rejected for episode 3")
+	}
+	if !providers.SubtitleTrackMatchesEpisode("Frieren [Crunchyroll].ass", 3) {
+		t.Fatal("expected filename without explicit episode number to pass")
+	}
+
+	shortASS := "Dialogue: 0,0:01:00.00,0:01:05.00,Default,,0,0,0,,Line 1\n"
+	okASS := "Dialogue: 0,0:22:30.00,0:22:35.00,Default,,0,0,0,,Ending\n"
+	longASS := "Dialogue: 0,0:44:00.00,0:44:05.00,Default,,0,0,0,,Too long\n"
+	videoDurMs := int64(24 * 60 * 1000)
+
+	if providers.SubtitleDurationMatches(shortASS, videoDurMs) {
+		t.Fatal("expected 1m subtitle to be rejected for 24m video")
+	}
+	if !providers.SubtitleDurationMatches(okASS, videoDurMs) {
+		t.Fatal("expected 22.5m subtitle to match 24m video")
+	}
+	if providers.SubtitleDurationMatches(longASS, videoDurMs) {
+		t.Fatal("expected 44m subtitle to be rejected for 24m video")
 	}
 }

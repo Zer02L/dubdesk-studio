@@ -33,6 +33,15 @@ func (s *Server) registerMpvRoutes() {
 		mediaTarget := in.Body.MediaPath
 		if mediaTarget == "" {
 			for _, m := range snap.MediaAssets {
+				if m.Kind == "online_stream" {
+					if target, ok, err := s.resolveTorrServeProxyPath(m.RelPath); ok && err == nil {
+						mediaTarget = target
+						break
+					} else if strings.HasPrefix(m.RelPath, "http") {
+						mediaTarget = m.RelPath
+						break
+					}
+				}
 				if m.Kind == "original_video" {
 					if strings.HasPrefix(m.RelPath, "http") {
 						mediaTarget = m.RelPath

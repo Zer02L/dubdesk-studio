@@ -144,7 +144,11 @@ func main() {
 		providers.NewCinemeta("", httpClient),
 		providers.NewOpenSubtitles("", "", httpClient),
 	)
+	torrServeURL := providers.ResolveTorrServeURL(os.Getenv("DUBDESK_TORRSERVE_URL"))
+	consumetURL := providers.ResolveConsumetURL(os.Getenv("DUBDESK_CONSUMET_URL"))
 	videoDisc := providers.NewVideoDiscoveryService(httpClient, "", mediaEnv.FFprobePath)
+	videoDisc.TorrServeURL = torrServeURL
+	videoDisc.ConsumetURL = consumetURL
 	audioDisc := providers.NewAudioDiscoveryService(httpClient, videoDisc)
 	charSearch := providers.NewCharacterSearchService(httpClient)
 	detEnrich := providers.NewDetailsEnrichmentService(httpClient, "", "", "")
@@ -205,6 +209,7 @@ func main() {
 		LANURLs:       lanURLs,
 		TLSEnabled:    tlsEnabled,
 		MPVPath:       *mpvPath,
+		TorrServeURL:  torrServeURL,
 		DB:            db,
 		ProjectFS:     pfs,
 		ReaperWatcher: reaperWatcher,

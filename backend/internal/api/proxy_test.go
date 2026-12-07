@@ -192,3 +192,53 @@ func TestHandleProxyMediaHLSRewriteAndSSRF(t *testing.T) {
 		t.Fatalf("expected 502 when playlist links to disallowed host, got %d", badRes.StatusCode)
 	}
 }
+
+func TestProxyTorrServe(t *testing.T) {
+	torrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/stream/ep03.mkv" || r.URL.Query().Get("link") != "0123456789abcdef0123456789abcdef01234567" || r.URL.Query().Get("index") != "2" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Range") != "bytes=0-3" {
+			http.Error(w, "missing range", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "video/x-matroska")
+		w.Header().Set("Content-Range", "bytes 0-3/10")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte("MKV!"))
+	}))
+	defer torrSrv.Close()
+
+	srv := NewServer(Dependencies{TorrServeURL: torrSrv.URL})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/proxy/torrserve?hash=0123456789abcdef0123456789abcdef01234567&index=2&name=ep03.mkv", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Range", "bytes=0-3")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusPartialContent {
+		t.Fatalf("expected 206 Partial Content, got %d", res.StatusCode)
+	}
+	body, _ := io.ReadAll(res.Body)
+	if string(body) != "MKV!" {
+		t.Fatalf("expected MKV!, got %q", string(body))
+	}
+
+	// Invalid hash must be rejected with 400.
+	badRes, err := http.Get(ts.URL + "/api/proxy/torrserve?hash=invalid&index=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badRes.Body.Close()
+	if badRes.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid hash, got %d", badRes.StatusCode)
+	}
+}

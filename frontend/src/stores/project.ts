@@ -19,7 +19,7 @@ import {
   type WorkloadReport,
 } from '../api/client';
 import { decodePeaksBinary, type PeakFile } from '../audio/peaks';
-import { formatVideoSourceSite } from '../utils/studioConstants';
+import { formatVideoSourceSite, resolveStreamKind } from '../utils/studioConstants';
 
 /** Character IDs that actually speak in the current episode's cues. */
 export function episodeCharacterIds(snapshot?: ProjectSnapshotDTO | null): Set<string> {
@@ -290,6 +290,15 @@ export const useProjectStore = defineStore('project', () => {
           parsed = {};
         }
       }
+      if (parsed.kind === 'mkv') {
+        activeVideoUrl.value = '';
+        activeVideoKind.value = 'hls';
+        activeVideoLabel.value = parsed.label || 'Онлайн-поток (HLS)';
+        activeVideoSourceSite.value = formatVideoSourceSite(undefined, parsed.source_site, latest.rel_path);
+        activeVideoProxyRequired.value = false;
+        void startHlsStream(0, 0, false);
+        return;
+      }
       activeVideoUrl.value = latest.rel_path;
       activeVideoKind.value =
         parsed.kind === 'hls' || parsed.kind === 'mp4'
@@ -320,19 +329,24 @@ export const useProjectStore = defineStore('project', () => {
 
   function setOnlineVideoSource(
     url: string,
-    kind: 'hls' | 'mp4' | 'syncplay' | '' = '',
+    kind: 'hls' | 'mp4' | 'mkv' | 'syncplay' | '' = '',
     label = '',
     proxyRequired = false,
     sourceSite = ''
   ): void {
     mediaDurationSec.value = 0;
-    activeVideoUrl.value = url;
-    if (kind) {
-      activeVideoKind.value = kind;
-    } else if (!url) {
-      activeVideoKind.value = '';
+    if (kind === 'mkv') {
+      activeVideoUrl.value = '';
+      activeVideoKind.value = 'hls';
     } else {
-      activeVideoKind.value = url.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
+      activeVideoUrl.value = url;
+      if (kind) {
+        activeVideoKind.value = kind;
+      } else if (!url) {
+        activeVideoKind.value = '';
+      } else {
+        activeVideoKind.value = url.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
+      }
     }
     activeVideoLabel.value = label;
     if (!url) {
@@ -347,7 +361,7 @@ export const useProjectStore = defineStore('project', () => {
 
   async function persistOnlineVideoSource(
     url: string,
-    kind: 'hls' | 'mp4' | 'syncplay' | '' = '',
+    kind: 'hls' | 'mp4' | 'mkv' | 'syncplay' | '' = '',
     label = '',
     proxyRequired = false,
     durationMs?: number,
@@ -355,14 +369,16 @@ export const useProjectStore = defineStore('project', () => {
   ): Promise<void> {
     setOnlineVideoSource(url, kind, label, proxyRequired, sourceSite);
     const pid = projectId.value;
-    if (!pid || !url || (!url.startsWith('https://') && !url.startsWith('http://'))) {
+    if (!pid || !url || (!url.startsWith('https://') && !url.startsWith('http://') && !url.startsWith('/api/proxy/'))) {
       return;
     }
     try {
       const resolvedKind =
-        activeVideoKind.value === 'hls' || activeVideoKind.value === 'mp4'
-          ? activeVideoKind.value
-          : undefined;
+        kind === 'mkv'
+          ? 'mkv'
+          : activeVideoKind.value === 'hls' || activeVideoKind.value === 'mp4'
+            ? activeVideoKind.value
+            : undefined;
       const { data } = await apiClient.POST('/api/projects/{id}/media/attach-url', {
         params: { path: { id: pid } },
         body: {
@@ -379,6 +395,9 @@ export const useProjectStore = defineStore('project', () => {
           ...snapshot.value,
           media_assets: [data, ...snapshot.value.media_assets.filter((a) => a.id !== data.id)],
         };
+      }
+      if (kind === 'mkv') {
+        await startHlsStream(0, 0, false);
       }
     } catch {
       // Non-fatal persistence failure: video still plays in-memory
@@ -398,7 +417,7 @@ export const useProjectStore = defineStore('project', () => {
         const site = formatVideoSourceSite(cand.provider, cand.source_site, cand.stream_url);
         void persistOnlineVideoSource(
           cand.stream_url,
-          cand.stream_type === 'hls' ? 'hls' : 'mp4',
+          resolveStreamKind(cand.stream_type),
           `${site || cand.source_label} (${cand.quality || cand.stream_type.toUpperCase()})`,
           cand.proxy_required,
           cand.duration_sec ? cand.duration_sec * 1000 : undefined,
@@ -629,6 +648,8 @@ export const useProjectStore = defineStore('project', () => {
     anilibria_id?: number;
     season?: number;
     episode?: number;
+    video_duration_ms?: number;
+    video_filename?: string;
   }) {
     if (!projectId.value) throw new Error('Нет активного проекта');
     const { data, error: apiErr } = await apiClient.POST(

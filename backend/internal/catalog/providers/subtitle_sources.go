@@ -129,6 +129,9 @@ func FetchAnime365Subtitles(ctx context.Context, client *http.Client, baseURL st
 		if reOfficialFansub.MatchString(author) {
 			qScore = 90
 		}
+		if strings.Contains(strings.ToLower(author), "crunchyroll") {
+			qScore = 105
+		}
 		if tr.Height >= 1080 {
 			qScore += 8
 		}

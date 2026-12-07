@@ -12,7 +12,10 @@ import (
 	"time"
 )
 
-var reRuFansubGroup = regexp.MustCompile(`(?i)anilibria|crunchyroll|subsplease|erai|horrible|animedia|studioband|wakanim|netflix|kazoku|anirise|medusa|sovetromantica`)
+var (
+	reRuFansubGroup  = regexp.MustCompile(`(?i)anilibria|crunchyroll|subsplease|erai|horrible|animedia|studioband|wakanim|netflix|kazoku|anirise|medusa|sovetromantica`)
+	reCrunchyrollSub = regexp.MustCompile(`(?i)crunchyroll|subsplease|erai|horrible`)
+)
 
 // SubtitleCandidateScore ranks a subtitle candidate by provider reputation and
 // format before its content is downloaded. It is shared by the aggregate list
@@ -38,7 +41,9 @@ func SubtitleCandidateScore(tr SubtitleTrack) float64 {
 	case strings.Contains(lowerSource, "subtitlecat"), strings.Contains(lowerSource, "archive.org"):
 		score += 4
 	}
-	if reRuFansubGroup.MatchString(tr.Filename) {
+	if reCrunchyrollSub.MatchString(tr.Filename) || reCrunchyrollSub.MatchString(tr.Source) {
+		score += 24
+	} else if reRuFansubGroup.MatchString(tr.Filename) {
 		score += 10
 	}
 	if tr.Downloads > 0 {

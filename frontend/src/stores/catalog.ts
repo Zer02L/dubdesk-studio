@@ -12,7 +12,7 @@ import {
   type OnlineVideoSource,
   type ProviderStatus,
 } from '../api/client';
-import { formatVideoSourceSite, STUDIO_PALETTE } from '../utils/studioConstants';
+import { formatVideoSourceSite, resolveStreamKind, STUDIO_PALETTE } from '../utils/studioConstants';
 import { useProjectStore } from './project';
 import { useRoomStore } from './room';
 import { useToastStore } from './toast';
@@ -27,6 +27,30 @@ export interface OpenInStudioOptions {
   originalOnly?: boolean;
   skipContentSync?: boolean;
   replaceCharacters?: boolean;
+}
+
+export interface TorrentSearchItem {
+  title: string;
+  info_hash: string;
+  magnet: string;
+  nyaa_url?: string;
+  seeders: number;
+  size: string;
+  category: string;
+  quality: string;
+  is_clean_raw: boolean;
+  trusted: boolean;
+  source_tracker?: string;
+}
+
+export interface TorrentVideoFile {
+  id: number;
+  name: string;
+  path: string;
+  size_bytes: number;
+  stream_url: string;
+  stream_type: string;
+  quality: string;
 }
 
 /**
@@ -355,7 +379,7 @@ export const useCatalogStore = defineStore('catalog', () => {
       projectStore.setCatalogVideoSources(list, Math.max(0, activeIdx));
       void projectStore.persistOnlineVideoSource(
         v.stream_url,
-        v.stream_type === 'hls' ? 'hls' : 'mp4',
+        resolveStreamKind(v.stream_type),
         buildVideoLabel(v, epTag),
         v.proxy_required,
         v.duration_sec ? v.duration_sec * 1000 : undefined,
@@ -415,7 +439,7 @@ export const useCatalogStore = defineStore('catalog', () => {
               projectStore.setCatalogVideoSources(sources, 0);
               void projectStore.persistOnlineVideoSource(
                 best.stream_url,
-                best.stream_type === 'hls' ? 'hls' : 'mp4',
+                resolveStreamKind(best.stream_type),
                 buildVideoLabel(best, epTag),
                 best.proxy_required,
                 best.duration_sec ? best.duration_sec * 1000 : undefined,
@@ -475,7 +499,7 @@ export const useCatalogStore = defineStore('catalog', () => {
               projectStore.setCatalogVideoSources(upgraded, 0);
               void projectStore.persistOnlineVideoSource(
                 best.stream_url,
-                best.stream_type === 'hls' ? 'hls' : 'mp4',
+                resolveStreamKind(best.stream_type),
                 buildVideoLabel(best, resolvedEpTag),
                 best.proxy_required,
                 (best.duration_sec || epObj?.duration_sec || 0) * 1000 || undefined,
@@ -499,7 +523,7 @@ export const useCatalogStore = defineStore('catalog', () => {
             const site = formatVideoSourceSite(best.provider, best.source_site, best.stream_url);
             void projectStore.persistOnlineVideoSource(
               best.stream_url,
-              best.stream_type === 'hls' ? 'hls' : 'mp4',
+              resolveStreamKind(best.stream_type),
               buildVideoLabel(best, resolvedEpTag),
               best.proxy_required,
               (best.duration_sec || epObj?.duration_sec || 0) * 1000 || undefined,
@@ -656,6 +680,7 @@ export const useCatalogStore = defineStore('catalog', () => {
       }
 
       try {
+        const activeVideo = projectStore.catalogVideoSources[projectStore.catalogVideoCursor];
         const subRes = await projectStore.importBestSubtitles({
           title: resolvedItem.title_en || resolvedItem.title_ru,
           title_en: resolvedItem.title_en,
@@ -666,6 +691,8 @@ export const useCatalogStore = defineStore('catalog', () => {
           anilibria_id: resolvedItem.anilibria_id,
           season: resolvedSeason,
           episode: resolvedEpNum,
+          video_duration_ms: activeVideo?.duration_sec ? Math.round(activeVideo.duration_sec * 1000) : undefined,
+          video_filename: activeVideo?.title || activeVideo?.stream_url || undefined,
         });
         if (token !== loadSeq) return;
         if (episodePrep.value) {
@@ -905,6 +932,177 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
   }
 
+  const torrentQuery = ref('');
+  const torrentFilter = ref<'raw' | 'clean_web' | 'all'>('raw');
+  const torrentTrustedOnly = ref(false);
+  const torrentSearching = ref(false);
+  const torrentItems = ref<TorrentSearchItem[]>([]);
+  const torrserveAvailable = ref(false);
+  const selectedTorrent = ref<TorrentSearchItem | null>(null);
+  const torrentFiles = ref<TorrentVideoFile[]>([]);
+  const torrentFilesLoading = ref(false);
+  const torrentFilesError = ref('');
+  let torrentSearchSeq = 0;
+  let torrentFilesSeq = 0;
+
+  async function searchTorrents(overrideQuery?: string): Promise<void> {
+    if (overrideQuery !== undefined) {
+      torrentQuery.value = overrideQuery;
+    }
+    const q = torrentQuery.value.trim();
+    if (!q) {
+      torrentItems.value = [];
+      return;
+    }
+    const token = ++torrentSearchSeq;
+    torrentSearching.value = true;
+    try {
+      const { data, error } = await apiClient.GET('/api/catalog/torrents/search', {
+        params: { query: { q, filter: torrentFilter.value, trusted_only: torrentTrustedOnly.value } },
+      });
+      if (token !== torrentSearchSeq) return;
+      if (error) {
+        toastStore.error('Ошибка поиска на Nyaa.si');
+        return;
+      }
+      torrserveAvailable.value = Boolean(data?.torrserve_available);
+      torrentItems.value = (data?.items || []) as TorrentSearchItem[];
+    } catch {
+      if (token === torrentSearchSeq) {
+        toastStore.error('Не удалось выполнить поиск на Nyaa.si');
+      }
+    } finally {
+      if (token === torrentSearchSeq) {
+        torrentSearching.value = false;
+      }
+    }
+  }
+
+  async function loadTorrentFilesByMagnet(magnetOrHash: string): Promise<void> {
+    const raw = magnetOrHash.trim();
+    if (!raw) return;
+    const token = ++torrentFilesSeq;
+    torrentFilesLoading.value = true;
+    torrentFilesError.value = '';
+    torrentFiles.value = [];
+    try {
+      const { data, error } = await apiClient.POST('/api/catalog/torrents/files', {
+        body: { magnet_or_hash: raw },
+      });
+      if (token !== torrentFilesSeq) return;
+      if (error || !data) {
+        torrentFilesError.value = 'Не удалось получить список файлов из TorrServe (проверьте, запущен ли TorrServe)';
+        return;
+      }
+      torrserveAvailable.value = true;
+      torrentFiles.value = (data.files || []) as TorrentVideoFile[];
+    } catch {
+      if (token === torrentFilesSeq) {
+        torrentFilesError.value = 'Ошибка соединения с TorrServe';
+      }
+    } finally {
+      if (token === torrentFilesSeq) {
+        torrentFilesLoading.value = false;
+      }
+    }
+  }
+
+  async function inspectTorrent(item: TorrentSearchItem): Promise<void> {
+    selectedTorrent.value = item;
+    if (!torrserveAvailable.value) {
+      torrentFiles.value = [];
+      torrentFilesError.value = '';
+      return;
+    }
+    await loadTorrentFilesByMagnet(item.magnet || item.info_hash);
+  }
+
+  async function playTorrentFile(file: TorrentVideoFile, item?: TorrentSearchItem | null): Promise<void> {
+    if (!projectStore.projectId) {
+      await projectStore.ensureInitialProject();
+    }
+    const label = `nyaa.si · ${file.quality || file.stream_type.toUpperCase()} · ${file.name}`;
+    const srcCandidate: OnlineVideoSource = {
+      id: `nyaa-${file.id}`,
+      title: item?.title || file.name,
+      provider: 'nyaa_torrserve',
+      source_site: 'nyaa.si',
+      source_label: 'nyaa.si (TorrServe · Без субт.)',
+      stream_url: file.stream_url,
+      stream_type: file.stream_type,
+      quality: file.quality,
+      audio_type: 'original',
+      audio_label: 'Оригинал JP',
+      language: 'jp',
+      subtitle_mode: 'none',
+      exact_match: true,
+      is_original_audio: true,
+      has_subtitles: false,
+      has_russian_dub: false,
+      proxy_required: false,
+      score: 300,
+    };
+    projectStore.setCatalogVideoSources([srcCandidate], 0);
+    await projectStore.persistOnlineVideoSource(
+      file.stream_url,
+      resolveStreamKind(file.stream_type),
+      label,
+      false,
+      undefined,
+      'nyaa.si'
+    );
+    toastStore.success(`Запущен поток: ${file.name}`);
+
+    // Automatically link subtitles from the MKV track or validated Crunchyroll/external match.
+    const parsedMeta = parseTorrentReleaseMeta(file.name, item?.title || '');
+    const activeItem = details.value?.item;
+    try {
+      const subRes = await projectStore.importBestSubtitles({
+        title: parsedMeta.title || activeItem?.title_en || activeItem?.title_ru,
+        title_en: activeItem?.title_en || parsedMeta.title,
+        title_ru: activeItem?.title_ru,
+        imdb_id: activeItem?.imdb_id,
+        type: activeItem?.type || 'anime',
+        mal_id: activeItem?.mal_id,
+        season: parsedMeta.season || 1,
+        episode: parsedMeta.episode || 1,
+        video_filename: file.name,
+      });
+      if (subRes.count > 0) {
+        toastStore.success(`Субтитры синхронизированы: ${subRes.primary_filename || subRes.primary_lang} (${subRes.count} репл.)`);
+      }
+    } catch {
+      // Non-fatal if torrent is pure raw without external matching subs
+    }
+  }
+
+  function parseTorrentReleaseMeta(fileName: string, fallbackTitle: string): { title: string; season: number; episode: number } {
+    const raw = (fileName || fallbackTitle)
+      .replace(/\.[a-z0-9]{2,4}$/i, '')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/[._]+/g, ' ')
+      .trim();
+    let season = 1;
+    let episode = 1;
+    const seMatch = raw.match(/\bS(\d{1,2})E(\d{1,4})\b/i);
+    if (seMatch) {
+      season = Math.max(1, Number.parseInt(seMatch[1], 10) || 1);
+      episode = Math.max(1, Number.parseInt(seMatch[2], 10) || 1);
+    } else {
+      const epMatch = raw.match(/(?:\s-\s|\bE|\bEP\s*)(\d{1,4})(?:\s|v\d|$)/i);
+      if (epMatch) {
+        episode = Math.max(1, Number.parseInt(epMatch[1], 10) || 1);
+      }
+    }
+    const title = raw
+      .replace(/\bS\d{1,2}E\d{1,4}\b.*$/i, '')
+      .replace(/\s-\s\d{1,4}.*$/, '')
+      .replace(/\b(?:1080p|720p|2160p|480p|WEB-?DL|BDRip|HEVC|x264|x265|10bit)\b.*$/i, '')
+      .trim();
+    return { title: title || fallbackTitle, season, episode };
+  }
+
   return {
     query,
     mediaType,
@@ -917,10 +1115,24 @@ export const useCatalogStore = defineStore('catalog', () => {
     charactersLoading,
     details,
     episodePrep,
+    torrentQuery,
+    torrentFilter,
+    torrentTrustedOnly,
+    torrentSearching,
+    torrentItems,
+    torrserveAvailable,
+    selectedTorrent,
+    torrentFiles,
+    torrentFilesLoading,
+    torrentFilesError,
     runSearch,
     inspectItem,
     openItemInStudio,
     pullCharactersForCurrentProject,
     enrichMissingCharacterAvatars,
+    searchTorrents,
+    inspectTorrent,
+    loadTorrentFilesByMagnet,
+    playTorrentFile,
   };
 });

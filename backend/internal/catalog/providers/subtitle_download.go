@@ -246,6 +246,74 @@ func scoreDownloadedSubtitleQuality(text, expectedLang string) float64 {
 	return min(100, max(0, score))
 }
 
+var (
+	reSubEpExplicit = regexp.MustCompile(`(?i)(?:\bS\d{1,2}E(\d{1,4})\b|\bE(\d{1,4})\b|(?:\s-\s)(\d{1,4})(?:\s|\[|\(|$))`)
+	reSubTimeStamp  = regexp.MustCompile(`(\d{1,2}):(\d{2}):(\d{2})[.,](\d{2,3})`)
+	reSubCRGroup    = regexp.MustCompile(`(?i)crunchyroll|subsplease|erai[-\s]?raws|\bcr\b`)
+)
+
+// SubtitleTrackMatchesEpisode returns false when the candidate filename explicitly
+// names a different episode number than requested.
+func SubtitleTrackMatchesEpisode(filename string, episode int) bool {
+	if episode <= 0 || strings.TrimSpace(filename) == "" {
+		return true
+	}
+	matches := reSubEpExplicit.FindAllStringSubmatch(filename, -1)
+	if len(matches) == 0 {
+		return true
+	}
+	for _, m := range matches {
+		for _, grp := range m[1:] {
+			if grp == "" {
+				continue
+			}
+			var epNum int
+			if _, err := fmt.Sscanf(grp, "%d", &epNum); err == nil && epNum == episode {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// estimateSubtitleMaxEndMs scans ASS/SRT/VTT timestamps to find the latest cue time in ms.
+func estimateSubtitleMaxEndMs(text string) int64 {
+	var maxMs int64
+	for _, m := range reSubTimeStamp.FindAllStringSubmatch(text, -1) {
+		var h, min, sec, frac int64
+		_, _ = fmt.Sscanf(m[1], "%d", &h)
+		_, _ = fmt.Sscanf(m[2], "%d", &min)
+		_, _ = fmt.Sscanf(m[3], "%d", &sec)
+		_, _ = fmt.Sscanf(m[4], "%d", &frac)
+		if len(m[4]) == 2 {
+			frac *= 10
+		}
+		ms := ((h*3600 + min*60 + sec) * 1000) + frac
+		if ms > maxMs {
+			maxMs = ms
+		}
+	}
+	return maxMs
+}
+
+// SubtitleDurationMatches checks that downloaded subtitle timestamps fit the target video duration.
+func SubtitleDurationMatches(text string, videoDurationMs int64) bool {
+	if videoDurationMs <= 120_000 {
+		return true
+	}
+	maxMs := estimateSubtitleMaxEndMs(text)
+	if maxMs <= 0 {
+		return true
+	}
+	if maxMs > videoDurationMs+90_000 {
+		return false
+	}
+	if maxMs < int64(float64(videoDurationMs)*0.35) {
+		return false
+	}
+	return true
+}
+
 func normalizeSubtitleLangInfo(raw string) (code, label string, priority int) {
 	lower := strings.ToLower(strings.TrimSpace(raw))
 	switch {

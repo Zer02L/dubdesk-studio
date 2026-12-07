@@ -10,6 +10,7 @@ Architecture design plans, shared pitfall catalogs, and performance optimization
 
 ## Local Contracts
 
+- `docs/anime-sources.md` — Curated list of external anime search directories and resource hubs.
 - `docs/plans/00-shared-architecture-and-pitfalls.md` — Active reference: portable folder layout, SQLite WAL schema, Vue 3 + JASSUB + Canvas 2D + OPFS Double-Ender architecture, Room Sync & Ready-Barrier protocol, 2-stage FFmpeg render, `.RPP`/`.otio` rules, and 15 cross-stack pitfalls.
 - `docs/plans/01-backend-go.md` — Active reference for the chosen Go backend architecture and package layering (`subtitles`/`casting`/`export` pure; `store` owns paths; `proc` owns process trees). Note: the actual repo uses `mise.toml` + `pnpm` + Go 1.27 rather than early draft `npm ci`/Go 1.24 examples.
 - `docs/plans/02-backend-dotnet.md` — Historical unchosen Plan B (.NET 9/10); retain as archive only and do not treat as active contract.

@@ -30,6 +30,7 @@ type Dependencies struct {
 	LANURLs       []string
 	TLSEnabled    bool
 	MPVPath       string
+	TorrServeURL  string
 	DB            *store.DB
 	ProjectFS     *store.ProjectFS
 	ReaperWatcher *store.ReaperWatcher

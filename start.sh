@@ -9,7 +9,9 @@ DIST_DIR="$BACKEND_DIR/dist"
 MODE="run"
 FORCE_BUILD=0
 OPEN_BROWSER=1
+USE_AIR=1
 PASSTHROUGH_ARGS=()
+DEV_ARGS=()
 
 usage() {
   cat <<'EOF'
@@ -21,12 +23,13 @@ DubDesk Studio — единый скрипт запуска
 Режимы:
   (по умолчанию)      Запускает готовый или локально собранный бинарь и открывает браузер
   --build             Принудительно пересобирает фронтенд и бэкенд перед запуском
-  --dev               Запускает одновременно Vite (HMR) и Go-бэкенд в dev-режиме
+  --dev               Запускает одновременно Vite (HMR) и Go-бэкенд (с Air live-reload, если установлен)
 
 Удобные опции:
   --lan               Слушать на 0.0.0.0:8080 (для подключения друзей по локальной сети)
   --https             Включить встроенный самоподписанный HTTPS (нужно для микрофонов по LAN)
   --no-open           Не открывать браузер автоматически
+  --no-air            Запускать Go в --dev без Air live-reload (обычный go run)
   --addr HOST:PORT    Задать адрес и порт вручную (по умолчанию 127.0.0.1:8080)
   --data-dir DIR      Папка БД и проектов (по умолчанию .dubdesk-data)
   --ffmpeg-path PATH  Явный путь к ffmpeg или папке bin/
@@ -52,17 +55,24 @@ while [[ $# -gt 0 ]]; do
       OPEN_BROWSER=0
       shift
       ;;
+    --no-air)
+      USE_AIR=0
+      shift
+      ;;
     --https|--self-signed-https)
       PASSTHROUGH_ARGS+=("--self-signed-https")
+      DEV_ARGS+=("--self-signed-https")
       shift
       ;;
     --)
       shift
       PASSTHROUGH_ARGS+=("$@")
+      DEV_ARGS+=("$@")
       break
       ;;
     *)
       PASSTHROUGH_ARGS+=("$1")
+      DEV_ARGS+=("$1")
       shift
       ;;
   esac
@@ -93,6 +103,32 @@ run_pnpm() {
   else
     echo "Ошибка: не найден pnpm (установите pnpm или выполните 'mise install' / 'nix develop')." >&2
     exit 1
+  fi
+}
+
+run_air() {
+  if command -v air >/dev/null 2>&1; then
+    air "$@"
+  elif command -v mise >/dev/null 2>&1 && mise which air >/dev/null 2>&1; then
+    mise exec -- air "$@"
+  else
+    return 1
+  fi
+}
+
+has_air() {
+  if [[ "${DUBDESK_NO_AIR:-0}" == "1" || "$USE_AIR" -eq 0 ]]; then
+    return 1
+  fi
+  command -v air >/dev/null 2>&1 || (command -v mise >/dev/null 2>&1 && mise which air >/dev/null 2>&1)
+}
+
+open_browser_once() {
+  local url="$1"
+  if command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$url" >/dev/null 2>&1 &
+  elif command -v open >/dev/null 2>&1; then
+    open "$url" >/dev/null 2>&1 &
   fi
 }
 
@@ -254,7 +290,30 @@ if [[ "$MODE" == "dev" ]]; then
   fi
 
   cd "$BACKEND_DIR"
-  run_go run ./cmd/dubdesk --dev-proxy "http://127.0.0.1:${VITE_PORT}" "${PASSTHROUGH_ARGS[@]}" &
+  if has_air; then
+    echo "==> Бэкенд HMR: Air live-reload (backend/.air.toml) + Vite HMR (http://127.0.0.1:${VITE_PORT})"
+    if [[ "$OPEN_BROWSER" -eq 1 ]]; then
+      (
+        scheme="http"
+        for arg in "${DEV_ARGS[@]}"; do
+          if [[ "$arg" == "--self-signed-https" ]]; then
+            scheme="https"
+            break
+          fi
+        done
+        for _ in $(seq 1 120); do
+          if (echo >/dev/tcp/127.0.0.1/8080) >/dev/null 2>&1; then
+            open_browser_once "${scheme}://127.0.0.1:8080"
+            break
+          fi
+          sleep 0.25
+        done
+      ) &
+    fi
+    run_air -- --dev-proxy "http://127.0.0.1:${VITE_PORT}" "${DEV_ARGS[@]}" &
+  else
+    run_go run ./cmd/dubdesk --dev-proxy "http://127.0.0.1:${VITE_PORT}" "${PASSTHROUGH_ARGS[@]}" &
+  fi
   GO_PID=$!
   go_status=0
   wait "$GO_PID" || go_status=$?

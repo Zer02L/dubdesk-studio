@@ -22,11 +22,13 @@ var (
 	reRomajiTail      = regexp.MustCompile(`(?i)\bno\s+([a-z]{5,})$`)
 )
 
-// VideoDiscoveryService aggregates 9 online anime/series/movie video provider runs concurrently.
+// VideoDiscoveryService aggregates online anime/series/movie video provider runs concurrently.
 type VideoDiscoveryService struct {
 	Client           *http.Client
 	AniLibriaBaseURL string
 	FFprobePath      string
+	TorrServeURL     string
+	ConsumetURL      string
 }
 
 func NewVideoDiscoveryService(client *http.Client, anilibriaBaseURL, ffprobePath string) *VideoDiscoveryService {
@@ -37,6 +39,7 @@ func NewVideoDiscoveryService(client *http.Client, anilibriaBaseURL, ffprobePath
 		Client:           client,
 		AniLibriaBaseURL: strings.TrimRight(anilibriaBaseURL, "/"),
 		FFprobePath:      ffprobePath,
+		TorrServeURL:     DefaultTorrServeURL,
 	}
 }
 
@@ -85,7 +88,29 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 		fn      func(pctx context.Context) []RankedVideoCandidate
 	}
 
-	runs := make([]providerRun, 0, 7)
+	runs := make([]providerRun, 0, 9)
+
+	// 0. SeaDex + Nyaa.si + Tokyo Toshokan + TorrServe RAM-stream (optional, active when TorrServe is reachable)
+	if isAnime && v.TorrServeURL != "" && (len(coreTerms) > 0 || len([]rune(cleanJa)) >= 2 || q.MALID > 0) {
+		runs = append(runs, providerRun{
+			name:    "nyaa_torrserve",
+			timeout: 10 * time.Second,
+			fn: func(pctx context.Context) []RankedVideoCandidate {
+				return SearchNyaaTorrServeEpisodesWithMAL(pctx, v.Client, v.TorrServeURL, coreTerms, cleanJa, season, episode, isMovie, int(q.MALID))
+			},
+		})
+	}
+
+	// 0b. Self-hosted Consumet (clean HLS + VTT/ASS softsubs, active when DUBDESK_CONSUMET_URL is set)
+	if isAnime && v.ConsumetURL != "" && len(coreTerms) > 0 {
+		runs = append(runs, providerRun{
+			name:    "consumet",
+			timeout: 9 * time.Second,
+			fn: func(pctx context.Context) []RankedVideoCandidate {
+				return SearchConsumetEpisodes(pctx, v.Client, v.ConsumetURL, coreTerms, episode)
+			},
+		})
+	}
 
 	// 1. AniSub.tv — Clean RAW H.264 / HLS + synced VTT
 	if isAnime {

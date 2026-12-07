@@ -18,10 +18,12 @@ type SubtitleQuery struct {
 	Type           string `json:"type,omitempty"`
 	MALID          int64  `json:"mal_id,omitempty"`
 	AniLibriaID    int64  `json:"anilibria_id,omitempty"`
-	Season         int    `json:"season,omitempty"`
-	Episode        int    `json:"episode,omitempty"`
-	PreferredLang  string `json:"preferred_lang,omitempty"`
-	PreferOriginal bool   `json:"prefer_original,omitempty"`
+	Season          int    `json:"season,omitempty"`
+	Episode         int    `json:"episode,omitempty"`
+	PreferredLang   string `json:"preferred_lang,omitempty"`
+	PreferOriginal  bool   `json:"prefer_original,omitempty"`
+	VideoDurationMs int64  `json:"video_duration_ms,omitempty"`
+	VideoFilename   string `json:"video_filename,omitempty"`
 }
 
 // CatalogScoreSource identifies a rating provider and its score for a catalog item.

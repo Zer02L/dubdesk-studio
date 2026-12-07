@@ -159,6 +159,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/catalog/torrents/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register a magnet/infohash ephemerally in TorrServe and list playable video files */
+        post: operations["list-torrent-files"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/torrents/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search clean-video Nyaa.si torrents and report TorrServe availability */
+        get: operations["search-catalog-torrents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/catalog/videos": {
         parameters: {
             query?: never;
@@ -683,7 +717,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Extract an embedded subtitle stream from local MKV and import cues */
+        /** Extract an embedded subtitle stream from local or online MKV and import cues */
         post: operations["extract-mkv-subtitles"];
         delete?: never;
         options?: never;
@@ -1478,6 +1512,20 @@ export interface components {
             /** Format: double */
             rate?: number;
         };
+        NyaaTorrentSearchItem: {
+            category: string;
+            info_hash: string;
+            is_clean_raw: boolean;
+            magnet: string;
+            nyaa_url?: string;
+            quality: string;
+            /** Format: int64 */
+            seeders: number;
+            size: string;
+            source_tracker?: string;
+            title: string;
+            trusted: boolean;
+        };
         OnlineAudioTrack: {
             audio_url: string;
             /** Format: int64 */
@@ -1689,6 +1737,9 @@ export interface components {
             title_en?: string;
             title_ru?: string;
             type?: string;
+            /** Format: int64 */
+            video_duration_ms?: number;
+            video_filename?: string;
         };
         SubtitleStyle: {
             /** Format: double */
@@ -1788,6 +1839,46 @@ export interface components {
             status: string;
             tls_enabled: boolean;
             version: string;
+        };
+        TorrServeVideoFile: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            path: string;
+            quality: string;
+            /** Format: int64 */
+            size_bytes: number;
+            stream_type: string;
+            stream_url: string;
+        };
+        TorrentFilesInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/TorrentFilesInBody.json
+             */
+            readonly $schema?: string;
+            magnet_or_hash: string;
+        };
+        TorrentFilesOutBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/TorrentFilesOutBody.json
+             */
+            readonly $schema?: string;
+            files: components["schemas"]["TorrServeVideoFile"][] | null;
+            info_hash: string;
+        };
+        TorrentSearchOutBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/TorrentSearchOutBody.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["NyaaTorrentSearchItem"][] | null;
+            torrserve_available: boolean;
         };
         UpdateActorInBody: {
             /**
@@ -2288,6 +2379,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SubtitlesResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-torrent-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TorrentFilesInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TorrentFilesOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "search-catalog-torrents": {
+        parameters: {
+            query?: {
+                q?: string;
+                filter?: string;
+                trusted_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TorrentSearchOutBody"];
                 };
             };
             /** @description Error */

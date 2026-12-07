@@ -43,6 +43,7 @@ var (
 	reRawWords      = regexp.MustCompile(`(?i)\b(?:raw|raws|jpn|japanese)\b`)
 	reOtherEpGuess  = regexp.MustCompile(`(?i)(?:s\d{1,2}[\s._\-]*e\d{1,3}|\d+x\d{1,3}|(?:^|[\s._\-\[(])(?:e|ep\.?[\s._\-]*|episode[\s._\-]*)?0?\d{1,3}(?:[\s._\-\])]|$))`)
 	rePlayerJSUrl   = regexp.MustCompile(`(?i)(?:\[(\d{3,4}p)\])?(https://[^\s"',<>]+?\.mp4/?(?:\?[^\s"',<>]*)?)`)
+	reCrunchyroll   = regexp.MustCompile(`(?i)\b(?:crunchyroll|subsplease|erai[-\s]?raws|cr\s*web-?dl)\b`)
 )
 
 var nonJPSubDubLangs = map[string]struct{}{
@@ -421,11 +422,11 @@ func videoSourcePriority(src catalog.OnlineVideoSource) int {
 
 func videoProviderPriority(provider string) int {
 	switch provider {
-	case "yummyanime_tv":
+	case "nyaa_torrserve", "anisubtv", "consumet":
 		return 0
-	case "kodik_yummy":
+	case "yummyanime_tv":
 		return 1
-	case "anisubtv":
+	case "kodik_yummy":
 		return 2
 	default:
 		return 3
@@ -479,16 +480,26 @@ func interleaveBySource(ranked []catalog.OnlineVideoSource) []catalog.OnlineVide
 	return out
 }
 
+func isCrunchyrollVideoSource(src catalog.OnlineVideoSource) bool {
+	return reCrunchyroll.MatchString(src.Title) ||
+		reCrunchyroll.MatchString(src.SourceLabel) ||
+		reCrunchyroll.MatchString(src.SourceSite)
+}
+
 // DedupeAndSortVideoSources deduplicates by StreamURL, orders original+no-subtitles
-// first (yummyanime.tv -> old.yummyani.me -> anisub.tv -> others within each tier),
-// then interleaves each tier by source site so clean streams from different hosts
-// are shown first instead of a long block from a single provider.
+// first (prioritizing Crunchyroll sources within each tier, then anisub.tv / nyaa.si ->
+// yummyanime.tv -> old.yummyani.me -> others), then interleaves each tier by source site.
 func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVideoSource {
 	sort.SliceStable(items, func(i, j int) bool {
 		pi := videoSourcePriority(items[i].Source)
 		pj := videoSourcePriority(items[j].Source)
 		if pi != pj {
 			return pi < pj
+		}
+		ci := isCrunchyrollVideoSource(items[i].Source)
+		cj := isCrunchyrollVideoSource(items[j].Source)
+		if ci != cj {
+			return ci
 		}
 		vi := videoProviderPriority(items[i].Source.Provider)
 		vj := videoProviderPriority(items[j].Source.Provider)

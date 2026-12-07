@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,6 +79,9 @@ func BuildHLSArgs(req HLSRequest) []string {
 
 	if req.StartSec > 0.5 {
 		args = append(args, "-ss", fmt.Sprintf("%.3f", req.StartSec))
+	}
+	if strings.HasPrefix(req.SourcePath, "http://") || strings.HasPrefix(req.SourcePath, "https://") {
+		args = append(args, "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5")
 	}
 	args = append(args, "-i", req.SourcePath)
 

@@ -2018,6 +2018,57 @@
         ],
         "type": "object"
       },
+      "NyaaTorrentSearchItem": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "info_hash": {
+            "type": "string"
+          },
+          "is_clean_raw": {
+            "type": "boolean"
+          },
+          "magnet": {
+            "type": "string"
+          },
+          "nyaa_url": {
+            "type": "string"
+          },
+          "quality": {
+            "type": "string"
+          },
+          "seeders": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "size": {
+            "type": "string"
+          },
+          "source_tracker": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "trusted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "title",
+          "info_hash",
+          "magnet",
+          "seeders",
+          "size",
+          "category",
+          "quality",
+          "is_clean_raw",
+          "trusted"
+        ],
+        "type": "object"
+      },
       "OnlineAudioTrack": {
         "additionalProperties": false,
         "properties": {
@@ -2664,6 +2715,13 @@
           },
           "type": {
             "type": "string"
+          },
+          "video_duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "video_filename": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -2978,6 +3036,128 @@
           "tls_enabled",
           "ffmpeg",
           "ai_worker"
+        ],
+        "type": "object"
+      },
+      "TorrServeVideoFile": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "quality": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stream_type": {
+            "type": "string"
+          },
+          "stream_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path",
+          "size_bytes",
+          "stream_url",
+          "stream_type",
+          "quality"
+        ],
+        "type": "object"
+      },
+      "TorrentFilesInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/TorrentFilesInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "magnet_or_hash": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "magnet_or_hash"
+        ],
+        "type": "object"
+      },
+      "TorrentFilesOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/TorrentFilesOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/TorrServeVideoFile"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "info_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "info_hash",
+          "files"
+        ],
+        "type": "object"
+      },
+      "TorrentSearchOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/TorrentSearchOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NyaaTorrentSearchItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "torrserve_available": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "torrserve_available",
+          "items"
         ],
         "type": "object"
       },
@@ -4000,6 +4180,104 @@
           }
         },
         "summary": "Search external RU/EN subtitle tracks",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
+    "/api/catalog/torrents/files": {
+      "post": {
+        "operationId": "list-torrent-files",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TorrentFilesInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TorrentFilesOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Register a magnet/infohash ephemerally in TorrServe and list playable video files",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
+    "/api/catalog/torrents/search": {
+      "get": {
+        "operationId": "search-catalog-torrents",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "filter",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "trusted_only",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TorrentSearchOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Search clean-video Nyaa.si torrents and report TorrServe availability",
         "tags": [
           "Catalog"
         ]
@@ -5749,7 +6027,7 @@
             "description": "Error"
           }
         },
-        "summary": "Extract an embedded subtitle stream from local MKV and import cues",
+        "summary": "Extract an embedded subtitle stream from local or online MKV and import cues",
         "tags": [
           "Media"
         ]

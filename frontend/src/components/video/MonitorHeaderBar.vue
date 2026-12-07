@@ -23,7 +23,7 @@ import { apiClient, normalizeVideosResponse, type OnlineVideoSource } from '../.
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
 import { useTransportStore } from '../../stores/transport';
-import { formatVideoSourceSite, isPriorityVideoSource } from '../../utils/studioConstants';
+import { formatVideoSourceSite, isPriorityVideoSource, resolveStreamKind } from '../../utils/studioConstants';
 
 export type EditorLayoutPreset = 'montage' | 'balanced' | 'watch';
 
@@ -184,7 +184,7 @@ function chooseOnlineSource(src: OnlineVideoSource): void {
   const site = formatVideoSourceSite(src.provider, src.source_site, src.stream_url);
   void projectStore.persistOnlineVideoSource(
     src.stream_url,
-    src.stream_type === 'hls' ? 'hls' : 'mp4',
+    resolveStreamKind(src.stream_type),
     `${site || src.source_label} · ${src.quality || src.stream_type.toUpperCase()}`,
     src.proxy_required,
     src.duration_sec ? src.duration_sec * 1000 : undefined,
@@ -322,7 +322,7 @@ onBeforeUnmount(() => {
               <div class="min-h-0 flex-1 overflow-y-auto pr-1">
                 <div v-if="loadingOnline" class="flex items-center justify-center gap-2 py-8 text-xs text-ink-muted">
                   <Loader2 class="h-4 w-4 animate-spin text-amber" />
-                  <span>Поиск на yummyanime.tv, old.yummyani.me, anisub.tv, jutsu.tv...</span>
+                  <span>Поиск на anisub.tv, yummyanime.tv, old.yummyani.me, jutsu.tv...</span>
                 </div>
                 <div v-else-if="displayedSources.length === 0" class="py-8 text-center text-xs text-ink-muted">
                   Потоки не найдены. Попробуйте снять фильтр «Без вшитых сабов» или вставьте URL вручную.

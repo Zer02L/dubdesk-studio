@@ -122,25 +122,49 @@ func (s *Server) registerMediaRoutes() {
 		if err != nil {
 			return nil, humaNotFound("project not found")
 		}
-		asset, err := s.deps.DB.ReadQ.GetLatestMediaAssetByKind(ctx, sqlc.GetLatestMediaAssetByKindParams{
-			ProjectID: proj.ID,
-			Kind:      "original_video",
-		})
+		var srcFull string
+		var tier media.TranscodeTier
+		waitTimeout := 4 * time.Second
+		srcFull, origAsset, onlineAsset, useOnline, err := s.resolveActiveVideoSource(ctx, proj)
 		if err != nil {
-			return nil, humaNotFound("no original_video asset imported")
-		}
-		srcFull, err := s.deps.ProjectFS.Resolve(proj.FolderName, asset.RelPath)
-		if err != nil {
+			var he huma.StatusError
+			if errors.As(err, &he) {
+				return nil, he
+			}
 			return nil, humaBadRequest(err)
 		}
+		if !useOnline {
+			var probe media.ProbeResult
+			_ = json.Unmarshal([]byte(origAsset.CodecInfoJson), &probe)
+			tier = probe.Tier
+		} else {
+			waitTimeout = 10 * time.Second
+			metaLower := strings.ToLower(onlineAsset.RelPath + " " + onlineAsset.CodecInfoJson)
+			if strings.Contains(metaLower, "x265") ||
+				strings.Contains(metaLower, "hevc") ||
+				strings.Contains(metaLower, "10bit") ||
+				strings.Contains(metaLower, "10 bits") ||
+				strings.Contains(metaLower, "ma10p") ||
+				strings.Contains(metaLower, "hi10") {
+				tier = media.Tier2Transcode
+			} else if s.deps.MediaEnv != nil {
+				if ffprobePath := s.deps.MediaEnv.Detect(ctx).FFprobePath; ffprobePath != "" {
+					probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+					if probeRes, perr := media.Probe(probeCtx, ffprobePath, srcFull); perr == nil {
+						tier = probeRes.Tier
+					}
+					cancel()
+				}
+			}
+			if tier == "" {
+				tier = media.Tier2Transcode
+			}
+		}
+
 		proxyDir, err := s.deps.ProjectFS.Resolve(proj.FolderName, "media/proxy_stream")
 		if err != nil {
 			return nil, humaInternal(err)
 		}
-
-		var probe media.ProbeResult
-		_ = json.Unmarshal([]byte(asset.CodecInfoJson), &probe)
-		tier := probe.Tier
 		if tier == "" {
 			tier = media.Tier2Transcode
 		}
@@ -164,7 +188,7 @@ func (s *Server) registerMediaRoutes() {
 		}); err != nil {
 			return nil, humaInternal(err)
 		}
-		_ = media.WaitPlaylistReady(ctx, filepath.Join(proxyDir, "playlist.m3u8"), 4*time.Second)
+		_ = media.WaitPlaylistReady(ctx, filepath.Join(proxyDir, "playlist.m3u8"), waitTimeout)
 
 		var out StartHLSOut
 		out.Body.PlaylistURL = "/api/projects/" + proj.ID + "/media/hls/playlist.m3u8"
@@ -211,23 +235,20 @@ func (s *Server) registerMediaRoutes() {
 		OperationID: "extract-mkv-subtitles",
 		Method:      http.MethodPost,
 		Path:        "/api/projects/{id}/subtitles/extract",
-		Summary:     "Extract an embedded subtitle stream from local MKV and import cues",
+		Summary:     "Extract an embedded subtitle stream from local or online MKV and import cues",
 		Tags:        []string{"Media"},
 	}, func(ctx context.Context, in *ExtractSubIn) (*struct{ Body ProjectSnapshotDTO }, error) {
 		proj, err := s.deps.DB.ReadQ.GetProject(ctx, in.ProjectID)
 		if err != nil {
 			return nil, humaNotFound("project not found")
 		}
-		asset, err := s.deps.DB.ReadQ.GetLatestMediaAssetByKind(ctx, sqlc.GetLatestMediaAssetByKindParams{
-			ProjectID: proj.ID,
-			Kind:      "original_video",
-		})
+		srcFull, _, _, _, err := s.resolveActiveVideoSource(ctx, proj)
 		if err != nil {
-			return nil, humaNotFound("no original_video asset imported")
-		}
-		srcFull, err := s.deps.ProjectFS.Resolve(proj.FolderName, asset.RelPath)
-		if err != nil {
-			return nil, humaInternal(err)
+			var he huma.StatusError
+			if errors.As(err, &he) {
+				return nil, he
+			}
+			return nil, humaBadRequest(err)
 		}
 		dstFull, err := s.deps.ProjectFS.Resolve(proj.FolderName, "subtitles/extracted.ass")
 		if err != nil {
@@ -473,6 +494,43 @@ func (s *Server) handleServeFont(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeFile(w, r, fullPath)
+}
+
+func (s *Server) resolveActiveVideoSource(
+	ctx context.Context,
+	proj sqlc.Project,
+) (srcFull string, origAsset sqlc.MediaAsset, onlineAsset sqlc.MediaAsset, useOnline bool, err error) {
+	origAsset, origErr := s.deps.DB.ReadQ.GetLatestMediaAssetByKind(ctx, sqlc.GetLatestMediaAssetByKindParams{
+		ProjectID: proj.ID,
+		Kind:      "original_video",
+	})
+	onlineAsset, onlineErr := s.deps.DB.ReadQ.GetLatestMediaAssetByKind(ctx, sqlc.GetLatestMediaAssetByKindParams{
+		ProjectID: proj.ID,
+		Kind:      "online_stream",
+	})
+
+	if onlineErr == nil && (origErr != nil || onlineAsset.CreatedAt >= origAsset.CreatedAt) {
+		rawSrc := strings.TrimSpace(onlineAsset.RelPath)
+		if target, ok, terr := s.resolveTorrServeProxyPath(rawSrc); ok {
+			if terr != nil {
+				return "", origAsset, onlineAsset, true, terr
+			}
+			return target, origAsset, onlineAsset, true, nil
+		}
+		parsed, perr := validateAllowedMediaURL(rawSrc)
+		if perr != nil {
+			return "", origAsset, onlineAsset, true, perr
+		}
+		return parsed.String(), origAsset, onlineAsset, true, nil
+	}
+	if origErr == nil {
+		resolved, rerr := s.deps.ProjectFS.Resolve(proj.FolderName, origAsset.RelPath)
+		if rerr != nil {
+			return "", origAsset, onlineAsset, false, rerr
+		}
+		return resolved, origAsset, onlineAsset, false, nil
+	}
+	return "", origAsset, onlineAsset, false, humaNotFound("no original_video or online_stream asset imported")
 }
 
 func errorsNew(msg string) error {

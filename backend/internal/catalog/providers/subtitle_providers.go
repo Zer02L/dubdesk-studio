@@ -345,6 +345,9 @@ func (s *SubtitleDiscoveryService) FetchBestSubtitles(ctx context.Context, q cat
 
 	var ruCands, enCands, otherCands []catalog.SubtitleTrack
 	for _, tr := range tracks {
+		if !SubtitleTrackMatchesEpisode(tr.Filename, q.Episode) {
+			continue
+		}
 		switch tr.Lang {
 		case "ru":
 			if len(ruCands) < 8 {
@@ -360,6 +363,7 @@ func (s *SubtitleDiscoveryService) FetchBestSubtitles(ctx context.Context, q cat
 			}
 		}
 	}
+	videoIsCR := reSubCRGroup.MatchString(q.VideoFilename)
 
 	tryBest := func(list []catalog.SubtitleTrack, expectedLang string) (*catalog.SubtitleTrack, []byte) {
 		var bestTrack *catalog.SubtitleTrack
@@ -384,9 +388,15 @@ func (s *SubtitleDiscoveryService) FetchBestSubtitles(ctx context.Context, q cat
 			if contentScore < 0 {
 				continue
 			}
+			if !SubtitleDurationMatches(string(raw), q.VideoDurationMs) {
+				continue
+			}
 			// Combine the downloaded text quality with source reputation: a short
 			// dump from a subtitle farm must not outrank a clean ASS from a fansub.
 			combined := 0.55*contentScore + 0.45*SubtitleCandidateScore(tr)
+			if videoIsCR && (reSubCRGroup.MatchString(tr.Filename) || reSubCRGroup.MatchString(tr.Source)) {
+				combined = min(100, combined+12)
+			}
 			trCopy := tr
 			if combined > bestScore {
 				bestScore = combined

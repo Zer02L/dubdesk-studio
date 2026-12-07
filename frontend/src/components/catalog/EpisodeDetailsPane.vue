@@ -45,6 +45,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'go-to-casting'): void;
   (e: 'applied-to-studio'): void;
+  (e: 'open-torrents', query: string): void;
 }>();
 
 const catalogStore = useCatalogStore();
@@ -621,6 +622,13 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
               >
                 {{ videosLoading ? 'Поиск...' : 'Искать потоки' }}
               </button>
+              <button
+                type="button"
+                class="rounded border border-border-strong bg-surface px-2.5 py-1 font-medium text-ink-muted hover:text-ink"
+                @click="emit('open-torrents', item?.title_en || item?.title_romaji || item?.title_ru || '')"
+              >
+                Найти вручную на Nyaa →
+              </button>
             </div>
 
             <div class="flex flex-wrap gap-1">
@@ -641,7 +649,7 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
 
           <div v-if="videosLoading" class="flex items-center justify-center gap-2 py-10 text-ink-muted">
             <Loader2 class="h-4 w-4 animate-spin text-amber" />
-            <span>Поиск на yummyanime.tv, old.yummyani.me, anisub.tv (оригинал без субтитров)...</span>
+            <span>Поиск на nyaa.si, anisub.tv, yummyanime.tv, old.yummyani.me (оригинал без субтитров)...</span>
           </div>
           <div v-else-if="filteredVideos.length === 0" class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted">
             Потоки для {{ selectionTag }} по выбранным фильтрам не найдены.

@@ -1,22 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ActorDTO, CharacterDTO, CueDTO } from '../../api/client';
-import { STUDIO_PALETTE, formatCentisecondsTimecode } from '../../utils/studioConstants';
-import { buildPrefixMaxEnd, filterVisibleCues, findActiveCue } from '../../utils/timelineMath';
+import { formatCentisecondsTimecode } from '../../utils/studioConstants';
+import {
+  buildTimelineLanes,
+  drawFullscreenTimelineLanes,
+  findCueInLane,
+  LANE_HEIGHT,
+  type FullscreenTimelineMode,
+  type TimelineLane,
+} from './fullscreenTimelineRenderer';
 
-export type FullscreenTimelineMode = 'actors' | 'characters';
-
-interface TimelineLane {
-  id: string;
-  label: string;
-  color: string;
-  cues: CueDTO[];
-  prefixMaxEnd: number[];
-}
-
-const LANE_HEIGHT = 26;
-const BLOCK_PAD_Y = 4;
-const BLOCK_RADIUS = 2.5;
+export type { FullscreenTimelineMode };
 
 const props = withDefaults(
   defineProps<{
@@ -73,132 +68,11 @@ function invalidateRect(): void {
   cachedRect = null;
 }
 
-function buildLane(id: string, label: string, color: string, laneCues: CueDTO[]): TimelineLane {
-  return {
-    id,
-    label,
-    color,
-    cues: laneCues,
-    prefixMaxEnd: buildPrefixMaxEnd(laneCues),
-  };
-}
-
 const sortedCues = computed(() => [...props.cues].sort((a, b) => a.start_ms - b.start_ms));
 
-const lanes = computed<TimelineLane[]>(() => {
-  const cues = sortedCues.value;
-
-  if (props.mode === 'actors') {
-    const charToActor = new Map<string, string>();
-    for (const ch of props.characters) {
-      charToActor.set(ch.id, ch.actor_id || '');
-    }
-
-    const byActor = new Map<string, CueDTO[]>();
-    const unassigned: CueDTO[] = [];
-    const actorIds = new Set(props.actors.map((a) => a.id));
-
-    for (const cue of cues) {
-      const actorId = charToActor.get(cue.character_id || '') || '';
-      if (!actorId || !actorIds.has(actorId)) {
-        unassigned.push(cue);
-        continue;
-      }
-      const list = byActor.get(actorId);
-      if (list) {
-        list.push(cue);
-      } else {
-        byActor.set(actorId, [cue]);
-      }
-    }
-
-    const result: TimelineLane[] = [];
-    const hasCues = cues.length > 0;
-    props.actors.forEach((actor, idx) => {
-      const laneCues = byActor.get(actor.id) || [];
-      if (hasCues && laneCues.length === 0) return;
-      result.push(
-        buildLane(
-          actor.id,
-          actor.name,
-          actor.color_hex || STUDIO_PALETTE[idx % STUDIO_PALETTE.length],
-          laneCues
-        )
-      );
-    });
-
-    if (result.length === 0 && props.actors.length > 0) {
-      props.actors.forEach((actor, idx) => {
-        result.push(
-          buildLane(
-            actor.id,
-            actor.name,
-            actor.color_hex || STUDIO_PALETTE[idx % STUDIO_PALETTE.length],
-            []
-          )
-        );
-      });
-    }
-
-    if (unassigned.length > 0) {
-      result.push(buildLane('__unassigned__', 'Без актёра', '#64748B', unassigned));
-    }
-
-    return result;
-  }
-
-  const byChar = new Map<string, CueDTO[]>();
-  const unassigned: CueDTO[] = [];
-  const charIds = new Set(props.characters.map((c) => c.id));
-
-  for (const cue of cues) {
-    const cid = cue.character_id || '';
-    if (!cid || !charIds.has(cid)) {
-      unassigned.push(cue);
-      continue;
-    }
-    const list = byChar.get(cid);
-    if (list) {
-      list.push(cue);
-    } else {
-      byChar.set(cid, [cue]);
-    }
-  }
-
-  const result: TimelineLane[] = [];
-  const hasCues = cues.length > 0;
-  props.characters.forEach((ch, idx) => {
-    const laneCues = byChar.get(ch.id) || [];
-    if (hasCues && laneCues.length === 0) return;
-    result.push(
-      buildLane(
-        ch.id,
-        ch.name,
-        ch.color_hex || STUDIO_PALETTE[idx % STUDIO_PALETTE.length],
-        laneCues
-      )
-    );
-  });
-
-  if (result.length === 0 && props.characters.length > 0) {
-    props.characters.forEach((ch, idx) => {
-      result.push(
-        buildLane(
-          ch.id,
-          ch.name,
-          ch.color_hex || STUDIO_PALETTE[idx % STUDIO_PALETTE.length],
-          []
-        )
-      );
-    });
-  }
-
-  if (unassigned.length > 0) {
-    result.push(buildLane('__unassigned__', 'Без персонажа', '#64748B', unassigned));
-  }
-
-  return result;
-});
+const lanes = computed<TimelineLane[]>(() =>
+  buildTimelineLanes(props.mode, sortedCues.value, props.actors, props.characters)
+);
 
 const totalHeight = computed(() => Math.max(LANE_HEIGHT, lanes.value.length * LANE_HEIGHT));
 const safeDuration = computed(() => Math.max(0.1, props.durationSec || 60));
@@ -223,141 +97,28 @@ const loopCue = computed(() =>
   props.loopCueId ? props.cues.find((c) => c.id === props.loopCueId) || null : null
 );
 
-function findCueInLane(laneIdx: number, sec: number): CueDTO | null {
-  const lane = lanes.value[laneIdx];
-  if (!lane || !lane.cues.length) return null;
-  const timeMs = sec * 1000;
-  const exact = findActiveCue(lane.cues, timeMs, lane.prefixMaxEnd);
-  if (exact) return exact;
-
-  const tolMs = (4 / Math.max(100, surfaceWidth.value)) * safeDuration.value * 1000;
-  const near = filterVisibleCues(lane.cues, Math.max(0, timeMs - tolMs), timeMs + tolMs);
-  if (!near.length) return null;
-
-  let best = near[0];
-  let bestDist = Infinity;
-  for (const cue of near) {
-    const dist =
-      timeMs < cue.start_ms ? cue.start_ms - timeMs : timeMs > cue.end_ms ? timeMs - cue.end_ms : 0;
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = cue;
-    }
-  }
-  return best;
-}
-
 const hoverCueInfo = computed(() => {
   if (localHoverSec.value === null || localHoverLaneIdx.value === null) return null;
   const lane = lanes.value[localHoverLaneIdx.value];
-  const cue = findCueInLane(localHoverLaneIdx.value, localHoverSec.value);
+  const cue = findCueInLane(lane, localHoverSec.value, surfaceWidth.value, safeDuration.value);
   if (!lane || !cue) return null;
   return { laneLabel: lane.label, cueText: cue.text };
 });
-
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  radius: number
-): void {
-  const r = Math.min(radius, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
-
-function drawLanes(): void {
-  const canvas = canvasRef.value;
-  if (!canvas) return;
-  const w = surfaceWidth.value || canvas.clientWidth;
-  const h = totalHeight.value;
-  if (w <= 0 || h <= 0) return;
-
-  const dpr = window.devicePixelRatio || 1;
-  const targetW = Math.round(w * dpr);
-  const targetH = Math.round(h * dpr);
-  if (canvas.width !== targetW || canvas.height !== targetH) {
-    canvas.width = targetW;
-    canvas.height = targetH;
-  }
-
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-
-  const laneList = lanes.value;
-  const dur = safeDuration.value;
-
-  for (let i = 0; i < laneList.length; i++) {
-    const y = i * LANE_HEIGHT;
-    ctx.fillStyle = i % 2 === 0 ? '#0B0E14' : '#090C11';
-    ctx.fillRect(0, y, w, LANE_HEIGHT);
-
-    ctx.strokeStyle = '#1A1F2B';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, y + LANE_HEIGHT - 0.5);
-    ctx.lineTo(w, y + LANE_HEIGHT - 0.5);
-    ctx.stroke();
-  }
-
-  if (loopCue.value) {
-    const lx1 = Math.max(0, (loopCue.value.start_ms / 1000 / dur) * w);
-    const lx2 = Math.min(w, (loopCue.value.end_ms / 1000 / dur) * w);
-    const lw = Math.max(2, lx2 - lx1);
-    ctx.fillStyle = 'rgba(20, 184, 166, 0.14)';
-    ctx.fillRect(lx1, 0, lw, h);
-    ctx.fillStyle = 'rgba(20, 184, 166, 0.55)';
-    ctx.fillRect(lx1, 0, 1, h);
-    ctx.fillRect(Math.max(lx1, lx1 + lw - 1), 0, 1, h);
-  }
-
-  const blockH = LANE_HEIGHT - BLOCK_PAD_Y * 2;
-  const selId = props.selectedCueId;
-
-  for (let i = 0; i < laneList.length; i++) {
-    const lane = laneList[i];
-    const y = i * LANE_HEIGHT + BLOCK_PAD_Y;
-
-    for (const cue of lane.cues) {
-      const x = Math.max(0, Math.min(Math.max(0, w - 3), (cue.start_ms / 1000 / dur) * w));
-      const rawW = ((cue.end_ms - cue.start_ms) / 1000 / dur) * w;
-      const bw = Math.max(3, Math.min(w - x, rawW));
-      const isSelected = cue.id === selId;
-
-      ctx.globalAlpha = isSelected ? 0.92 : 0.72;
-      ctx.fillStyle = lane.color;
-      drawRoundedRect(ctx, x, y, bw, blockH, BLOCK_RADIUS);
-      ctx.fill();
-
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = isSelected ? '#FFFFFF' : lane.color;
-      ctx.lineWidth = 1;
-      drawRoundedRect(ctx, x + 0.5, y + 0.5, Math.max(1, bw - 1), Math.max(1, blockH - 1), BLOCK_RADIUS);
-      ctx.stroke();
-    }
-  }
-  ctx.globalAlpha = 1;
-}
 
 function scheduleDraw(): void {
   if (rafPending) return;
   rafPending = true;
   requestAnimationFrame(() => {
     rafPending = false;
-    drawLanes();
+    if (!canvasRef.value) return;
+    drawFullscreenTimelineLanes(canvasRef.value, {
+      lanes: lanes.value,
+      surfaceWidth: surfaceWidth.value,
+      totalHeight: totalHeight.value,
+      safeDuration: safeDuration.value,
+      loopCue: loopCue.value,
+      selectedCueId: props.selectedCueId,
+    });
   });
 }
 
@@ -440,7 +201,12 @@ function onPointerUp(e: PointerEvent): void {
   }
   if (!pointerDragged) {
     const { sec, laneIdx } = pointerToPosition(e);
-    const hit = findCueInLane(laneIdx ?? pointerDownLaneIdx, sec);
+    const hit = findCueInLane(
+      lanes.value[laneIdx ?? pointerDownLaneIdx],
+      sec,
+      surfaceWidth.value,
+      safeDuration.value
+    );
     if (hit) {
       emit('select-cue', hit);
     }

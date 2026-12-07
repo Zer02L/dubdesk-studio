@@ -1,0 +1,264 @@
+import { computed, ref, watch } from 'vue';
+import { apiClient, normalizeWorkload } from '../../api/client';
+import { useCatalogStore } from '../../stores/catalog';
+import { charactersInCurrentEpisode, useProjectStore } from '../../stores/project';
+import { useToastStore } from '../../stores/toast';
+import { STUDIO_PALETTE } from '../../utils/studioConstants';
+
+export function useRoleAssignment() {
+  const projectStore = useProjectStore();
+  const catalogStore = useCatalogStore();
+  const toastStore = useToastStore();
+
+  const charName = ref('');
+  const charRole = ref('Main');
+  const charGender = ref('neutral');
+  const charNote = ref('');
+  const showAddForm = ref(false);
+  const showOnlineSearch = ref(false);
+  const balancing = ref(false);
+  const classifying = ref(false);
+  const charFilter = ref<'episode' | 'unassigned' | 'all'>('episode');
+  const roleTierFilter = ref<'all' | 'main' | 'supporting'>('all');
+  const userSelectedFilter = ref(false);
+
+  // Only characters with lines in the current episode are assignable here.
+  const characters = computed(() => charactersInCurrentEpisode(projectStore.snapshot));
+  const allCharacters = computed(() => projectStore.snapshot?.characters || []);
+  const hiddenCount = computed(() => allCharacters.value.length - characters.value.length);
+
+  watch(
+    [() => characters.value.length, () => allCharacters.value.length],
+    ([epLen, allLen]) => {
+      if (userSelectedFilter.value) return;
+      if (epLen === 0 && allLen > 0) {
+        charFilter.value = 'all';
+      } else if (epLen > 0 && charFilter.value === 'all') {
+        charFilter.value = 'episode';
+      }
+    },
+    { immediate: true }
+  );
+
+  function selectCharFilter(next: 'episode' | 'unassigned' | 'all'): void {
+    userSelectedFilter.value = true;
+    charFilter.value = next;
+  }
+
+  const actors = computed(() => projectStore.snapshot?.actors || []);
+  const cueCountByChar = computed(() => {
+    const m = new Map<string, number>();
+    for (const cue of projectStore.snapshot?.cues || []) {
+      if (!cue.character_id) continue;
+      m.set(cue.character_id, (m.get(cue.character_id) || 0) + 1);
+    }
+    return m;
+  });
+
+  const inEpisodeCount = computed(
+    () => characters.value.filter((ch) => (cueCountByChar.value.get(ch.id) || 0) > 0).length
+  );
+  const unassignedCharsCount = computed(
+    () => characters.value.filter((ch) => !ch.actor_id).length
+  );
+
+  function isMainRole(role?: string): boolean {
+    return (role || '').trim().toLowerCase() === 'main';
+  }
+
+  const totalEpisodeCues = computed(() => (projectStore.snapshot?.cues || []).length);
+
+  function isHighDialogueInEpisode(charId: string): boolean {
+    const count = cueCountByChar.value.get(charId) || 0;
+    if (count >= 15) return true;
+    const total = totalEpisodeCues.value;
+    return total > 0 && count >= 8 && count / total >= 0.08;
+  }
+
+  function isEffectiveMain(ch: { id: string; role?: string }): boolean {
+    return isMainRole(ch.role) || isHighDialogueInEpisode(ch.id);
+  }
+
+  const filteredCharacters = computed(() => {
+    const roleWeight = (ch: { id: string; role?: string }) =>
+      isMainRole(ch.role) ? 0 : isHighDialogueInEpisode(ch.id) ? 1 : (ch.role || '').trim().toLowerCase() === 'supporting' ? 2 : 3;
+    const source = charFilter.value === 'all' ? allCharacters.value : characters.value;
+    const sorted = [...source].sort((a, b) => {
+      const aCues = cueCountByChar.value.get(a.id) || 0;
+      const bCues = cueCountByChar.value.get(b.id) || 0;
+      if ((aCues > 0) !== (bCues > 0)) return bCues > 0 ? 1 : -1;
+      if (aCues !== bCues) return bCues - aCues;
+      const byAvatar = Number(!!b.avatar_url) - Number(!!a.avatar_url);
+      if (byAvatar) return byAvatar;
+      const rw = roleWeight(a) - roleWeight(b);
+      if (rw !== 0) return rw;
+      return a.name.localeCompare(b.name, 'ru');
+    });
+
+    if (charFilter.value === 'unassigned') {
+      return sorted.filter((ch) => !ch.actor_id);
+    }
+    return sorted;
+  });
+
+  const mainCharacters = computed(() => filteredCharacters.value.filter((ch) => isEffectiveMain(ch)));
+  const supportingCharacters = computed(() => filteredCharacters.value.filter((ch) => !isEffectiveMain(ch)));
+
+  const visibleCharacters = computed(() => {
+    if (roleTierFilter.value === 'main') return mainCharacters.value;
+    if (roleTierFilter.value === 'supporting') return supportingCharacters.value;
+    return filteredCharacters.value;
+  });
+
+  const characterSections = computed(() => {
+    const sections: Array<{ key: 'main' | 'supporting'; label: string; items: typeof filteredCharacters.value }> = [];
+    if (roleTierFilter.value !== 'supporting' && mainCharacters.value.length > 0) {
+      sections.push({ key: 'main', label: 'Основные персонажи', items: mainCharacters.value });
+    }
+    if (roleTierFilter.value !== 'main' && supportingCharacters.value.length > 0) {
+      sections.push({ key: 'supporting', label: 'Второстепенные персонажи', items: supportingCharacters.value });
+    }
+    return sections;
+  });
+
+  async function patchCharacter(
+    charId: string,
+    body: { actor_id?: string; gender?: string; role?: 'Main' | 'Supporting'; muted?: boolean }
+  ): Promise<void> {
+    if (!projectStore.projectId) return;
+    await apiClient.PATCH('/api/characters/{charId}', {
+      params: { path: { charId } },
+      body,
+    });
+    await projectStore.refreshProjectSnapshot();
+  }
+
+  watch(
+    () => ({
+      projectId: projectStore.projectId,
+      missingIds: characters.value
+        .filter((c) => !c.avatar_url)
+        .map((c) => c.id)
+        .join(','),
+    }),
+    ({ projectId, missingIds }) => {
+      if (projectId && missingIds && !catalogStore.charactersLoading) {
+        void catalogStore.enrichMissingCharacterAvatars();
+      }
+    },
+    { immediate: true }
+  );
+
+  async function createCharacter(): Promise<void> {
+    const name = charName.value.trim();
+    if (!name || !projectStore.projectId) return;
+    const color = STUDIO_PALETTE[characters.value.length % STUDIO_PALETTE.length];
+    await apiClient.POST('/api/projects/{id}/characters', {
+      params: { path: { id: projectStore.projectId } },
+      body: {
+        name,
+        role: charRole.value,
+        gender: charGender.value,
+        color_hex: color,
+        note: charNote.value.trim(),
+      },
+    });
+    charName.value = '';
+    charNote.value = '';
+    showAddForm.value = false;
+    await projectStore.refreshProjectSnapshot();
+    toastStore.success(`Персонаж «${name}» добавлен`);
+  }
+
+  async function deleteCharacter(charId: string): Promise<void> {
+    if (!projectStore.projectId) return;
+    await apiClient.DELETE('/api/characters/{charId}', {
+      params: { path: { charId } },
+    });
+    await projectStore.refreshProjectSnapshot();
+  }
+
+  async function runAutoClassifyGenders(): Promise<void> {
+    if (classifying.value) return;
+    classifying.value = true;
+    try {
+      const res = await projectStore.classifyGenders(false);
+      toastStore.success(
+        `Пол определён: М ${res.male_count} · Ж ${res.female_count} · Уни ${res.neutral_count}`
+      );
+    } catch (err) {
+      toastStore.error(err instanceof Error ? err.message : 'Ошибка классификации пола');
+    } finally {
+      classifying.value = false;
+    }
+  }
+
+  async function runAutoBalance(reassignAll: boolean): Promise<void> {
+    if (!projectStore.projectId || balancing.value) return;
+    balancing.value = true;
+    try {
+      const { data } = await apiClient.POST('/api/projects/{id}/casting/autobalance', {
+        params: { path: { id: projectStore.projectId } },
+        body: { reassign_all: reassignAll },
+      });
+      if (data) {
+        projectStore.workload = normalizeWorkload(data.workload);
+        await projectStore.refreshProjectSnapshot();
+        toastStore.success(
+          `Умный автоподбор: конфл. ${(data.workload.all_conflicts || []).length} (учитывает пол и паузы)`
+        );
+      }
+    } finally {
+      balancing.value = false;
+    }
+  }
+
+  async function pullCharacters(): Promise<void> {
+    if (catalogStore.charactersLoading) return;
+    try {
+      const added = await catalogStore.pullCharactersForCurrentProject();
+      if (added > 0) {
+        toastStore.success(`Подтянуто новых персонажей: ${added}`);
+      } else {
+        toastStore.info('Новых персонажей в базах не найдено (или все уже в проекте)');
+      }
+    } catch (err) {
+      toastStore.error(err instanceof Error ? err.message : 'Ошибка загрузки персонажей');
+    }
+  }
+
+  return {
+    catalogStore,
+    charName,
+    charRole,
+    charGender,
+    charNote,
+    showAddForm,
+    showOnlineSearch,
+    balancing,
+    classifying,
+    charFilter,
+    roleTierFilter,
+    characters,
+    allCharacters,
+    hiddenCount,
+    actors,
+    cueCountByChar,
+    inEpisodeCount,
+    unassignedCharsCount,
+    filteredCharacters,
+    mainCharacters,
+    supportingCharacters,
+    visibleCharacters,
+    characterSections,
+    isMainRole,
+    isHighDialogueInEpisode,
+    selectCharFilter,
+    patchCharacter,
+    createCharacter,
+    deleteCharacter,
+    runAutoClassifyGenders,
+    runAutoBalance,
+    pullCharacters,
+  };
+}

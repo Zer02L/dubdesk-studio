@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -59,7 +60,7 @@ func (s *Server) registerAIRoutes() {
 			}
 		}
 		if rel == "" {
-			return nil, humaBadRequest(errorsNew("no local media asset available for AI processing"))
+			return nil, humaBadRequest(errors.New("no local media asset available for AI processing"))
 		}
 		inputFull, err := s.deps.ProjectFS.Resolve(snap.Project.FolderName, rel)
 		if err != nil {
@@ -83,7 +84,7 @@ func (s *Server) registerAIRoutes() {
 		case "denoise":
 			st, err = s.deps.AI.StartDenoise(ctx, inputFull, inputFull+".denoised.wav")
 		default:
-			return nil, humaBadRequest(errorsNew("unknown AI job kind"))
+			return nil, humaBadRequest(errors.New("unknown AI job kind"))
 		}
 		if err != nil {
 			return nil, humaBadRequest(err)

@@ -7,7 +7,7 @@ Vue 3 UI views, studio timeline, video/subtitle/audio workspace panels, casting 
 ## Ownership
 
 - Owns all 20 top-level `.vue` components: `TopBar.vue`, `MobileBottomNav.vue`, `EditorWorkspace.vue`, `VideoMonitor.vue`, `CanvasTimeline.vue`, `CueScriptPanel.vue`, `CueInspector.vue`, `SubtitleStylerPanel.vue`, `ActorRoomView.vue`, `RythmoBand.vue`, `RmsMeterBar.vue`, `CatalogView.vue`, `CastingPanel.vue`, `ExportDawPanel.vue`, `VideoUrlModal.vue`, `OnlineAudioModal.vue`, `ExportModal.vue`, `SystemModal.vue`, `HotkeysModal.vue`, `ToastHost.vue`.
-- Directly owns `ui/` (`BaseModal.vue`), `casting/` (`RoleAssignmentList.vue`, `ActorWorkloadPanel.vue`, `AnidbCharacterSearchPanel.vue`, `CharacterAvatarGalleryModal.vue`), `catalog/` (`CatalogSearchPane.vue`, `EpisodeDetailsPane.vue`, `EpisodeVideosTab.vue`, `EpisodeSubtitlesTab.vue`, `EpisodeCharactersTab.vue`, `TorrentSearchPane.vue`, `TorrentDetailsPane.vue`), and `timeline/` (`TimelineToolbar.vue`, `timelineRenderer.ts`, `useTimelineInteractions.ts`).
+- Directly owns `ui/` (`BaseModal.vue`), `casting/` (`RoleAssignmentList.vue`, `RoleCharacterRow.vue`, `useRoleAssignment.ts`, `ActorWorkloadPanel.vue`, `ActorWorkloadCard.vue`, `ConflictTimelineBanner.vue`, `AnidbCharacterSearchPanel.vue`, `CharacterAvatarGalleryModal.vue`), `catalog/` (`CatalogSearchPane.vue`, `EpisodeDetailsPane.vue`, `useEpisodeDetails.ts`, `EpisodeListTab.vue`, `EpisodeVideosTab.vue`, `EpisodeSubtitlesTab.vue`, `EpisodeCharactersTab.vue`, `TorrentSearchPane.vue`, `TorrentDetailsPane.vue`), and `timeline/` (`TimelineToolbar.vue`, `timelineRenderer.ts`, `useTimelineInteractions.ts`).
 - Delegates player chrome, scrubber, overlays, and playback/engine/sync composables to [video/AGENTS.md](video/AGENTS.md).
 
 ## Local Contracts

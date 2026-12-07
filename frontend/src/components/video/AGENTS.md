@@ -6,7 +6,7 @@ Player chrome, stage overlays, single-canvas cue timeline scrubber, fullscreen h
 
 ## Ownership
 
-- Owns `MonitorHeaderBar.vue`, `VideoStageOverlays.vue`, `SubtitleOverlay.vue`, `VideoScrubber.vue`, `FullscreenTimelineOverlay.vue`, `TransportBar.vue`, `VerticalVolumeControl.vue`, `HotkeysPopover.vue`, and composables `useVideoEngines.ts`, `useRoomPlaybackSync.ts`, `useVideoTransport.ts`, `useFullscreenTimeline.ts`.
+- Owns `MonitorHeaderBar.vue`, `EpisodeSwitcher.vue`, `OnlineSourcesModal.vue`, `VideoStageOverlays.vue`, `SubtitleOverlay.vue`, `VideoScrubber.vue`, `FullscreenTimelineOverlay.vue`, `fullscreenTimelineRenderer.ts`, `TransportBar.vue`, `VerticalVolumeControl.vue`, `HotkeysPopover.vue`, and composables `useVideoEngines.ts`, `useRoomPlaybackSync.ts`, `useVideoTransport.ts`, `useFullscreenTimeline.ts`.
 
 ## Local Contracts
 

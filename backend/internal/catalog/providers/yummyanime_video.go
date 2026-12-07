@@ -21,6 +21,18 @@ type YummyKodikEpisodeResult struct {
 	DubLabel     string
 	SubtitleMode string // "none" | "ru" | "en"
 	TierRank     int
+	PlayerTag    string // "Aksor" | "Kodik"
+	StreamType   string // "hls" | "mp4"
+	Codec        string // "DASH→HLS" | "HLS" | "H.264"
+}
+
+type AksorStreamResult struct {
+	URL        string
+	Quality    string
+	StreamType string
+	Codec      string
+	DubLabel   string
+	IsClean    bool
 }
 
 type YummyAnimeTVCard struct {
@@ -40,6 +52,9 @@ type KodikTranslationOption struct {
 }
 
 var (
+	RuYummyAnimeAPIBaseOverride = ""
+	AksorBaseURLOverride        = ""
+
 	reYummyCard         = regexp.MustCompile(`(?is)<a[^>]*href="(/\d+-[^"]+\.html)"[^>]*class="[^"]*fast-search-result-item[^"]*"[^>]*>(.*?)</a>`)
 	reYummyFullCard     = regexp.MustCompile(`(?is)<a[^>]*class="[^"]*movie-item__link[^"]*"[^>]*href="(/\d+-[^"]+\.html)"[^>]*>(.*?)</a>`)
 	reYummyMovieTitle   = regexp.MustCompile(`(?is)<div[^>]*class="[^"]*movie-item__title[^"]*"[^>]*>(.*?)</div>`)
@@ -54,6 +69,8 @@ var (
 	reYummyAttrTrType   = regexp.MustCompile(`(?i)\bdata-translation-type="([^"]+)"`)
 	reYummyAttrMedType  = regexp.MustCompile(`(?i)\bdata-media-type="([^"]+)"`)
 	reYummyEpCountTag   = regexp.MustCompile(`(?i)\(\d+\s*эп\.?\)`)
+	reAksorVideoPath    = regexp.MustCompile(`^/video/([a-zA-Z0-9_-]{8,80})/?$`)
+	reAksorVideoID      = regexp.MustCompile(`^[a-zA-Z0-9_-]{8,80}$`)
 )
 
 // ParseKodikTranslationOptions extracts allowed original/subtitled translation options from a Kodik embed HTML.
@@ -191,14 +208,222 @@ func appendQueriesWithShortPrefix(base []string) []string {
 	return out
 }
 
-// SearchYummyKodikEpisodes resolves Kodik HLS streams via old.yummyani.me / api.yani.tv.
-func SearchYummyKodikEpisodes(ctx context.Context, client *http.Client, titleEn, titleRomaji, titleRu string, malID int64, season, episode int, isAnime, isMovie bool) []YummyKodikEpisodeResult {
-	if !isAnime && !isMovie {
+func ruYummyAPIBaseURL() string {
+	if RuYummyAnimeAPIBaseOverride != "" {
+		return strings.TrimRight(RuYummyAnimeAPIBaseOverride, "/")
+	}
+	return "https://ru.yummyani.me/api"
+}
+
+func aksorBaseURL() string {
+	if AksorBaseURLOverride != "" {
+		return strings.TrimRight(AksorBaseURLOverride, "/")
+	}
+	return "https://player.aksor.tv"
+}
+
+// IsAllowedAksorIframe validates an Aksor player embed URL and returns its video ID and normalized URL.
+func IsAllowedAksorIframe(rawURL string) (videoID, fullURL string) {
+	s := strings.TrimSpace(rawURL)
+	if strings.HasPrefix(s, "//") {
+		s = "https:" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return "", ""
+	}
+	allowed := false
+	if AksorBaseURLOverride != "" {
+		if ou, oerr := url.Parse(aksorBaseURL()); oerr == nil && strings.EqualFold(u.Host, ou.Host) {
+			if strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, ou.Scheme) {
+				allowed = true
+			}
+		}
+	}
+	if !allowed {
+		if !strings.EqualFold(u.Scheme, "https") {
+			return "", ""
+		}
+		host := strings.ToLower(u.Hostname())
+		if host != "player.aksor.tv" && !strings.HasSuffix(host, ".aksor.tv") {
+			return "", ""
+		}
+	}
+	m := reAksorVideoPath.FindStringSubmatch(u.Path)
+	if len(m) < 2 {
+		return "", ""
+	}
+	return m[1], u.String()
+}
+
+func isAllowedAksorMediaURL(rawURL string) bool {
+	s := strings.TrimSpace(rawURL)
+	if strings.HasPrefix(s, "//") {
+		s = "https:" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	if AksorBaseURLOverride != "" {
+		if ou, oerr := url.Parse(aksorBaseURL()); oerr == nil && strings.EqualFold(u.Host, ou.Host) {
+			return strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, ou.Scheme)
+		}
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, allowed := range []string{"tut-video.net", "aksor.tv", "yani.tv", "yummyani.me"} {
+		if host == allowed || strings.HasSuffix(host, "."+allowed) {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolveAksorStream fetches player.aksor.tv metadata, rejects voice dubs,
+// selects the highest >=720p stream (or 480p fallback), and rejects <480p.
+func ResolveAksorStream(ctx context.Context, client *http.Client, videoID, referer string) *AksorStreamResult {
+	vid := strings.TrimSpace(videoID)
+	if !reAksorVideoID.MatchString(vid) {
 		return nil
+	}
+	base := aksorBaseURL()
+	if referer == "" {
+		referer = base + "/video/" + vid
+	}
+	endpoint := fmt.Sprintf("%s/api/video/%s", base, url.PathEscape(vid))
+	var resp struct {
+		StudioName string `json:"studio_name"`
+		IsSubtitle bool   `json:"is_subtitle"`
+		Language   string `json:"language"`
+		Qualities  struct {
+			Q4K   string `json:"q4k"`
+			Q2K   string `json:"q2k"`
+			Q1080 string `json:"q1080"`
+			Q720  string `json:"q720"`
+			Q480  string `json:"q480"`
+			Q360  string `json:"q360"`
+		} `json:"qualities"`
+	}
+	if err := doGetJSON(ctx, client, endpoint, map[string]string{"Referer": referer}, &resp); err != nil {
+		return nil
+	}
+	if !resp.IsSubtitle && !IsCleanOriginalKodikLabel(resp.StudioName) && !IsAllowedKodikTranslation(resp.StudioName) {
+		return nil
+	}
+
+	candidates := []struct {
+		label string
+		raw   string
+	}{
+		{"2160p", resp.Qualities.Q4K},
+		{"1440p", resp.Qualities.Q2K},
+		{"1080p", resp.Qualities.Q1080},
+		{"720p", resp.Qualities.Q720},
+		{"480p", resp.Qualities.Q480},
+	}
+
+	chosenURL := ""
+	chosenQuality := ""
+	for _, c := range candidates {
+		raw := strings.TrimSpace(c.raw)
+		if raw == "" {
+			continue
+		}
+		if strings.HasPrefix(raw, "//") {
+			raw = "https:" + raw
+		}
+		if AksorBaseURLOverride == "" {
+			raw = catalog.SanitizeHTTPSURL(raw)
+		}
+		if raw != "" && isAllowedAksorMediaURL(raw) {
+			chosenURL = raw
+			chosenQuality = c.label
+			break
+		}
+	}
+	if chosenURL == "" {
+		return nil
+	}
+
+	streamType := "mp4"
+	codec := "H.264"
+	if parsed, err := url.Parse(chosenURL); err == nil {
+		lowerPath := strings.ToLower(parsed.Path)
+		switch {
+		case strings.HasSuffix(lowerPath, ".mpd"):
+			streamType = "hls"
+			codec = "DASH→HLS"
+		case strings.HasSuffix(lowerPath, ".m3u8"):
+			streamType = "hls"
+			codec = "HLS"
+		}
+	}
+
+	isClean := !resp.IsSubtitle && IsCleanOriginalKodikLabel(resp.StudioName)
+	dubLabel := strings.TrimSpace(resp.StudioName)
+	if dubLabel == "" || strings.EqualFold(dubLabel, "subtitles") {
+		dubLabel = "Субтитры"
+	}
+
+	return &AksorStreamResult{
+		URL:        chosenURL,
+		Quality:    chosenQuality,
+		StreamType: streamType,
+		Codec:      codec,
+		DubLabel:   dubLabel,
+		IsClean:    isClean,
+	}
+}
+
+func filterResolvedYummyQuality(results []*YummyKodikEpisodeResult) []YummyKodikEpisodeResult {
+	var valid []YummyKodikEpisodeResult
+	has720Plus := false
+	for _, r := range results {
+		if r == nil {
+			continue
+		}
+		h := ParseVideoQualityHeight(r.Quality)
+		if h > 0 && h < 460 {
+			continue
+		}
+		if h >= 700 {
+			has720Plus = true
+		}
+		valid = append(valid, *r)
+	}
+	if !has720Plus {
+		return valid
+	}
+	onlyHD := make([]YummyKodikEpisodeResult, 0, len(valid))
+	for _, r := range valid {
+		h := ParseVideoQualityHeight(r.Quality)
+		if h > 0 && h < 700 {
+			continue
+		}
+		onlyHD = append(onlyHD, r)
+	}
+	return onlyHD
+}
+
+type yaniVideoEntry struct {
+	Number    string `json:"number"`
+	IframeURL string `json:"iframe_url"`
+	Data      struct {
+		Player  string `json:"player"`
+		Dubbing string `json:"dubbing"`
+	} `json:"data"`
+}
+
+func findYaniAnimeAndVideos(ctx context.Context, client *http.Client, primaryBase, fallbackBase, titleEn, titleRomaji, titleRu string, malID int64, season int, isAnime, isMovie bool) (int64, []yaniVideoEntry) {
+	if !isAnime && !isMovie {
+		return 0, nil
 	}
 	queries := appendQueriesWithShortPrefix([]string{titleRomaji, titleEn, titleRu})
 	if len(queries) == 0 {
-		return nil
+		return 0, nil
 	}
 
 	var compareTerms []string
@@ -206,6 +431,14 @@ func SearchYummyKodikEpisodes(ctx context.Context, client *http.Client, titleEn,
 		if len([]rune(strings.TrimSpace(s))) >= 3 {
 			compareTerms = append(compareTerms, s)
 		}
+	}
+
+	doYaniJSON := func(path string, dst any) error {
+		err := doGetJSON(ctx, client, primaryBase+path, nil, dst)
+		if err != nil && fallbackBase != "" && primaryBase != fallbackBase {
+			return doGetJSON(ctx, client, fallbackBase+path, nil, dst)
+		}
+		return err
 	}
 
 	var animeID int64
@@ -219,7 +452,7 @@ func SearchYummyKodikEpisodes(ctx context.Context, client *http.Client, titleEn,
 				} `json:"remote_ids"`
 			} `json:"response"`
 		}
-		if err := doGetJSON(ctx, client, "https://api.yani.tv/search?q="+url.QueryEscape(q), nil, &res); err != nil {
+		if err := doYaniJSON("/search?q="+url.QueryEscape(q), &res); err != nil {
 			continue
 		}
 		if malID > 0 {
@@ -251,20 +484,167 @@ func SearchYummyKodikEpisodes(ctx context.Context, client *http.Client, titleEn,
 		}
 	}
 	if animeID == 0 {
-		return nil
+		return 0, nil
 	}
 
 	var videosResp struct {
-		Response []struct {
-			Number    string `json:"number"`
-			IframeURL string `json:"iframe_url"`
-			Data      struct {
-				Player  string `json:"player"`
-				Dubbing string `json:"dubbing"`
-			} `json:"data"`
-		} `json:"response"`
+		Response []yaniVideoEntry `json:"response"`
 	}
-	if err := doGetJSON(ctx, client, fmt.Sprintf("https://api.yani.tv/anime/%d/videos", animeID), nil, &videosResp); err != nil {
+	if err := doYaniJSON(fmt.Sprintf("/anime/%d/videos", animeID), &videosResp); err != nil {
+		return 0, nil
+	}
+	return animeID, videosResp.Response
+}
+
+func matchesYaniEpisodeNumber(numStr string, episode int, isMovie bool) bool {
+	trimmed := strings.TrimSpace(numStr)
+	if isMovie {
+		return trimmed == "" || trimmed == "0" || trimmed == "1"
+	}
+	epNum, err := strconv.Atoi(trimmed)
+	return err == nil && epNum == episode
+}
+
+// SearchRuYummyAnimeEpisodes resolves Aksor (1080p CMAF DASH->HLS) and Kodik HLS streams via ru.yummyani.me/api (with api.yani.tv fallback).
+func SearchRuYummyAnimeEpisodes(ctx context.Context, client *http.Client, titleEn, titleRomaji, titleRu string, malID int64, season, episode int, isAnime, isMovie bool) []YummyKodikEpisodeResult {
+	primaryBase := ruYummyAPIBaseURL()
+	fallbackBase := ""
+	if RuYummyAnimeAPIBaseOverride == "" {
+		fallbackBase = "https://api.yani.tv"
+	}
+	animeID, videos := findYaniAnimeAndVideos(ctx, client, primaryBase, fallbackBase, titleEn, titleRomaji, titleRu, malID, season, isAnime, isMovie)
+	if animeID == 0 || len(videos) == 0 {
+		return nil
+	}
+
+	type videoEntry struct {
+		kind      string // "aksor" | "kodik"
+		aksorID   string
+		iframeURL string
+		dubbing   string
+		clean     bool
+		score     int
+	}
+	var epMatches []videoEntry
+	for _, v := range videos {
+		if !matchesYaniEpisodeNumber(v.Number, episode, isMovie) {
+			continue
+		}
+		if !IsAllowedKodikTranslation(v.Data.Dubbing) {
+			continue
+		}
+		clean := IsCleanOriginalKodikLabel(v.Data.Dubbing)
+		if aksorID, aksorURL := IsAllowedAksorIframe(v.IframeURL); aksorID != "" {
+			sc := RankKodikTranslation(v.Data.Dubbing)
+			if !clean {
+				sc = 5 // Aksor offers 1080p CMAF DASH, prioritize above 720p Kodik subbed
+			}
+			epMatches = append(epMatches, videoEntry{
+				kind:      "aksor",
+				aksorID:   aksorID,
+				iframeURL: aksorURL,
+				dubbing:   v.Data.Dubbing,
+				clean:     clean,
+				score:     sc,
+			})
+		} else if kodikURL := IsAllowedKodikIframe(v.IframeURL); kodikURL != "" {
+			epMatches = append(epMatches, videoEntry{
+				kind:      "kodik",
+				iframeURL: kodikURL,
+				dubbing:   v.Data.Dubbing,
+				clean:     clean,
+				score:     RankKodikTranslation(v.Data.Dubbing),
+			})
+		}
+	}
+	if len(epMatches) == 0 {
+		return nil
+	}
+
+	sort.SliceStable(epMatches, func(i, j int) bool {
+		if epMatches[i].clean != epMatches[j].clean {
+			return epMatches[i].clean
+		}
+		return epMatches[i].score < epMatches[j].score
+	})
+	if len(epMatches) > 4 {
+		epMatches = epMatches[:4]
+	}
+
+	results := make([]*YummyKodikEpisodeResult, len(epMatches))
+	var wg sync.WaitGroup
+	for idx, entry := range epMatches {
+		wg.Add(1)
+		go func(i int, ve videoEntry) {
+			defer wg.Done()
+			if ve.kind == "aksor" {
+				ak := ResolveAksorStream(ctx, client, ve.aksorID, ve.iframeURL)
+				if ak == nil {
+					return
+				}
+				dub := strings.TrimSpace(ve.dubbing)
+				if dub == "" {
+					dub = ak.DubLabel
+				}
+				mode := "ru"
+				tier := 36 + i
+				if ak.IsClean || IsCleanOriginalKodikLabel(dub) {
+					mode = "none"
+					tier = 2 + i
+				}
+				results[i] = &YummyKodikEpisodeResult{
+					ID:           fmt.Sprintf("ru-yummy-aksor-%d-e%d-%d", animeID, episode, i),
+					URL:          ak.URL,
+					Quality:      ak.Quality,
+					DubLabel:     dub,
+					SubtitleMode: mode,
+					TierRank:     tier,
+					PlayerTag:    "Aksor",
+					StreamType:   ak.StreamType,
+					Codec:        ak.Codec,
+				}
+				return
+			}
+
+			hls := ResolveKodikDirectHLS(ctx, client, ve.iframeURL, "https://ru.yummyani.me/")
+			if hls == nil {
+				return
+			}
+			dub := strings.TrimSpace(ve.dubbing)
+			if dub == "" {
+				dub = "Субтитры"
+			}
+			isClean := IsCleanOriginalKodikLabel(dub)
+			mode := "ru"
+			tier := 44 + i*2
+			if isClean {
+				mode = "none"
+				tier = 6 + i
+			} else if strings.Contains(strings.ToLower(dub), "crunchyroll") {
+				tier = 40 + i*2
+			}
+			results[i] = &YummyKodikEpisodeResult{
+				ID:           fmt.Sprintf("ru-yummy-kodik-%d-e%d-%d", animeID, episode, i),
+				URL:          hls.URL,
+				Quality:      hls.Quality,
+				DubLabel:     dub,
+				SubtitleMode: mode,
+				TierRank:     tier,
+				PlayerTag:    "Kodik",
+				StreamType:   "hls",
+				Codec:        "HLS",
+			}
+		}(idx, entry)
+	}
+	wg.Wait()
+
+	return filterResolvedYummyQuality(results)
+}
+
+// SearchYummyKodikEpisodes resolves Kodik HLS streams via old.yummyani.me / api.yani.tv.
+func SearchYummyKodikEpisodes(ctx context.Context, client *http.Client, titleEn, titleRomaji, titleRu string, malID int64, season, episode int, isAnime, isMovie bool) []YummyKodikEpisodeResult {
+	animeID, videos := findYaniAnimeAndVideos(ctx, client, "https://api.yani.tv", "", titleEn, titleRomaji, titleRu, malID, season, isAnime, isMovie)
+	if animeID == 0 || len(videos) == 0 {
 		return nil
 	}
 
@@ -273,20 +653,12 @@ func SearchYummyKodikEpisodes(ctx context.Context, client *http.Client, titleEn,
 		dubbing   string
 	}
 	var epMatches []videoEntry
-	for _, v := range videosResp.Response {
+	for _, v := range videos {
 		if IsAllowedKodikIframe(v.IframeURL) == "" {
 			continue
 		}
-		numStr := strings.TrimSpace(v.Number)
-		if isMovie {
-			if numStr != "" && numStr != "0" && numStr != "1" {
-				continue
-			}
-		} else {
-			epNum, err := strconv.Atoi(numStr)
-			if err != nil || epNum != episode {
-				continue
-			}
+		if !matchesYaniEpisodeNumber(v.Number, episode, isMovie) {
+			continue
 		}
 		if !IsAllowedKodikTranslation(v.Data.Dubbing) {
 			continue
@@ -328,18 +700,15 @@ func SearchYummyKodikEpisodes(ctx context.Context, client *http.Client, titleEn,
 				DubLabel:     dub,
 				SubtitleMode: mode,
 				TierRank:     tier,
+				PlayerTag:    "Kodik",
+				StreamType:   "hls",
+				Codec:        "HLS",
 			}
 		}(idx, entry)
 	}
 	wg.Wait()
 
-	var out []YummyKodikEpisodeResult
-	for _, r := range results {
-		if r != nil {
-			out = append(out, *r)
-		}
-	}
-	return out
+	return filterResolvedYummyQuality(results)
 }
 
 // SearchYummyAnimeTVEpisodes resolves Kodik HLS streams from yummyanime.tv AJAX player slots.
@@ -534,16 +903,13 @@ func SearchYummyAnimeTVEpisodes(ctx context.Context, client *http.Client, titleE
 				DubLabel:     label,
 				SubtitleMode: mode,
 				TierRank:     tier,
+				PlayerTag:    "Kodik",
+				StreamType:   "hls",
+				Codec:        "HLS",
 			}
 		}(idx, tr)
 	}
 	wg.Wait()
 
-	var out []YummyKodikEpisodeResult
-	for _, r := range results {
-		if r != nil {
-			out = append(out, *r)
-		}
-	}
-	return out
+	return filterResolvedYummyQuality(results)
 }

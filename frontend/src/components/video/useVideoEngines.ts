@@ -22,6 +22,52 @@ interface UseVideoEnginesOptions {
 }
 
 /**
+ * Selects the highest >=720p HLS level (falling back to >=480p only when no >=720p
+ * level exists) and computes minAutoBitrate so ABR never drops below the active tier.
+ */
+export function selectPreferredHlsLevel(
+  levels: Array<{ width?: number; height?: number; bitrate?: number }>
+): { bestLevel: number; minBitrate: number; qualifyingCount: number } {
+  const effectiveHeight = (lvl: { width?: number; height?: number }): number => {
+    const w = lvl.width || 0;
+    const h = lvl.height || 0;
+    if (h <= 0 && w <= 0) return 0;
+    if (h >= 2100 || w >= 3800) return Math.max(h, 2160);
+    if (h >= 1400 || w >= 2500) return Math.max(h, 1440);
+    if (h >= 1000 || w >= 1900) return Math.max(h, 1080);
+    if (h >= 700 || w >= 1260) return Math.max(h, 720);
+    if (h >= 460 || w >= 800) return Math.max(h, 480);
+    return h;
+  };
+
+  const entries = levels.map((lvl, idx) => ({
+    idx,
+    effH: effectiveHeight(lvl),
+    bitrate: lvl.bitrate || 0,
+  }));
+
+  let pool = entries.filter((e) => e.effH >= 720);
+  if (pool.length === 0) {
+    pool = entries.filter((e) => e.effH >= 480);
+  }
+  if (pool.length === 0) {
+    return { bestLevel: -1, minBitrate: 0, qualifyingCount: 0 };
+  }
+
+  let best = pool[0];
+  let minBitrate = 0;
+  for (const item of pool) {
+    if (item.effH > best.effH || (item.effH === best.effH && item.bitrate > best.bitrate)) {
+      best = item;
+    }
+    if (item.bitrate > 0 && (minBitrate === 0 || item.bitrate < minBitrate)) {
+      minBitrate = item.bitrate;
+    }
+  }
+  return { bestLevel: best.idx, minBitrate, qualifyingCount: pool.length };
+}
+
+/**
  * Manages lazy-loaded hls.js attachment and JASSUB WebAssembly subtitle worker lifecycle
  * with monotonic epoch guards and worker reuse via renderer.setTrack().
  */
@@ -83,10 +129,26 @@ export function useVideoEngines(opts: UseVideoEnginesOptions) {
         const Hls = await loadHls();
         if (epoch !== attachEpoch || videoEl.value !== v) return;
         if (Hls.isSupported()) {
-          hlsInstance = new Hls({ enableWorker: true, lowLatencyMode: false });
-          hlsInstance.loadSource(url);
-          hlsInstance.attachMedia(v);
-          hlsInstance.on(Hls.Events.ERROR, (_ev, data) => {
+          const hls = new Hls({ enableWorker: true, lowLatencyMode: false, capLevelToPlayerSize: false });
+          hlsInstance = hls;
+          hls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
+            if (hlsInstance !== hls) return;
+            const { bestLevel, minBitrate, qualifyingCount } = selectPreferredHlsLevel(data.levels || []);
+            if (minBitrate > 0) {
+              hls.config.minAutoBitrate = minBitrate;
+            }
+            if (bestLevel >= 0) {
+              hls.startLevel = bestLevel;
+              if (qualifyingCount > 1 && minBitrate > 0) {
+                hls.nextAutoLevel = bestLevel;
+              } else {
+                hls.currentLevel = bestLevel;
+              }
+            }
+          });
+          hls.loadSource(url);
+          hls.attachMedia(v);
+          hls.on(Hls.Events.ERROR, (_ev, data) => {
             if (!data.fatal) return;
             if (!projectStore.activeVideoProxyRequired && projectStore.activeVideoUrl.startsWith('https://')) {
               projectStore.activeVideoProxyRequired = true;

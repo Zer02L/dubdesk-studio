@@ -478,7 +478,7 @@ func (s *Service) SearchVideos(ctx context.Context, q VideoQuery) VideosResponse
 			q.Episode = 1
 		}
 	}
-	cacheKey := fmt.Sprintf("videos:v5:%s:%s:%s:%s:%s:%s:%s:%d:%d:%d:%d:%v",
+	cacheKey := fmt.Sprintf("videos:v6:%s:%s:%s:%s:%s:%s:%s:%d:%d:%d:%d:%v",
 		strings.ToLower(strings.TrimSpace(q.Title)),
 		strings.ToLower(strings.TrimSpace(q.TitleEn)),
 		strings.ToLower(strings.TrimSpace(q.TitleRu)),

@@ -242,3 +242,222 @@ func TestProxyTorrServe(t *testing.T) {
 		t.Fatalf("expected 400 for invalid hash, got %d", badRes.StatusCode)
 	}
 }
+
+func TestHandleProxyMediaHLSMasterQualityFiltering(t *testing.T) {
+	srv := NewServer(Dependencies{Version: "test"})
+	srv.mediaStreamClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			var playlist string
+			switch r.URL.Path {
+			case "/hls/hd-master.m3u8":
+				playlist = strings.Join([]string{
+					"#EXTM3U",
+					"#EXT-X-VERSION:3",
+					"#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=256x144",
+					"144.m3u8",
+					"#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360",
+					"360.m3u8",
+					"#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=848x476",
+					"476.m3u8",
+					"#EXT-X-STREAM-INF:BANDWIDTH=2100000,RESOLUTION=1280x720",
+					"720.m3u8",
+					"#EXT-X-STREAM-INF:BANDWIDTH=3400000,RESOLUTION=1920x1080",
+					"1080.m3u8",
+				}, "\n")
+			case "/hls/old-master.m3u8":
+				playlist = strings.Join([]string{
+					"#EXTM3U",
+					"#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=426x240",
+					"240.m3u8",
+					"#EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION=640x360",
+					"360.m3u8",
+					"#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x480",
+					"480.m3u8",
+				}, "\n")
+			case "/hls/evil-variant.m3u8":
+				playlist = strings.Join([]string{
+					"#EXTM3U",
+					"#EXT-X-STREAM-INF:BANDWIDTH=3400000,RESOLUTION=1920x1080",
+					"1080.m3u8",
+					"#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x480",
+					"https://evil.example.com/480.m3u8",
+				}, "\n")
+			default:
+				return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/vnd.apple.mpegurl"}},
+				Body:       io.NopCloser(strings.NewReader(playlist)),
+				Request:    r,
+			}, nil
+		}),
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Master playlist with 144p..1080p drops <720p and sorts 1080p before 720p.
+	res, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://rtbcdn.ru/hls/hd-master.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdBytes, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", res.StatusCode, string(hdBytes))
+	}
+	hdStr := string(hdBytes)
+	for _, unwanted := range []string{"144.m3u8", "360.m3u8", "476.m3u8"} {
+		if strings.Contains(hdStr, unwanted) {
+			t.Fatalf("did not expect sub-720p variant %s in filtered master:\n%s", unwanted, hdStr)
+		}
+	}
+	idx1080 := strings.Index(hdStr, "1080.m3u8")
+	idx720 := strings.Index(hdStr, "720.m3u8")
+	if idx1080 < 0 || idx720 < 0 || idx1080 > idx720 {
+		t.Fatalf("expected 1080p before 720p in filtered master:\n%s", hdStr)
+	}
+
+	// 2. Old anime master without >=720p drops 240p/360p and preserves 480p.
+	oldRes, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://rtbcdn.ru/hls/old-master.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldBytes, _ := io.ReadAll(oldRes.Body)
+	_ = oldRes.Body.Close()
+	oldStr := string(oldBytes)
+	if oldRes.StatusCode != http.StatusOK || strings.Contains(oldStr, "240.m3u8") || strings.Contains(oldStr, "360.m3u8") || !strings.Contains(oldStr, "480.m3u8") {
+		t.Fatalf("expected only 480p fallback preserved:\n%s", oldStr)
+	}
+
+	// 3. Disallowed host on a dropped 480p variant still fails SSRF check with 502.
+	badRes, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://rtbcdn.ru/hls/evil-variant.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badRes.Body.Close()
+	if badRes.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 for disallowed variant host, got %d", badRes.StatusCode)
+	}
+}
+
+func TestHandleProxyMediaDASHToHLS(t *testing.T) {
+	mpdValid := `<?xml version="1.0" encoding="utf-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT1M30.0S">
+  <Period id="0" start="PT0.0S">
+    <AdaptationSet id="0" contentType="video">
+      <Representation id="low" mimeType="video/mp4" codecs="avc1.42c01f" bandwidth="600000" width="640" height="360">
+        <SegmentTemplate timescale="90000" initialization="init-$RepresentationID$.m4s" media="chunk-$RepresentationID$-$Number%05d$.m4s" startNumber="1">
+          <SegmentTimeline><S t="0" d="2700000" /></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+      <Representation id="0" mimeType="video/mp4" codecs="avc1.4d4028" bandwidth="1200000" width="1920" height="1080">
+        <SegmentTemplate timescale="90000" initialization="init-stream$RepresentationID$.m4s" media="chunk-stream$RepresentationID$-$Number%05d$.m4s" startNumber="1">
+          <SegmentTimeline><S t="0" d="2700000" r="2" /></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet id="1" contentType="audio" lang="jpn">
+      <Representation id="1" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="160000">
+        <SegmentTemplate timescale="44100" initialization="init-stream$RepresentationID$.m4s" media="chunk-stream$RepresentationID$-$Number%05d$.m4s" startNumber="1">
+          <SegmentTimeline><S t="0" d="1323000" r="1" /></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>`
+	mpdEvil := `<?xml version="1.0" encoding="utf-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
+  <BaseURL>https://evil.example.com/media/</BaseURL>
+  <Period id="0">
+    <AdaptationSet id="0" contentType="video">
+      <Representation id="0" mimeType="video/mp4" bandwidth="1200000" width="1920" height="1080">
+        <SegmentTemplate timescale="90000" initialization="init.m4s" media="seg-$Number$.m4s" startNumber="1">
+          <SegmentTimeline><S t="0" d="2700000" /></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>`
+
+	srv := NewServer(Dependencies{Version: "test"})
+	srv.mediaStreamClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/static13/video/a10661/subtitles/01/1080.mpd":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/dash+xml"}},
+					Body:       io.NopCloser(strings.NewReader(mpdValid)),
+					Request:    r,
+				}, nil
+			case "/static13/video/evil.mpd":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/dash+xml"}},
+					Body:       io.NopCloser(strings.NewReader(mpdEvil)),
+					Request:    r,
+				}, nil
+			default:
+				return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+			}
+		}),
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	mpdURL := "https://old.tut-video.net/static13/video/a10661/subtitles/01/1080.mpd"
+
+	// 1. Master playlist selects 1920x1080 video and jpn audio.
+	resMaster, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape(mpdURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	masterBytes, _ := io.ReadAll(resMaster.Body)
+	_ = resMaster.Body.Close()
+	masterStr := string(masterBytes)
+	if resMaster.StatusCode != http.StatusOK || !strings.Contains(masterStr, "#EXT-X-VERSION:7") ||
+		!strings.Contains(masterStr, "RESOLUTION=1920x1080") || !strings.Contains(masterStr, "track=video") || !strings.Contains(masterStr, "track=audio") {
+		t.Fatalf("unexpected DASH->HLS master output (status=%d):\n%s", resMaster.StatusCode, masterStr)
+	}
+
+	// 2. Video media playlist expands init + 3 segments (r="2").
+	resVideo, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&track=video&url=" + url.QueryEscape(mpdURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	videoBytes, _ := io.ReadAll(resVideo.Body)
+	_ = resVideo.Body.Close()
+	videoStr := string(videoBytes)
+	for _, want := range []string{"#EXT-X-VERSION:7", "#EXT-X-PLAYLIST-TYPE:VOD", "init-stream0.m4s", "chunk-stream0-00001.m4s", "chunk-stream0-00002.m4s", "chunk-stream0-00003.m4s", "#EXT-X-ENDLIST"} {
+		if !strings.Contains(videoStr, want) {
+			t.Fatalf("video playlist missing %q:\n%s", want, videoStr)
+		}
+	}
+
+	// 3. Audio media playlist expands init + 2 segments (r="1").
+	resAudio, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&track=audio&url=" + url.QueryEscape(mpdURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	audioBytes, _ := io.ReadAll(resAudio.Body)
+	_ = resAudio.Body.Close()
+	audioStr := string(audioBytes)
+	for _, want := range []string{"init-stream1.m4s", "chunk-stream1-00001.m4s", "chunk-stream1-00002.m4s"} {
+		if !strings.Contains(audioStr, want) {
+			t.Fatalf("audio playlist missing %q:\n%s", want, audioStr)
+		}
+	}
+
+	// 4. Disallowed BaseURL host in MPD is rejected with 502.
+	badRes, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://old.tut-video.net/static13/video/evil.mpd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badRes.Body.Close()
+	if badRes.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 for disallowed DASH BaseURL, got %d", badRes.StatusCode)
+	}
+}

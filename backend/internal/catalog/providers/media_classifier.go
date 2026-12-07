@@ -42,8 +42,13 @@ var (
 	reJapaneseChars = regexp.MustCompile(`[ぁ-んァ-ヶ一-龯]`)
 	reRawWords      = regexp.MustCompile(`(?i)\b(?:raw|raws|jpn|japanese)\b`)
 	reOtherEpGuess  = regexp.MustCompile(`(?i)(?:s\d{1,2}[\s._\-]*e\d{1,3}|\d+x\d{1,3}|(?:^|[\s._\-\[(])(?:e|ep\.?[\s._\-]*|episode[\s._\-]*)?0?\d{1,3}(?:[\s._\-\])]|$))`)
-	rePlayerJSUrl   = regexp.MustCompile(`(?i)(?:\[(\d{3,4}p)\])?(https://[^\s"',<>]+?\.mp4/?(?:\?[^\s"',<>]*)?)`)
-	reCrunchyroll   = regexp.MustCompile(`(?i)\b(?:crunchyroll|subsplease|erai[-\s]?raws|cr\s*web-?dl)\b`)
+	rePlayerJSUrl = regexp.MustCompile(`(?i)(?:\[(\d{3,4}p)\])?(https://[^\s"',<>]+?\.mp4/?(?:\?[^\s"',<>]*)?)`)
+	reCrunchyroll = regexp.MustCompile(`(?i)\b(?:crunchyroll|subsplease|erai[-\s]?raws|cr\s*web-?dl)\b`)
+	reQualityDim  = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(\d{3,4})\s*[x×]\s*(\d{3,4})(?:$|[^a-z0-9])`)
+	reQualityP    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(2160|1440|1080|720|576|540|480|476|360|240|144)p(?:$|[^a-z0-9])`)
+	reQuality4K   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:4k|uhd)(?:$|[^a-z0-9])`)
+	reQuality2K   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:2k|qhd)(?:$|[^a-z0-9])`)
+	reQualityFHD  = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:full\s*hd|fhd)(?:$|[^a-z0-9])`)
 )
 
 var nonJPSubDubLangs = map[string]struct{}{
@@ -64,6 +69,8 @@ type MediaProbeInfo struct {
 	AudioCodecs      []string
 	AudioLangs       []string
 	SubtitleLangs    []string
+	Width            int
+	Height           int
 	HasPlayableVideo bool
 	IsBrowserH264    bool
 	IsBrowserAudio   bool
@@ -157,7 +164,7 @@ func ProbeMediaStreams(ctx context.Context, ffprobePath, rawURL string) *MediaPr
 	}
 	cmd := exec.CommandContext(ctx, ffprobePath,
 		"-v", "error",
-		"-show_entries", "stream=index,codec_type,codec_name:stream_tags=language,title",
+		"-show_entries", "stream=index,codec_type,codec_name,width,height:stream_tags=language,title",
 		"-of", "json",
 		rawURL,
 	)
@@ -169,6 +176,8 @@ func ProbeMediaStreams(ctx context.Context, ffprobePath, rawURL string) *MediaPr
 		Streams []struct {
 			CodecType string `json:"codec_type"`
 			CodecName string `json:"codec_name"`
+			Width     int    `json:"width"`
+			Height    int    `json:"height"`
 			Tags      struct {
 				Language string `json:"language"`
 			} `json:"tags"`
@@ -188,6 +197,10 @@ func ProbeMediaStreams(ctx context.Context, ffprobePath, rawURL string) *MediaPr
 		case "video":
 			if codec != "" && codec != "mjpeg" && codec != "png" {
 				info.VideoCodecs = append(info.VideoCodecs, codec)
+				if info.Width == 0 && info.Height == 0 && (st.Width > 0 || st.Height > 0) {
+					info.Width = st.Width
+					info.Height = st.Height
+				}
 				if codec == "h264" || codec == "vp9" || codec == "vp8" || codec == "av1" {
 					info.IsBrowserH264 = true
 				}
@@ -334,25 +347,164 @@ func ClassifyVideoSubtitles(probe *MediaProbeInfo, filename, docTitle string, is
 	return SubtitleClassification{Allowed: true, Mode: "none", TierRank: 18, LabelTag: "Без субтитров"}
 }
 
+// EffectiveResolutionHeight maps raw width/height across 16:9, 4:3, and cinema aspect ratios to canonical quality heights.
+func EffectiveResolutionHeight(width, height int) int {
+	if width <= 0 && height <= 0 {
+		return 0
+	}
+	switch {
+	case height >= 2100 || width >= 3800:
+		return max(height, 2160)
+	case height >= 1400 || width >= 2500:
+		return max(height, 1440)
+	case height >= 1000 || width >= 1900:
+		return max(height, 1080)
+	case height >= 700 || width >= 1260:
+		return max(height, 720)
+	case height >= 460 || width >= 800:
+		return max(height, 480)
+	default:
+		return height
+	}
+}
+
+// ParseVideoQualityHeight extracts the highest explicit resolution height from a quality label, filename, or URL.
+// Returns 0 when no explicit resolution is present (e.g. "HD", "MP4", "HLS").
+func ParseVideoQualityHeight(raw string) int {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0
+	}
+	switch trimmed {
+	case "2160":
+		return 2160
+	case "1440":
+		return 1440
+	case "1080":
+		return 1080
+	case "720":
+		return 720
+	case "576":
+		return 576
+	case "540":
+		return 540
+	case "480":
+		return 480
+	case "476":
+		return 480
+	case "360":
+		return 360
+	case "240":
+		return 240
+	case "144":
+		return 144
+	}
+
+	best := 0
+	for _, m := range reQualityDim.FindAllStringSubmatch(raw, -1) {
+		w, errW := strconv.Atoi(m[1])
+		h, errH := strconv.Atoi(m[2])
+		if errW == nil && errH == nil && w >= 256 && w <= 7680 && h >= 144 && h <= 4320 {
+			best = max(best, EffectiveResolutionHeight(w, h))
+		}
+	}
+	for _, m := range reQualityP.FindAllStringSubmatch(raw, -1) {
+		if p, err := strconv.Atoi(m[1]); err == nil {
+			best = max(best, EffectiveResolutionHeight(0, p))
+		}
+	}
+	if reQuality4K.MatchString(raw) {
+		best = max(best, 2160)
+	}
+	if reQuality2K.MatchString(raw) {
+		best = max(best, 1440)
+	}
+	if reQualityFHD.MatchString(raw) {
+		best = max(best, 1080)
+	}
+	return best
+}
+
+// NormalizeHeightToQualityLabel formats an effective video height into a display label ("1080p", "720p", "480p", ...).
+func NormalizeHeightToQualityLabel(height int) string {
+	switch {
+	case height >= 2100:
+		return "2160p"
+	case height >= 1400:
+		return "1440p"
+	case height >= 1000:
+		return "1080p"
+	case height >= 700:
+		return "720p"
+	case height >= 540:
+		return strconv.Itoa(height) + "p"
+	case height >= 460:
+		return "480p"
+	case height > 0:
+		return strconv.Itoa(height) + "p"
+	default:
+		return ""
+	}
+}
+
 // DetectQualityLabel infers resolution label ("1080p", "720p", "480p", "MP4") from a URL or filename.
 func DetectQualityLabel(raw string) string {
-	switch {
-	case strings.Contains(raw, "2160"):
-		return "2160p"
-	case strings.Contains(raw, "1080"):
-		return "1080p"
-	case strings.Contains(raw, "720"):
-		return "720p"
-	case strings.Contains(raw, "480"):
-		return "480p"
-	default:
-		return "MP4"
+	if h := ParseVideoQualityHeight(raw); h > 0 {
+		return NormalizeHeightToQualityLabel(h)
 	}
+	return "MP4"
 }
 
 type PlayerJSQuality struct {
 	Quality string
 	URL     string
+}
+
+// FilterPlayerJSQualities drops <480p streams, sorts highest resolution first,
+// and drops <720p fallbacks whenever at least one >=720p stream exists.
+func FilterPlayerJSQualities(qualities []PlayerJSQuality) []PlayerJSQuality {
+	filtered := make([]PlayerJSQuality, 0, len(qualities))
+	has720Plus := false
+	for _, q := range qualities {
+		h := ParseVideoQualityHeight(q.Quality)
+		if h == 0 {
+			h = ParseVideoQualityHeight(q.URL)
+		}
+		if h > 0 && h < 460 {
+			continue
+		}
+		if h >= 700 {
+			has720Plus = true
+		}
+		filtered = append(filtered, q)
+	}
+	if has720Plus {
+		onlyHD := make([]PlayerJSQuality, 0, len(filtered))
+		for _, q := range filtered {
+			h := ParseVideoQualityHeight(q.Quality)
+			if h == 0 {
+				h = ParseVideoQualityHeight(q.URL)
+			}
+			if h >= 700 {
+				onlyHD = append(onlyHD, q)
+			}
+		}
+		filtered = onlyHD
+	}
+	sortKey := func(q PlayerJSQuality) int {
+		h := ParseVideoQualityHeight(q.Quality)
+		if h == 0 {
+			h = ParseVideoQualityHeight(q.URL)
+		}
+		if h == 0 {
+			return 650 // unknown height sits after >=720p and before <720p
+		}
+		return h
+	}
+	sort.SliceStable(filtered, func(i, j int) bool {
+		return sortKey(filtered[i]) > sortKey(filtered[j])
+	})
+	return filtered
 }
 
 // ParsePlayerJSQualityUrls extracts `[720p]https://...mp4` quality mappings from PlayerJS config strings.
@@ -424,12 +576,34 @@ func videoProviderPriority(provider string) int {
 	switch provider {
 	case "nyaa_torrserve", "anisubtv", "consumet":
 		return 0
-	case "yummyanime_tv":
+	case "ru_yummyanime", "yummyanime_tv":
 		return 1
 	case "kodik_yummy":
 		return 2
 	default:
 		return 3
+	}
+}
+
+func sourceQualityHeight(src catalog.OnlineVideoSource) int {
+	if h := ParseVideoQualityHeight(src.Quality); h > 0 {
+		return h
+	}
+	return ParseVideoQualityHeight(src.Title)
+}
+
+func sourceQualityBucket(h int) int {
+	switch {
+	case h >= 2100:
+		return 0
+	case h >= 1000:
+		return 1
+	case h >= 700:
+		return 2
+	case h == 0:
+		return 3
+	default:
+		return 4
 	}
 }
 
@@ -486,37 +660,74 @@ func isCrunchyrollVideoSource(src catalog.OnlineVideoSource) bool {
 		reCrunchyroll.MatchString(src.SourceSite)
 }
 
-// DedupeAndSortVideoSources deduplicates by StreamURL, orders original+no-subtitles
-// first (prioritizing Crunchyroll sources within each tier, then anisub.tv / nyaa.si ->
-// yummyanime.tv -> old.yummyani.me -> others), then interleaves each tier by source site.
+// DedupeAndSortVideoSources filters <480p (and drops 480p whenever >=720p is available),
+// deduplicates by StreamURL, orders original+no-subtitles first (prioritizing Crunchyroll
+// sources within each tier, then anisub.tv / nyaa.si -> ru.yummyani.me / yummyanime.tv ->
+// old.yummyani.me -> others), then interleaves each tier by source site.
 func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVideoSource {
-	sort.SliceStable(items, func(i, j int) bool {
-		pi := videoSourcePriority(items[i].Source)
-		pj := videoSourcePriority(items[j].Source)
-		if pi != pj {
-			return pi < pj
-		}
-		ci := isCrunchyrollVideoSource(items[i].Source)
-		cj := isCrunchyrollVideoSource(items[j].Source)
-		if ci != cj {
-			return ci
-		}
-		vi := videoProviderPriority(items[i].Source.Provider)
-		vj := videoProviderPriority(items[j].Source.Provider)
-		if vi != vj {
-			return vi < vj
-		}
-		if items[i].Rank != items[j].Rank {
-			return items[i].Rank < items[j].Rank
-		}
-		return items[i].Source.Score > items[j].Source.Score
-	})
-	ranked := make([]catalog.OnlineVideoSource, 0, len(items))
-	seen := make(map[string]struct{}, len(items))
+	kept := make([]RankedVideoCandidate, 0, len(items))
+	has720Plus := false
 	for _, item := range items {
 		if item.Source.StreamType == "youtube" || item.Source.StreamURL == "" || isRussianDubVideoSource(item.Source) {
 			continue
 		}
+		h := sourceQualityHeight(item.Source)
+		if h > 0 && h < 460 {
+			continue
+		}
+		if h >= 700 {
+			has720Plus = true
+		}
+		kept = append(kept, item)
+	}
+	if has720Plus {
+		onlyHDOrUnknown := make([]RankedVideoCandidate, 0, len(kept))
+		for _, item := range kept {
+			h := sourceQualityHeight(item.Source)
+			if h > 0 && h < 700 {
+				continue
+			}
+			onlyHDOrUnknown = append(onlyHDOrUnknown, item)
+		}
+		kept = onlyHDOrUnknown
+	}
+
+	sort.SliceStable(kept, func(i, j int) bool {
+		pi := videoSourcePriority(kept[i].Source)
+		pj := videoSourcePriority(kept[j].Source)
+		if pi != pj {
+			return pi < pj
+		}
+		hi := sourceQualityHeight(kept[i].Source)
+		hj := sourceQualityHeight(kept[j].Source)
+		sub720i := hi > 0 && hi < 700
+		sub720j := hj > 0 && hj < 700
+		if sub720i != sub720j {
+			return !sub720i
+		}
+		ci := isCrunchyrollVideoSource(kept[i].Source)
+		cj := isCrunchyrollVideoSource(kept[j].Source)
+		if ci != cj {
+			return ci
+		}
+		vi := videoProviderPriority(kept[i].Source.Provider)
+		vj := videoProviderPriority(kept[j].Source.Provider)
+		if vi != vj {
+			return vi < vj
+		}
+		bi := sourceQualityBucket(hi)
+		bj := sourceQualityBucket(hj)
+		if bi != bj {
+			return bi < bj
+		}
+		if kept[i].Rank != kept[j].Rank {
+			return kept[i].Rank < kept[j].Rank
+		}
+		return kept[i].Source.Score > kept[j].Source.Score
+	})
+	ranked := make([]catalog.OnlineVideoSource, 0, len(kept))
+	seen := make(map[string]struct{}, len(kept))
+	for _, item := range kept {
 		if _, ok := seen[item.Source.StreamURL]; ok {
 			continue
 		}

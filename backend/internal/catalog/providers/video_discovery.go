@@ -238,14 +238,14 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 		}
 	}
 
-	// 5. Old YummyAnime (Kodik)
+	// 5. ru.yummyani.me (Aksor 1080p DASH->HLS & Kodik 720p+ HLS)
 	if (isAnime || isMovie) && (titleEn != "" || titleRu != "" || titleRomaji != "") {
 		runs = append(runs, providerRun{
-			name:    "kodik_yummy",
+			name:    "ru_yummyanime",
 			timeout: 9 * time.Second,
 			fn: func(pctx context.Context) []RankedVideoCandidate {
-				list := SearchYummyKodikEpisodes(pctx, v.Client, titleEn, titleRomaji, titleRu, q.MALID, season, episode, isAnime, isMovie)
-				return yummyListToCandidates("kodik_yummy", "old.yummyani.me", list)
+				list := SearchRuYummyAnimeEpisodes(pctx, v.Client, titleEn, titleRomaji, titleRu, q.MALID, season, episode, isAnime, isMovie)
+				return yummyListToCandidates("ru_yummyanime", "ru.yummyani.me", list)
 			},
 		})
 	}
@@ -271,17 +271,21 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 				list := SearchRutubeOriginalSubbedEpisodes(pctx, v.Client, titleRu, titleEn, season, episode, isAnime)
 				out := make([]RankedVideoCandidate, 0, len(list))
 				for _, rt := range list {
+					quality := rt.Quality
+					if quality == "" {
+						quality = "HD"
+					}
 					out = append(out, RankedVideoCandidate{
 						Rank: rt.TierRank,
 						Source: catalog.OnlineVideoSource{
 							ID:              "rutube-" + rt.ID,
-							Title:           fmt.Sprintf("%s · Оригинал JP (HLS) · %s", rt.LabelTag, rt.Title),
+							Title:           fmt.Sprintf("%s · Оригинал JP (%s HLS) · %s", rt.LabelTag, quality, rt.Title),
 							Provider:        "rutube",
 							SourceSite:      "rutube.ru",
 							SourceLabel:     "rutube.ru (Rutube HLS)",
 							StreamURL:       rt.M3U8URL,
 							StreamType:      "hls",
-							Quality:         "HD",
+							Quality:         quality,
 							AudioType:       "original",
 							AudioLabel:      "Оригинал JP",
 							Language:        "jp",
@@ -379,8 +383,20 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 func yummyListToCandidates(providerKey, domainTag string, list []YummyKodikEpisodeResult) []RankedVideoCandidate {
 	out := make([]RankedVideoCandidate, 0, len(list))
 	for _, item := range list {
+		playerTag := item.PlayerTag
+		if playerTag == "" {
+			playerTag = "Kodik"
+		}
+		streamType := item.StreamType
+		if streamType == "" {
+			streamType = "hls"
+		}
+		codec := item.Codec
+		if codec == "" {
+			codec = "HLS"
+		}
 		tag := "RU субтитры"
-		sourceLabel := fmt.Sprintf("%s (Kodik · Оригинал + субт.)", domainTag)
+		sourceLabel := fmt.Sprintf("%s (%s · Оригинал + субт.)", domainTag, playerTag)
 		if item.SubtitleMode == "none" {
 			tag = "Без субтитров (Оригинал)"
 			sourceLabel = fmt.Sprintf("%s (Оригинал, без субт.)", domainTag)
@@ -389,19 +405,19 @@ func yummyListToCandidates(providerKey, domainTag string, list []YummyKodikEpiso
 			Rank: item.TierRank,
 			Source: catalog.OnlineVideoSource{
 				ID:              item.ID,
-				Title:           fmt.Sprintf("%s · Оригинал JP (%s HLS) · %s · %s", tag, item.Quality, domainTag, item.DubLabel),
+				Title:           fmt.Sprintf("%s · Оригинал JP (%s %s) · %s · %s", tag, item.Quality, codec, domainTag, item.DubLabel),
 				Provider:        providerKey,
 				SourceSite:      domainTag,
 				SourceLabel:     sourceLabel,
 				StreamURL:       item.URL,
-				StreamType:      "hls",
+				StreamType:      streamType,
 				Quality:         item.Quality,
 				AudioType:       "original",
 				AudioLabel:      "Оригинал JP",
 				Language:        "jp",
 				SubtitleMode:    item.SubtitleMode,
 				Referer:         "https://" + domainTag + "/",
-				Codec:           "HLS",
+				Codec:           codec,
 				ExactMatch:      true,
 				IsOriginalAudio: true,
 				HasSubtitles:    item.SubtitleMode != "none",

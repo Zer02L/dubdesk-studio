@@ -5,12 +5,20 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 )
 
-// YummyAnimeCatalog queries api.yani.tv for Russian anime catalog search with MAL IDs.
+const (
+	defaultRuYummyCatalogURL = "https://ru.yummyani.me/api"
+	fallbackYaniCatalogURL   = "https://api.yani.tv"
+)
+
+var reAnyCyrillic = regexp.MustCompile(`[а-яёА-ЯЁіІїЇєЄґҐ]`)
+
+// YummyAnimeCatalog queries ru.yummyani.me/api (with api.yani.tv fallback) for Russian anime catalog search with MAL IDs.
 type YummyAnimeCatalog struct {
 	BaseURL string
 	Client  *http.Client
@@ -18,12 +26,20 @@ type YummyAnimeCatalog struct {
 
 func NewYummyAnimeCatalog(baseURL string, client *http.Client) *YummyAnimeCatalog {
 	if baseURL == "" {
-		baseURL = "https://api.yani.tv"
+		baseURL = defaultRuYummyCatalogURL
 	}
 	return &YummyAnimeCatalog{BaseURL: strings.TrimRight(baseURL, "/"), Client: client}
 }
 
 func (y *YummyAnimeCatalog) Name() string { return "yummyanime" }
+
+func (y *YummyAnimeCatalog) getJSONWithFallback(ctx context.Context, path string, dst any) error {
+	err := doGetJSON(ctx, y.Client, y.BaseURL+path, nil, dst)
+	if err != nil && y.BaseURL == defaultRuYummyCatalogURL {
+		return doGetJSON(ctx, y.Client, fallbackYaniCatalogURL+path, nil, dst)
+	}
+	return err
+}
 
 type yaniAnimeItem struct {
 	AnimeID int64  `json:"anime_id"`
@@ -33,16 +49,49 @@ type yaniAnimeItem struct {
 		Shortname string `json:"shortname"`
 	} `json:"type"`
 	Poster struct {
-		Medium string `json:"medium"`
-		Big    string `json:"big"`
+		Fullsize string `json:"fullsize"`
+		Medium   string `json:"medium"`
+		Big      string `json:"big"`
 	} `json:"poster"`
 	Rating struct {
 		Average float64 `json:"average"`
 	} `json:"rating"`
-	Description string `json:"description"`
-	RemoteIDs   struct {
+	Description string   `json:"description"`
+	OtherTitles []string `json:"other_titles"`
+	Episodes    struct {
+		Count int `json:"count"`
+	} `json:"episodes"`
+	RemoteIDs struct {
 		MyAnimeListID int64 `json:"myanimelist_id"`
 	} `json:"remote_ids"`
+}
+
+func extractYaniOtherTitles(otherTitles []string, titleRu, knownTitleEn string) (titleEn, titleRomaji, titleJa string) {
+	titleEn = strings.TrimSpace(knownTitleEn)
+	for _, raw := range otherTitles {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if reJapaneseChars.MatchString(t) {
+			if titleJa == "" {
+				titleJa = t
+			}
+			continue
+		}
+		if reAnyCyrillic.MatchString(t) {
+			continue
+		}
+		if titleEn == "" {
+			titleEn = t
+		} else if titleRomaji == "" && !strings.EqualFold(t, titleEn) {
+			titleRomaji = t
+		}
+	}
+	if titleEn == "" {
+		titleEn = titleRu
+	}
+	return titleEn, titleRomaji, titleJa
 }
 
 func (y *YummyAnimeCatalog) CanSearch(q catalog.SearchQuery) bool {
@@ -59,11 +108,11 @@ func (y *YummyAnimeCatalog) Search(ctx context.Context, q catalog.SearchQuery) (
 	if limit <= 0 || limit > 15 {
 		limit = 10
 	}
-	endpoint := fmt.Sprintf("%s/search?q=%s&limit=%d", y.BaseURL, url.QueryEscape(clean), limit)
+	path := fmt.Sprintf("/search?q=%s&limit=%d", url.QueryEscape(clean), limit)
 	var payload struct {
 		Response []yaniAnimeItem `json:"response"`
 	}
-	if err := doGetJSON(ctx, y.Client, endpoint, nil, &payload); err != nil {
+	if err := y.getJSONWithFallback(ctx, path, &payload); err != nil {
 		return nil, err
 	}
 
@@ -85,6 +134,9 @@ func (y *YummyAnimeCatalog) Search(ctx context.Context, q catalog.SearchQuery) (
 		if poster == "" {
 			poster = catalog.SanitizeHTTPSURL(a.Poster.Medium)
 		}
+		if poster == "" {
+			poster = catalog.SanitizeHTTPSURL(a.Poster.Fullsize)
+		}
 		score := ""
 		var scoreSources []catalog.CatalogScoreSource
 		if a.Rating.Average > 0 {
@@ -92,24 +144,24 @@ func (y *YummyAnimeCatalog) Search(ctx context.Context, q catalog.SearchQuery) (
 			scoreSources = []catalog.CatalogScoreSource{{Source: "yummyanime", Label: "YummyAnime", Score: score}}
 		}
 		known := catalog.KnownMALToIMDb[malID]
-		titleEn := known.TitleEn
-		if titleEn == "" {
-			titleEn = titleRu
-		}
+		titleEn, titleRomaji, titleJa := extractYaniOtherTitles(a.OtherTitles, titleRu, known.TitleEn)
 		itemID := fmt.Sprintf("yummyanime:%d", a.AnimeID)
 		items = append(items, catalog.CatalogItem{
-			ID:           itemID,
-			Provider:     y.Name(),
-			MALID:        malID,
-			IMDbID:       known.IMDbID,
-			TitleEn:      titleEn,
-			TitleRu:      titleRu,
-			Type:         mediaType,
-			Year:         a.Year,
-			Poster:       poster,
-			Score:        score,
-			ScoreSources: scoreSources,
-			Synopsis:     a.Description,
+			ID:            itemID,
+			Provider:      y.Name(),
+			MALID:         malID,
+			IMDbID:        known.IMDbID,
+			TitleEn:       titleEn,
+			TitleRomaji:   titleRomaji,
+			TitleRu:       titleRu,
+			TitleJa:       titleJa,
+			Type:          mediaType,
+			Year:          a.Year,
+			EpisodesCount: a.Episodes.Count,
+			Poster:        poster,
+			Score:         score,
+			ScoreSources:  scoreSources,
+			Synopsis:      a.Description,
 		})
 	}
 	return items, nil
@@ -126,7 +178,7 @@ func (y *YummyAnimeCatalog) Details(ctx context.Context, externalID string) (*ca
 	var payload struct {
 		Response *yaniAnimeItem `json:"response"`
 	}
-	if err := doGetJSON(ctx, y.Client, fmt.Sprintf("%s/anime/%s", y.BaseURL, url.PathEscape(idStr)), nil, &payload); err != nil {
+	if err := y.getJSONWithFallback(ctx, fmt.Sprintf("/anime/%s", url.PathEscape(idStr)), &payload); err != nil {
 		return nil, err
 	}
 	if payload.Response == nil {
@@ -136,13 +188,13 @@ func (y *YummyAnimeCatalog) Details(ctx context.Context, externalID string) (*ca
 	titleRu := strings.TrimSpace(a.Title)
 	malID := a.RemoteIDs.MyAnimeListID
 	known := catalog.KnownMALToIMDb[malID]
-	titleEn := known.TitleEn
-	if titleEn == "" {
-		titleEn = titleRu
-	}
+	titleEn, titleRomaji, titleJa := extractYaniOtherTitles(a.OtherTitles, titleRu, known.TitleEn)
 	poster := catalog.SanitizeHTTPSURL(a.Poster.Big)
 	if poster == "" {
 		poster = catalog.SanitizeHTTPSURL(a.Poster.Medium)
+	}
+	if poster == "" {
+		poster = catalog.SanitizeHTTPSURL(a.Poster.Fullsize)
 	}
 	mediaType := "anime"
 	if strings.Contains(strings.ToLower(a.Type.Shortname), "фильм") {
@@ -156,18 +208,21 @@ func (y *YummyAnimeCatalog) Details(ctx context.Context, externalID string) (*ca
 	}
 	return &catalog.CatalogDetails{
 		Item: catalog.CatalogItem{
-			ID:           externalID,
-			Provider:     y.Name(),
-			MALID:        malID,
-			IMDbID:       known.IMDbID,
-			TitleEn:      titleEn,
-			TitleRu:      titleRu,
-			Type:         mediaType,
-			Year:         a.Year,
-			Poster:       poster,
-			Score:        score,
-			ScoreSources: scoreSources,
-			Synopsis:     a.Description,
+			ID:            externalID,
+			Provider:      y.Name(),
+			MALID:         malID,
+			IMDbID:        known.IMDbID,
+			TitleEn:       titleEn,
+			TitleRomaji:   titleRomaji,
+			TitleRu:       titleRu,
+			TitleJa:       titleJa,
+			Type:          mediaType,
+			Year:          a.Year,
+			EpisodesCount: a.Episodes.Count,
+			Poster:        poster,
+			Score:         score,
+			ScoreSources:  scoreSources,
+			Synopsis:      a.Description,
 		},
 		Characters: []catalog.CatalogCharacter{},
 		Episodes:   []catalog.CatalogEpisode{},

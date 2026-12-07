@@ -861,3 +861,130 @@ describe('Episode-scoped casting', () => {
     expect(formatCharacterRole('Background')).toBe('Эпизодический');
   });
 });
+
+describe('Player episode switching helpers', () => {
+  it('computes adjacent episodes across seasons and respects boundaries', async () => {
+    const { useCatalogStore } = await import('../stores/catalog');
+    const projectStore = useProjectStore();
+    const catalogStore = useCatalogStore();
+
+    projectStore.applySnapshot(
+      makeSnapshot({
+        episode: {
+          id: 'ep-1',
+          project_id: 'proj-test',
+          mal_id: 52991,
+          anilibria_id: 0,
+          anidb_id: 0,
+          imdb_id: '',
+          media_type: 'anime',
+          season: 1,
+          episode_num: 1,
+          episode_title: 'Ep 1',
+          poster_url: '',
+        },
+      })
+    );
+
+    catalogStore.details = {
+      item: makeItem({ episodes_count: 3 }),
+      characters: [],
+      episodes: [
+        { season: 1, number: 1, title: 'Первая' },
+        { season: 1, number: 2, title: 'Вторая' },
+        { season: 2, number: 1, title: 'Новый сезон' },
+      ],
+    };
+
+    expect(catalogStore.getAdjacentEpisode(-1)).toBeNull();
+    expect(catalogStore.getAdjacentEpisode(1)).toEqual({ season: 1, number: 2, title: 'Вторая' });
+
+    projectStore.applySnapshot(
+      makeSnapshot({
+        episode: {
+          id: 'ep-2',
+          project_id: 'proj-test',
+          mal_id: 52991,
+          anilibria_id: 0,
+          anidb_id: 0,
+          imdb_id: '',
+          media_type: 'anime',
+          season: 1,
+          episode_num: 2,
+          episode_title: 'Вторая',
+          poster_url: '',
+        },
+      })
+    );
+    expect(catalogStore.getAdjacentEpisode(-1)).toEqual({ season: 1, number: 1, title: 'Первая' });
+    expect(catalogStore.getAdjacentEpisode(1)).toEqual({ season: 2, number: 1, title: 'Новый сезон' });
+
+    projectStore.applySnapshot(
+      makeSnapshot({
+        episode: {
+          id: 'ep-s2',
+          project_id: 'proj-test',
+          mal_id: 52991,
+          anilibria_id: 0,
+          anidb_id: 0,
+          imdb_id: '',
+          media_type: 'anime',
+          season: 2,
+          episode_num: 1,
+          episode_title: 'Новый сезон',
+          poster_url: '',
+        },
+      })
+    );
+    expect(catalogStore.getAdjacentEpisode(-1)).toEqual({ season: 1, number: 2, title: 'Вторая' });
+    expect(catalogStore.getAdjacentEpisode(1)).toBeNull();
+  });
+
+  it('falls back to snapshot metadata when catalog details are absent and hides for movies', async () => {
+    const { useCatalogStore } = await import('../stores/catalog');
+    const projectStore = useProjectStore();
+    const catalogStore = useCatalogStore();
+
+    catalogStore.details = null;
+    projectStore.applySnapshot(
+      makeSnapshot({
+        episode: {
+          id: 'ep-3',
+          project_id: 'proj-test',
+          mal_id: 52991,
+          anilibria_id: 0,
+          anidb_id: 0,
+          imdb_id: '',
+          media_type: 'anime',
+          season: 1,
+          episode_num: 3,
+          episode_title: 'Ep 3',
+          poster_url: '',
+        },
+      })
+    );
+
+    expect(catalogStore.getAdjacentEpisode(-1)).toEqual({ season: 1, number: 2, title: 'Серия 2' });
+    expect(catalogStore.getAdjacentEpisode(1)).toEqual({ season: 1, number: 4, title: 'Серия 4' });
+
+    projectStore.applySnapshot(
+      makeSnapshot({
+        episode: {
+          id: 'ep-movie',
+          project_id: 'proj-test',
+          mal_id: 52991,
+          anilibria_id: 0,
+          anidb_id: 0,
+          imdb_id: '',
+          media_type: 'movie',
+          season: 0,
+          episode_num: 0,
+          episode_title: 'Movie',
+          poster_url: '',
+        },
+      })
+    );
+    expect(catalogStore.getAdjacentEpisode(-1)).toBeNull();
+    expect(catalogStore.getAdjacentEpisode(1)).toBeNull();
+  });
+});

@@ -3,9 +3,11 @@ import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectSnapshotDTO } from '../api/client';
 import VideoMonitor from '../components/VideoMonitor.vue';
+import { selectPreferredHlsLevel } from '../components/video/useVideoEngines';
 import { useProjectStore } from '../stores/project';
 import { useRoomStore } from '../stores/room';
 import { useTransportStore } from '../stores/transport';
+import { formatVideoSourceSite, isPriorityVideoSource, VIDEO_PROVIDER_SITE_MAP } from '../utils/studioConstants';
 
 function makeSnapshot(): ProjectSnapshotDTO {
   return {
@@ -340,6 +342,133 @@ describe('VideoMonitor playback and room sync regressions', () => {
     expect(ctx.projectStore.durationSec).toBeCloseTo(4.958, 3);
     expect(ctx.mountEl.textContent).toContain('00:04.958');
     expect(ctx.mountEl.textContent).not.toContain('00:10.000');
+
+    ctx.app.unmount();
+  });
+
+  it('applies a pre-mount transport.requestSeek target when video loadedmetadata fires', async () => {
+    const ctx = mountMonitor(false);
+    // Simulate seek requested from another tab (e.g. CastingPanel conflict marker) before VideoMonitor mounted
+    ctx.transport.requestSeek(2.5);
+    expect(ctx.transport.currentTimeSec).toBe(2.5);
+
+    ctx.video.dispatchEvent(new Event('loadedmetadata'));
+    await nextTick();
+
+    expect(ctx.video.currentTime).toBeCloseTo(2.5, 2);
+    expect(ctx.transport.currentTimeSec).toBeCloseTo(2.5, 2);
+
+    ctx.app.unmount();
+  });
+
+  it('selectPreferredHlsLevel picks >=720p highest level and falls back to 480p only for old anime', () => {
+    const hd = selectPreferredHlsLevel([
+      { height: 360, bitrate: 400_000 },
+      { height: 480, bitrate: 800_000 },
+      { height: 720, bitrate: 1_800_000 },
+      { height: 1080, bitrate: 3_400_000 },
+    ]);
+    expect(hd).toEqual({ bestLevel: 3, minBitrate: 1_800_000, qualifyingCount: 2 });
+
+    const oldAnime = selectPreferredHlsLevel([
+      { height: 240, bitrate: 300_000 },
+      { height: 360, bitrate: 500_000 },
+      { height: 480, bitrate: 900_000 },
+    ]);
+    expect(oldAnime).toEqual({ bestLevel: 2, minBitrate: 900_000, qualifyingCount: 1 });
+
+    const cinema = selectPreferredHlsLevel([
+      { width: 640, height: 480, bitrate: 900_000 },
+      { width: 1920, height: 804, bitrate: 3_000_000 },
+    ]);
+    expect(cinema).toEqual({ bestLevel: 1, minBitrate: 3_000_000, qualifyingCount: 1 });
+
+    expect(selectPreferredHlsLevel([{ bitrate: 1_500_000 }])).toEqual({
+      bestLevel: -1,
+      minBitrate: 0,
+      qualifyingCount: 0,
+    });
+  });
+
+  it('maps ru_yummyanime to ru.yummyani.me as a priority video source', () => {
+    expect(VIDEO_PROVIDER_SITE_MAP.ru_yummyanime).toBe('ru.yummyani.me');
+    expect(formatVideoSourceSite('ru_yummyanime')).toBe('ru.yummyani.me');
+    expect(isPriorityVideoSource('ru_yummyanime')).toBe(true);
+    expect(isPriorityVideoSource(undefined, 'ru.yummyani.me')).toBe(true);
+  });
+
+  it('renders episode switcher in MonitorHeaderBar and steps to next/previous episode', async () => {
+    const { useCatalogStore } = await import('../stores/catalog');
+    const ctx = mountMonitor(false);
+    const catalogStore = useCatalogStore();
+
+    const base = makeSnapshot();
+    ctx.projectStore.applySnapshot({
+      ...base,
+      episode: {
+        id: 'ep-1',
+        project_id: 'proj-play',
+        mal_id: 52991,
+        anilibria_id: 0,
+        anidb_id: 0,
+        imdb_id: '',
+        media_type: 'anime',
+        season: 1,
+        episode_num: 1,
+        episode_title: 'Начало',
+        poster_url: '',
+      },
+    });
+    catalogStore.details = {
+      item: {
+        id: 'shikimori:52991',
+        provider: 'shikimori',
+        type: 'anime',
+        title_en: 'Player Test',
+        title_ru: 'Тест плеера',
+        mal_id: 52991,
+        score_sources: [],
+      },
+      characters: [],
+      episodes: [
+        { season: 1, number: 1, title: 'Начало' },
+        { season: 1, number: 2, title: 'Продолжение' },
+      ],
+    };
+    await nextTick();
+
+    const prevBtn = ctx.mountEl.querySelector('button[aria-label="Предыдущая серия"]') as HTMLButtonElement | null;
+    const nextBtn = ctx.mountEl.querySelector('button[aria-label="Следующая серия"]') as HTMLButtonElement | null;
+    expect(prevBtn).not.toBeNull();
+    expect(nextBtn).not.toBeNull();
+    expect(prevBtn?.disabled).toBe(true);
+    expect(nextBtn?.disabled).toBe(false);
+    expect(ctx.mountEl.textContent).toContain('S01E01');
+
+    const stepSpy = vi.spyOn(catalogStore, 'stepEpisode').mockResolvedValue(true);
+    nextBtn?.click();
+    await nextTick();
+    expect(stepSpy).toHaveBeenCalledWith(1);
+
+    // Movie projects hide episode switcher
+    ctx.projectStore.applySnapshot({
+      ...base,
+      episode: {
+        id: 'ep-mov',
+        project_id: 'proj-play',
+        mal_id: 52991,
+        anilibria_id: 0,
+        anidb_id: 0,
+        imdb_id: '',
+        media_type: 'movie',
+        season: 0,
+        episode_num: 0,
+        episode_title: 'Фильм',
+        poster_url: '',
+      },
+    });
+    await nextTick();
+    expect(ctx.mountEl.querySelector('button[aria-label="Следующая серия"]')).toBeNull();
 
     ctx.app.unmount();
   });

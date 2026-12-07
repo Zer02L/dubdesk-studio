@@ -247,25 +247,29 @@ func SearchAnisubTvEpisode(ctx context.Context, client *http.Client, titleEn, ti
 	quality := "720p"
 	kind := "mp4"
 	if rawSpec != "" {
+		parsed := ParsePlayerJSQualityUrls(rawSpec)
 		var qualities []PlayerJSQuality
-		for _, q := range ParsePlayerJSQualityUrls(rawSpec) {
+		for _, q := range parsed {
 			if isAllowedAnisubMediaURL(q.URL) {
 				qualities = append(qualities, q)
 			}
 		}
+		qualities = FilterPlayerJSQualities(qualities)
 		if len(qualities) > 0 {
-			sort.Slice(qualities, func(i, j int) bool {
-				return parseQualityNum(qualities[i].Quality) > parseQualityNum(qualities[j].Quality)
-			})
 			videoURL = qualities[0].URL
 			quality = qualities[0].Quality
-		} else if isAllowedAnisubMediaURL(rawSpec) {
+		} else if len(parsed) == 0 && isAllowedAnisubMediaURL(rawSpec) {
+			h := ParseVideoQualityHeight(rawSpec)
+			if h > 0 && h < 460 {
+				return nil
+			}
 			videoURL = rawSpec
 			if strings.Contains(strings.ToLower(rawSpec), ".m3u8") {
 				kind = "hls"
 			}
-			quality = DetectQualityLabel(rawSpec)
-			if quality == "MP4" {
+			if lbl := NormalizeHeightToQualityLabel(h); lbl != "" {
+				quality = lbl
+			} else {
 				quality = "HD"
 			}
 		}
@@ -314,10 +318,4 @@ func SearchAnisubTvEpisode(ctx context.Context, client *http.Client, titleEn, ti
 		Quality:      quality,
 		Subtitles:    subs,
 	}
-}
-
-func parseQualityNum(q string) int {
-	digits := strings.TrimRight(strings.TrimSpace(q), "pP")
-	n, _ := strconv.Atoi(digits)
-	return n
 }

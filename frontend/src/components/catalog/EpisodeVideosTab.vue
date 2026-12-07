@@ -83,7 +83,7 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
 
     <div v-if="loading" class="flex items-center justify-center gap-2 py-10 text-ink-muted">
       <Loader2 class="h-4 w-4 animate-spin text-amber" />
-      <span>Поиск на nyaa.si, anisub.tv, yummyanime.tv, old.yummyani.me (оригинал без субтитров)...</span>
+      <span>Поиск на nyaa.si, anisub.tv, ru.yummyani.me, yummyanime.tv, jutsu.tv (оригинал ≥720p)...</span>
     </div>
     <div v-else-if="videos.length === 0" class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted">
       Потоки для {{ selectionTag }} по выбранным фильтрам не найдены.

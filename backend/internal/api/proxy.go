@@ -37,6 +37,17 @@ var allowedImageHosts = []string{
 	"episodes.metahub.space",
 	"yani.tv",
 	"yummyanime.tv",
+	"commons.wikimedia.org",
+	"upload.wikimedia.org",
+	"media.kitsu.app",
+	"media.kitsu.io",
+	"kitsu.io",
+	"image.tmdb.org",
+	"m.media-amazon.com",
+	"static.wikia.nocookie.net",
+	"cdn.donmai.us",
+	"danbooru.donmai.us",
+	"safebooru.org",
 }
 
 var allowedMediaHosts = []string{
@@ -62,6 +73,7 @@ var allowedMediaHosts = []string{
 	"watchflix.tech",
 	"anisub.tv",
 	"rtbcdn.ru",
+	"jutsu.tv",
 }
 
 func (s *Server) registerProxyRoutes() {

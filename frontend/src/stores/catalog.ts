@@ -4,6 +4,7 @@ import {
   apiClient,
   normalizeCatalogDetails,
   normalizeCharacterSearchResponse,
+  type CharacterSearchResult,
   normalizeSearchResponse,
   normalizeVideosResponse,
   type CatalogDetails,
@@ -22,11 +23,114 @@ export interface OpenInStudioOptions {
   episodeNum?: number;
   existingDetails?: CatalogDetails | null;
   preferredVideo?: OnlineVideoSource | null;
-  directHlsUrl?: string;
   knownSources?: OnlineVideoSource[];
   originalOnly?: boolean;
   skipContentSync?: boolean;
   replaceCharacters?: boolean;
+}
+
+/**
+ * Backend sources that already resolved the requested S/E (AniDB appearance
+ * list, TVmaze episode guest cast). Their casts must not be narrowed further by
+ * cue text — guest characters may not have spoken lines yet.
+ */
+export const EPISODE_CAST_SOURCES = new Set(['anime-cast-episode', 'imdb-cast-episode']);
+
+export function normalizeCharacterKey(value?: string | null): string {
+  return (value || '')
+    .toLocaleLowerCase('ru')
+    .replace(/ё/g, 'е')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function mergeCharacterAliases(a: string[] = [], b: string[] = []): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const alias of [...a, ...b]) {
+    const key = normalizeCharacterKey(alias);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(alias);
+  }
+  return out;
+}
+
+/**
+ * Collapses name/alias duplicates across providers, keeps the illustrated
+ * variant and its aliases, then puts characters with avatars first (Main roles
+ * next). Provider relevance is preserved for candidates of equal quality.
+ */
+export function dedupeAndRankCharacters<
+  T extends { name: string; native_name?: string; aliases?: string[]; avatar?: string; role?: string }
+>(chars: T[]): T[] {
+  const seen = new Map<string, number>();
+  const out: T[] = [];
+  for (const ch of chars) {
+    const keys = [ch.name, ch.native_name, ...(ch.aliases || [])].map(normalizeCharacterKey).filter(Boolean);
+    let target: number | undefined;
+    for (const key of keys) {
+      const idx = seen.get(key);
+      if (idx !== undefined) {
+        target = idx;
+        break;
+      }
+    }
+    if (target === undefined) {
+      target = out.length;
+      out.push({ ...ch, aliases: mergeCharacterAliases(ch.aliases) });
+    } else {
+      const prev = out[target];
+      const aliases = mergeCharacterAliases(prev.aliases, ch.aliases);
+      const illustrated = !prev.avatar && !!ch.avatar;
+      const mainRole = prev.role !== 'Main' && ch.role === 'Main';
+      out[target] = {
+        ...(illustrated ? ch : prev),
+        name: prev.name,
+        role: mainRole ? 'Main' : prev.role || ch.role,
+        avatar: prev.avatar || ch.avatar,
+        aliases,
+      };
+    }
+    const merged = out[target];
+    for (const key of [merged.name, merged.native_name, ...(merged.aliases || [])].map(normalizeCharacterKey).filter(Boolean)) {
+      seen.set(key, target);
+    }
+  }
+  return out.sort((a, b) => {
+    const byAvatar = Number(!!b.avatar) - Number(!!a.avatar);
+    if (byAvatar) return byAvatar;
+    return Number(b.role === 'Main') - Number(a.role === 'Main');
+  });
+}
+
+/**
+ * Fallback for whole-title casts: keep only characters whose name or alias is
+ * mentioned in the current episode's cues.
+ */
+export function filterCharactersByEpisodeCues(
+  chars: CharacterSearchResult[],
+  cues: Array<{ text?: string; secondary_text?: string }>
+): CharacterSearchResult[] {
+  if (cues.length === 0) return chars;
+  const haystack = cues
+    .map((cue) => `${cue.text || ''} ${cue.secondary_text || ''}`)
+    .join(' ')
+    .toLocaleLowerCase('ru');
+  if (!haystack.trim()) return chars;
+  return chars.filter((ch) => {
+    const names = [ch.name, ch.native_name, ...(ch.aliases || [])].filter(
+      (name): name is string => Boolean(name && name.trim())
+    );
+    return names.some((name) => {
+      const value = name.trim().toLocaleLowerCase('ru');
+      if (value.length >= 3 && haystack.includes(value)) return true;
+      return value
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((token) => token.length >= 5)
+        .some((token) => haystack.includes(token));
+    });
+  });
 }
 
 export interface EpisodePrepState {
@@ -46,7 +150,7 @@ export const useCatalogStore = defineStore('catalog', () => {
   const toastStore = useToastStore();
   const transport = useTransportStore();
 
-  const query = ref('Cowboy Bebop');
+  const query = ref('');
   const mediaType = ref<'all' | 'anime' | 'series' | 'movie'>('all');
   const searching = ref(false);
   const hasSearched = ref(false);
@@ -61,6 +165,8 @@ export const useCatalogStore = defineStore('catalog', () => {
 
   let loadSeq = 0;
   let inspectSeq = 0;
+  let searchSeq = 0;
+  const searchCache = new Map<string, { items: CatalogItem[]; statuses: ProviderStatus[]; expiresAt: number }>();
 
   function isCleanOriginalVideo(src?: OnlineVideoSource | null): boolean {
     if (!src || !src.is_original_audio) return false;
@@ -135,32 +241,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     if (error || !data) {
       return [];
     }
-    return normalizeVideosResponse(data).sources;
-  }
-
-  function makeAniLibriaFallbackSource(
-    target: CatalogItem,
-    hlsUrl: string,
-    epNum: number,
-    durationSec?: number
-  ): OnlineVideoSource {
-    return {
-      id: `anilibria-direct-${target.anilibria_id || target.id}-e${epNum}`,
-      provider: 'anilibria',
-      source_site: 'anilibria.top',
-      source_label: 'anilibria.top (AniLibria RU)',
-      title: `${target.title_ru || target.title_en} · E${String(epNum).padStart(2, '0')}`,
-      stream_url: hlsUrl,
-      stream_type: 'hls',
-      quality: 'HLS',
-      proxy_required: false,
-      has_russian_dub: true,
-      has_subtitles: false,
-      is_original_audio: false,
-      score: 120,
-      duration_sec: durationSec || 0,
-      tracks: [],
-    };
+    return normalizeVideosResponse(data).sources.filter((s) => !s.has_russian_dub);
   }
 
   function buildVideoLabel(src: OnlineVideoSource, epTag: string): string {
@@ -169,17 +250,30 @@ export const useCatalogStore = defineStore('catalog', () => {
   }
 
   async function runSearch(): Promise<void> {
+    const q = query.value.trim();
+    const t = mediaType.value;
+    const cacheKey = `${q.toLowerCase()}|${q === '' && t === 'all' ? 'anime' : t}`;
+    const cached = searchCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      items.value = cached.items;
+      statuses.value = cached.statuses;
+      hasSearched.value = true;
+      return;
+    }
+
+    const token = ++searchSeq;
     searching.value = true;
     try {
       const { data, error } = await apiClient.GET('/api/catalog/search', {
         params: {
           query: {
-            q: query.value.trim(),
-            type: mediaType.value,
+            q,
+            type: t,
             limit: 16,
           },
         },
       });
+      if (token !== searchSeq) return;
       if (error || !data) {
         toastStore.error('Не удалось выполнить поиск по каталогу');
         return;
@@ -188,8 +282,18 @@ export const useCatalogStore = defineStore('catalog', () => {
       items.value = norm.items;
       statuses.value = norm.statuses;
       hasSearched.value = true;
+      if (norm.items.length > 0) {
+        if (searchCache.size >= 32) searchCache.clear();
+        searchCache.set(cacheKey, {
+          items: norm.items,
+          statuses: norm.statuses,
+          expiresAt: Date.now() + 5 * 60_000,
+        });
+      }
     } finally {
-      searching.value = false;
+      if (token === searchSeq) {
+        searching.value = false;
+      }
     }
   }
 
@@ -200,6 +304,17 @@ export const useCatalogStore = defineStore('catalog', () => {
     try {
       const det = await fetchDetailsFor(item);
       if (token !== inspectSeq) return;
+      if (item.score_sources && item.score_sources.length > 0) {
+        const merged = [...(det.item.score_sources || [])];
+        const seen = new Set(merged.map((s) => s.source.toLowerCase()));
+        for (const s of item.score_sources) {
+          if (!seen.has(s.source.toLowerCase())) {
+            seen.add(s.source.toLowerCase());
+            merged.push(s);
+          }
+        }
+        det.item.score_sources = merged;
+      }
       details.value = det;
     } finally {
       if (token === inspectSeq) {
@@ -254,21 +369,6 @@ export const useCatalogStore = defineStore('catalog', () => {
         toastStore.success(`Видео загружено в плеер (${site || v.source_label})`);
         return;
       }
-    } else if (opts?.directHlsUrl) {
-      const fb = makeAniLibriaFallbackSource(item, opts.directHlsUrl, epNum || 1);
-      projectStore.setCatalogVideoSources([fb], 0);
-      void projectStore.persistOnlineVideoSource(
-        opts.directHlsUrl,
-        'hls',
-        `anilibria.top · ${epTag}`,
-        false,
-        undefined,
-        'anilibria.top'
-      );
-      videoAttached = true;
-      activeSrc = fb;
-      projectStore.catalogLoading = false;
-      projectStore.catalogLoadingStatus = '';
     } else {
       projectStore.setOnlineVideoSource('', '', '', false, '');
       projectStore.setCatalogVideoSources([]);
@@ -352,11 +452,7 @@ export const useCatalogStore = defineStore('catalog', () => {
           ) || resolvedDetails.episodes.find((e) => e.number === resolvedEpNum);
       const resolvedTitle = resolvedItem.title_ru || resolvedItem.title_en;
 
-      const aniLibriaFallback = epObj?.hls_url
-        ? makeAniLibriaFallbackSource(resolvedItem, epObj.hls_url, resolvedEpNum || 1, epObj.duration_sec)
-        : null;
-
-      if (!opts?.preferredVideo && !opts?.directHlsUrl) {
+      if (!opts?.preferredVideo) {
         await initialVideosPromise;
         if (token !== loadSeq) return;
 
@@ -376,10 +472,7 @@ export const useCatalogStore = defineStore('catalog', () => {
             if (upgraded.length > 0 && isCleanOriginalVideo(upgraded[0])) {
               const best = upgraded[0];
               const site = formatVideoSourceSite(best.provider, best.source_site, best.stream_url);
-              const mergedList = aniLibriaFallback && !upgraded.some((s) => s.stream_url === aniLibriaFallback.stream_url)
-                ? [...upgraded, aniLibriaFallback]
-                : upgraded;
-              projectStore.setCatalogVideoSources(mergedList, 0);
+              projectStore.setCatalogVideoSources(upgraded, 0);
               void projectStore.persistOnlineVideoSource(
                 best.stream_url,
                 best.stream_type === 'hls' ? 'hls' : 'mp4',
@@ -391,15 +484,6 @@ export const useCatalogStore = defineStore('catalog', () => {
               activeSrc = best;
             }
           }
-          if (
-            aniLibriaFallback &&
-            !projectStore.catalogVideoSources.some((s) => s.stream_url === aniLibriaFallback.stream_url)
-          ) {
-            projectStore.setCatalogVideoSources(
-              [...projectStore.catalogVideoSources, aniLibriaFallback],
-              projectStore.catalogVideoCursor
-            );
-          }
         } else {
           projectStore.catalogLoadingStatus = `Подбор потока для «${resolvedTitle}» (${resolvedEpTag})...`;
           let candidates: OnlineVideoSource[] = [];
@@ -407,20 +491,6 @@ export const useCatalogStore = defineStore('catalog', () => {
           if (detailsEnriched) {
             candidates = await fetchVideosFor(resolvedItem, resolvedSeason, resolvedEpNum, originalOnly);
             if (token !== loadSeq) return;
-          }
-
-          if (candidates.length === 0 && aniLibriaFallback) {
-            candidates = [aniLibriaFallback];
-          } else if (candidates.length === 0 && originalOnly) {
-            candidates = await fetchVideosFor(resolvedItem, resolvedSeason, resolvedEpNum, false);
-            if (token !== loadSeq) return;
-          }
-
-          if (
-            aniLibriaFallback &&
-            !candidates.some((s) => s.stream_url === aniLibriaFallback.stream_url)
-          ) {
-            candidates = [...candidates, aniLibriaFallback];
           }
 
           projectStore.setCatalogVideoSources(candidates, 0);
@@ -556,6 +626,7 @@ export const useCatalogStore = defineStore('catalog', () => {
           }
         }
 
+        charsToImport = dedupeAndRankCharacters(charsToImport);
         if (charsToImport.length > 0) {
           const baseLen = shouldReplaceChars ? 0 : (projectStore.snapshot?.characters.length || 0);
           try {
@@ -612,6 +683,166 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
   }
 
+  const attemptedAvatarEnrich = new Set<string>();
+  let avatarEnrichRunning = false;
+
+  function charTokens(raw: string): string[] {
+    return raw
+      .toLocaleLowerCase('ru')
+      .replace(/ё/g, 'е')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+  }
+
+  function findIllustratedAvatarMatch(
+    target: { name: string; aliases?: string[] },
+    pool: CharacterSearchResult[]
+  ): CharacterSearchResult | null {
+    const targetNames = [target.name, ...(target.aliases || [])].filter((s) => s.trim().length > 0);
+    const targetKeys = new Set(targetNames.map((n) => normalizeCharacterKey(n)).filter(Boolean));
+    const targetSorted = new Set(
+      targetNames.map((n) => charTokens(n).sort().join('|')).filter((k) => k.includes('|'))
+    );
+    const targetTokenSet = new Set(targetNames.flatMap((n) => charTokens(n)));
+
+    let best: CharacterSearchResult | null = null;
+    let bestScore = 0;
+
+    for (const cand of pool) {
+      if (!cand.avatar) continue;
+      const candNames = [cand.name, cand.native_name || '', ...(cand.aliases || [])].filter(
+        (s) => s.trim().length > 0
+      );
+      for (const cn of candNames) {
+        if (targetKeys.has(normalizeCharacterKey(cn))) return cand;
+        const sorted = charTokens(cn).sort().join('|');
+        if (sorted.includes('|') && targetSorted.has(sorted)) return cand;
+      }
+      const candTokens = new Set(candNames.flatMap((n) => charTokens(n)));
+      let overlap = 0;
+      let hasLongToken = false;
+      for (const tok of targetTokenSet) {
+        if (candTokens.has(tok)) {
+          overlap++;
+          if (tok.length >= 4) hasLongToken = true;
+        }
+      }
+      const score = overlap >= 2 || (overlap === 1 && hasLongToken) ? overlap : 0;
+      if (score > bestScore) {
+        bestScore = score;
+        best = cand;
+      }
+    }
+    return best;
+  }
+
+  async function enrichMissingCharacterAvatars(): Promise<number> {
+    if (avatarEnrichRunning) return 0;
+    const snap = projectStore.snapshot;
+    if (!snap) return 0;
+    const ep = snap.episode;
+    const title = snap.project.title_en || snap.project.title_ru || '';
+    if (!ep?.mal_id && !ep?.anidb_id && !ep?.imdb_id && !title) {
+      return 0;
+    }
+
+    const epCharIds = new Set(snap.cues.map((c) => c.character_id).filter(Boolean));
+    const missing = snap.characters.filter(
+      (ch) =>
+        !ch.avatar_url &&
+        (epCharIds.size === 0 || epCharIds.has(ch.id)) &&
+        !attemptedAvatarEnrich.has(`${snap.project.id}:${ch.id}`)
+    );
+    if (missing.length === 0) return 0;
+
+    for (const ch of missing) {
+      attemptedAvatarEnrich.add(`${snap.project.id}:${ch.id}`);
+    }
+
+    avatarEnrichRunning = true;
+    try {
+      const updates: Array<{ id: string; avatar: string }> = [];
+      let castPool: CharacterSearchResult[] = [];
+      try {
+        const { data } = await apiClient.GET('/api/catalog/characters/search', {
+          params: {
+            query: {
+              mal_id: ep?.mal_id || undefined,
+              anidb_id: ep?.anidb_id || undefined,
+              imdb_id: ep?.imdb_id || undefined,
+              season: ep?.season || undefined,
+              episode: ep?.episode_num || undefined,
+              type: ep?.media_type || undefined,
+              title: title || undefined,
+            },
+          },
+        });
+        if (data) {
+          castPool = normalizeCharacterSearchResponse(data).characters;
+        }
+      } catch {
+        // Continue to per-character name lookup if cast fetch fails
+      }
+
+      const stillMissing: typeof missing = [];
+      for (const ch of missing) {
+        const match = findIllustratedAvatarMatch(ch, castPool);
+        if (match?.avatar) {
+          updates.push({ id: ch.id, avatar: match.avatar });
+        } else {
+          stillMissing.push(ch);
+        }
+      }
+
+      const toQuery = stillMissing.slice(0, 6);
+      for (let i = 0; i < toQuery.length; i += 2) {
+        const batch = toQuery.slice(i, i + 2);
+        await Promise.all(
+          batch.map(async (ch) => {
+            const q = ch.name.replace(/[()[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+            if (q.length < 2) return;
+            try {
+              const { data } = await apiClient.GET('/api/catalog/characters/search', {
+                params: {
+                  query: {
+                    q,
+                    mal_id: ep?.mal_id || undefined,
+                    anidb_id: ep?.anidb_id || undefined,
+                    type: ep?.media_type || undefined,
+                  },
+                },
+              });
+              if (!data) return;
+              const results = normalizeCharacterSearchResponse(data).characters;
+              const match = findIllustratedAvatarMatch(ch, results);
+              if (match?.avatar) {
+                updates.push({ id: ch.id, avatar: match.avatar });
+              }
+            } catch {
+              // Non-fatal
+            }
+          })
+        );
+      }
+
+      if (updates.length === 0) return 0;
+      await Promise.all(
+        updates.map((u) =>
+          apiClient.PATCH('/api/characters/{charId}', {
+            params: { path: { charId: u.id } },
+            body: { avatar_url: u.avatar },
+          })
+        )
+      );
+      await projectStore.refreshProjectSnapshot();
+      return updates.length;
+    } finally {
+      avatarEnrichRunning = false;
+    }
+  }
+
   async function pullCharactersForCurrentProject(): Promise<number> {
     const snap = projectStore.snapshot;
     if (!snap) return 0;
@@ -639,12 +870,21 @@ export const useCatalogStore = defineStore('catalog', () => {
         throw new Error('Не удалось загрузить персонажей из каталога');
       }
       const norm = normalizeCharacterSearchResponse(data);
-      if (norm.characters.length === 0) {
+      // AniDB appearance lists and TVmaze guest casts are authoritative for the
+      // requested episode; other sources are whole-title casts and are narrowed
+      // by matching character names against this episode's cues.
+      const candidates = dedupeAndRankCharacters(
+        EPISODE_CAST_SOURCES.has(norm.source || '')
+          ? norm.characters
+          : filterCharactersByEpisodeCues(norm.characters, projectStore.snapshot?.cues || [])
+      );
+      if (candidates.length === 0) {
+        toastStore.info('По репликам текущей серии персонажи не найдены');
         return 0;
       }
       const beforeCount = projectStore.snapshot?.characters.length || 0;
       const updated = await projectStore.batchCreateCharacters(
-        norm.characters.map((ch, idx) => ({
+        candidates.map((ch, idx) => ({
           name: ch.name,
           role: ch.role || 'Supporting',
           gender: ch.gender || '',
@@ -658,6 +898,7 @@ export const useCatalogStore = defineStore('catalog', () => {
       if (episodePrep.value) {
         episodePrep.value.charactersCount = updated.length;
       }
+      await enrichMissingCharacterAvatars();
       return Math.max(0, updated.length - beforeCount);
     } finally {
       charactersLoading.value = false;
@@ -680,5 +921,6 @@ export const useCatalogStore = defineStore('catalog', () => {
     inspectItem,
     openItemInStudio,
     pullCharactersForCurrentProject,
+    enrichMissingCharacterAvatars,
   };
 });

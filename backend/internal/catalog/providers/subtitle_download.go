@@ -1,9 +1,12 @@
 package providers
 
 import (
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +31,9 @@ var allowedSubtitleHosts = []string{
 	"smotret-anime.com",
 	"www.subtitlecat.com",
 	"subtitlecat.com",
+	"api.subdl.com",
+	"dl.subdl.com",
+	"subdl.com",
 	"raw.githubusercontent.com",
 	"archive.org",
 	"anisub.watchflix.tech",
@@ -41,6 +47,7 @@ var (
 	reAssDialogueLine = regexp.MustCompile(`(?im)^dialogue\s*:`)
 	reAssNamedSpeaker = regexp.MustCompile(`(?im)^dialogue\s*:[^,\n]*,[^,\n]*,[^,\n]*,[^,\n]*,([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 _.-]{1,24}),`)
 	reMicroDVDBracket = regexp.MustCompile(`\{\d+\}\{\d+\}`)
+	reSubtitleAdLine  = regexp.MustCompile(`(?i)(?:sync(?:ed)?\s+and\s+corrections?|corrected\s+by|subtitles?\s+by|www\.|https?://|opensubtitles|yifysubtitles|subdl\.com|subscene\.com)`)
 )
 
 // IsAllowedSubtitleHost validates HTTPS hosts allowed for online subtitle downloading.
@@ -127,6 +134,14 @@ func DownloadOnlineSubtitle(ctx context.Context, client *http.Client, rawURL str
 		}
 		raw = unzipped
 	}
+	// Many subtitle providers (SubDL, YIFY) serve a ZIP archive instead of a plain file.
+	if len(raw) > 4 && raw[0] == 'P' && raw[1] == 'K' && raw[2] == 0x03 && raw[3] == 0x04 {
+		unzipped, zerr := extractFirstSubtitleFromZip(raw)
+		if zerr != nil {
+			return nil, zerr
+		}
+		raw = unzipped
+	}
 
 	decoded, _, derr := subtitles.DecodeBytes(raw, "auto")
 	if derr != nil {
@@ -149,6 +164,44 @@ func LooksLikeValidSubtitleText(text string) bool {
 		return false
 	}
 	return reArrowTimingLine.MatchString(text) || reAssDialogueLine.MatchString(text) || reMicroDVDBracket.MatchString(text)
+}
+
+// extractFirstSubtitleFromZip picks the first plausible subtitle file from a
+// ZIP archive, ignoring macOS metadata and readme files.
+func extractFirstSubtitleFromZip(raw []byte) ([]byte, error) {
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return nil, fmt.Errorf("subtitle zip open: %w", err)
+	}
+	for _, f := range zr.File {
+		name := strings.ToLower(f.Name)
+		if strings.HasPrefix(name, "__macosx/") || !reSubtitleFileExt.MatchString(name) {
+			continue
+		}
+		rc, oerr := f.Open()
+		if oerr != nil {
+			continue
+		}
+		out, rerr := io.ReadAll(io.LimitReader(rc, 5<<20))
+		_ = rc.Close()
+		if rerr == nil && len(out) >= 10 {
+			return out, nil
+		}
+	}
+	return nil, errors.New("subtitle zip contains no readable SRT/ASS/VTT file")
+}
+
+// SubtitleContentHash identifies identical subtitle payloads coming from
+// different aggregators so auto-import does not import the same cues twice.
+func SubtitleContentHash(raw []byte) string {
+	sum := sha256.Sum256(bytes.TrimSpace(raw))
+	return hex.EncodeToString(sum[:8])
+}
+
+// SubtitleCandidateScore delegates to the shared catalog ranking so the list
+// endpoint and best-subtitle import use identical quality signals.
+func SubtitleCandidateScore(tr catalog.SubtitleTrack) float64 {
+	return catalog.SubtitleCandidateScore(tr)
 }
 
 func scoreDownloadedSubtitleQuality(text, expectedLang string) float64 {
@@ -177,13 +230,20 @@ func scoreDownloadedSubtitleQuality(text, expectedLang string) float64 {
 	if cueCount >= 35 {
 		score += 25
 	}
+	if cueCount >= 90 {
+		score += 8
+	}
 	if assLines >= 20 {
 		score += 18
 	}
 	if reAssNamedSpeaker.MatchString(text) {
 		score += 16
 	}
-	return score
+	// Credit reliable structure but penalize ad/sync banners from subtitle farms.
+	if ads := len(reSubtitleAdLine.FindAllString(text, -1)); ads > 0 {
+		score -= min(24, float64(ads)*2)
+	}
+	return min(100, max(0, score))
 }
 
 func normalizeSubtitleLangInfo(raw string) (code, label string, priority int) {
@@ -210,3 +270,9 @@ type rankedSubTrack struct {
 	priority     int
 	qualityScore int
 }
+
+// Track exposes the DTO for external tests and service callers.
+func (r rankedSubTrack) Track() catalog.SubtitleTrack { return r.track }
+
+// QualityScore exposes the pre-download ranking signal.
+func (r rankedSubTrack) QualityScore() int { return r.qualityScore }

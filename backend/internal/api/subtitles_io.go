@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/casting"
@@ -146,6 +147,124 @@ func (s *Server) importSecondarySubtitles(ctx context.Context, projectID string,
 	})
 }
 
+type charNameMatcher struct {
+	byKey                map[string]*sqlc.Character
+	firstNameCand        map[string]*sqlc.Character
+	firstNameAmbiguous   map[string]bool
+	uniqueTokenCand      map[string]*sqlc.Character
+	uniqueTokenAmbiguous map[string]bool
+}
+
+func newCharNameMatcher(capacity int) *charNameMatcher {
+	return &charNameMatcher{
+		byKey:                make(map[string]*sqlc.Character, capacity*6),
+		firstNameCand:        make(map[string]*sqlc.Character),
+		firstNameAmbiguous:   make(map[string]bool),
+		uniqueTokenCand:      make(map[string]*sqlc.Character),
+		uniqueTokenAmbiguous: make(map[string]bool),
+	}
+}
+
+func sortedCharTokenKey(raw string) string {
+	fields := strings.Fields(catalog.NormalizeTitle(raw))
+	if len(fields) < 2 {
+		return ""
+	}
+	sort.Strings(fields)
+	return strings.Join(fields, "|")
+}
+
+func (m *charNameMatcher) register(ch *sqlc.Character, aliases []string) {
+	names := append([]string{ch.Name}, aliases...)
+	for _, raw := range names {
+		lower := strings.ToLower(strings.TrimSpace(raw))
+		if lower == "" {
+			continue
+		}
+		m.byKey[lower] = ch
+		if norm := catalog.NormalizeCharNameKey(raw); norm != "" {
+			m.byKey[norm] = ch
+		}
+		if tokKey := sortedCharTokenKey(raw); tokKey != "" {
+			m.byKey[tokKey] = ch
+		}
+		fields := strings.Fields(lower)
+		if len(fields) > 0 && len([]rune(fields[0])) >= 3 {
+			tok := fields[0]
+			if prev, ok := m.firstNameCand[tok]; ok && prev.ID != ch.ID {
+				m.firstNameAmbiguous[tok] = true
+			} else if !m.firstNameAmbiguous[tok] {
+				m.firstNameCand[tok] = ch
+			}
+		}
+		for _, tok := range strings.Fields(catalog.NormalizeTitle(raw)) {
+			if len([]rune(tok)) < 3 {
+				continue
+			}
+			if prev, ok := m.uniqueTokenCand[tok]; ok && prev.ID != ch.ID {
+				m.uniqueTokenAmbiguous[tok] = true
+			} else if !m.uniqueTokenAmbiguous[tok] {
+				m.uniqueTokenCand[tok] = ch
+			}
+		}
+	}
+}
+
+func (m *charNameMatcher) find(name string, aliases ...string) *sqlc.Character {
+	candidates := append([]string{name}, aliases...)
+	for _, raw := range candidates {
+		lower := strings.ToLower(strings.TrimSpace(raw))
+		if lower == "" {
+			continue
+		}
+		if ch, ok := m.byKey[lower]; ok {
+			return ch
+		}
+		if norm := catalog.NormalizeCharNameKey(raw); norm != "" {
+			if ch, ok := m.byKey[norm]; ok {
+				return ch
+			}
+		}
+		if tokKey := sortedCharTokenKey(raw); tokKey != "" {
+			if ch, ok := m.byKey[tokKey]; ok {
+				return ch
+			}
+		}
+	}
+	for _, raw := range candidates {
+		lower := strings.ToLower(strings.TrimSpace(raw))
+		if lower == "" {
+			continue
+		}
+		if !m.firstNameAmbiguous[lower] {
+			if ch, ok := m.firstNameCand[lower]; ok {
+				return ch
+			}
+		}
+	}
+	for _, raw := range candidates {
+		var matched *sqlc.Character
+		conflict := false
+		for _, tok := range strings.Fields(catalog.NormalizeTitle(raw)) {
+			if len([]rune(tok)) < 3 || m.uniqueTokenAmbiguous[tok] {
+				continue
+			}
+			if cand, exists := m.uniqueTokenCand[tok]; exists {
+				if matched == nil {
+					matched = cand
+				} else if matched.ID != cand.ID {
+					conflict = true
+					break
+				}
+			}
+		}
+		if matched != nil && !conflict {
+			return matched
+		}
+	}
+	return nil
+}
+
 func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, parsed subtitles.ParseResult) error {
 	existingChars, err := s.deps.DB.ReadQ.ListCharactersByProject(ctx, proj.ID)
 	if err != nil {
@@ -156,35 +275,12 @@ func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, 
 		if err := q.DeleteCuesByProject(ctx, proj.ID); err != nil {
 			return err
 		}
-		charByKey := make(map[string]sqlc.Character, len(existingChars)*4)
-		firstNameCand := make(map[string]sqlc.Character)
-		firstNameAmbiguous := make(map[string]bool)
-		registerCharKeys := func(ch sqlc.Character, aliases []string) {
-			names := append([]string{ch.Name}, aliases...)
-			for _, raw := range names {
-				lower := strings.ToLower(strings.TrimSpace(raw))
-				if lower == "" {
-					continue
-				}
-				charByKey[lower] = ch
-				if norm := catalog.NormalizeCharNameKey(raw); norm != "" {
-					charByKey[norm] = ch
-				}
-				fields := strings.Fields(lower)
-				if len(fields) > 0 && len([]rune(fields[0])) >= 3 {
-					tok := fields[0]
-					if prev, ok := firstNameCand[tok]; ok && prev.ID != ch.ID {
-						firstNameAmbiguous[tok] = true
-					} else if !firstNameAmbiguous[tok] {
-						firstNameCand[tok] = ch
-					}
-				}
-			}
-		}
+		matcher := newCharNameMatcher(len(existingChars))
 
 		var mainPool []sqlc.Character
-		for _, ch := range existingChars {
-			registerCharKeys(ch, decodeAliasesJSON(ch.AliasesJson))
+		for i := range existingChars {
+			ch := existingChars[i]
+			matcher.register(&existingChars[i], decodeAliasesJSON(ch.AliasesJson))
 			mainPool = append(mainPool, ch)
 		}
 
@@ -206,7 +302,7 @@ func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, 
 				if err != nil {
 					return err
 				}
-				registerCharKeys(ch, nil)
+				matcher.register(&ch, nil)
 				mainPool = append(mainPool, ch)
 			}
 		}
@@ -217,21 +313,13 @@ func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, 
 		for i, c := range parsed.Cues {
 			var charID string
 			if c.Speaker != "" {
-				key := strings.ToLower(strings.TrimSpace(c.Speaker))
-				normKey := catalog.NormalizeCharNameKey(c.Speaker)
-				ch, ok := charByKey[key]
-				if !ok && normKey != "" {
-					ch, ok = charByKey[normKey]
-				}
-				if !ok && !firstNameAmbiguous[key] {
-					ch, ok = firstNameCand[key]
-				}
-				if !ok {
+				hit := matcher.find(c.Speaker)
+				if hit == nil {
 					role := "Supporting"
 					if uniqueCharCount < 4 {
 						role = "Main"
 					}
-					ch, err = q.CreateCharacter(ctx, sqlc.CreateCharacterParams{
+					ch, err := q.CreateCharacter(ctx, sqlc.CreateCharacterParams{
 						ID:          "char-" + uuid.NewString()[:8],
 						ProjectID:   proj.ID,
 						Name:        c.Speaker,
@@ -244,9 +332,10 @@ func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, 
 						return err
 					}
 					uniqueCharCount++
-					registerCharKeys(ch, nil)
+					matcher.register(&ch, nil)
+					hit = &ch
 				}
-				charID = ch.ID
+				charID = hit.ID
 			} else {
 				if i > 0 {
 					prev := parsed.Cues[i-1]

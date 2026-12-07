@@ -5,6 +5,7 @@ pnpm = "12.23.0"
 sqlc = "latest"
 golangci-lint = "2.15.0"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.9.0"
+air = "1.67.5"
 
 [env]
 CGO_ENABLED = "0"
@@ -43,6 +44,10 @@ run = "./start.sh --dev"
 [tasks."dev:backend"]
 description = "Run Go backend in dev proxy mode pointing to Vite"
 run = "cd backend && CGO_ENABLED=0 go run ./cmd/dubdesk --dev-proxy http://localhost:5173"
+
+[tasks."dev:air"]
+description = "Hot-reload the Go backend with Air (backend/.air.toml)"
+run = "cd backend && air"
 
 [tasks."dev:frontend"]
 description = "Run Vite frontend dev server via pnpm"

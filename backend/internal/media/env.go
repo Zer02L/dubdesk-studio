@@ -101,6 +101,27 @@ func (d *Detector) FFmpegPath() string {
 	return d.Detect(context.Background()).FFmpegPath
 }
 
+// ResolvePaths resolves ffmpeg and ffprobe binary paths without executing them.
+func (d *Detector) ResolvePaths() (string, string) {
+	d.mu.Lock()
+	if d.cached != nil {
+		ff, fp := d.cached.FFmpegPath, d.cached.FFprobePath
+		d.mu.Unlock()
+		return ff, fp
+	}
+	explicitFF := d.explicitFFmpeg
+	explicitFP := d.explicitFFprobe
+	fromSettings := d.explicitFromSettings
+	savedFF := d.savedFFmpeg
+	savedFP := d.savedFFprobe
+	dataDir := d.dataDir
+	d.mu.Unlock()
+
+	ffPath, _ := resolveFFmpegBinary(explicitFF, fromSettings, os.Getenv("DUBDESK_FFMPEG_PATH"), savedFF, dataDir)
+	fpPath := resolveFFprobeBinary(explicitFP, os.Getenv("DUBDESK_FFPROBE_PATH"), savedFP, ffPath, dataDir)
+	return ffPath, fpPath
+}
+
 // Detect inspects FFmpeg/ffprobe availability and caches the best H.264 encoder.
 func (d *Detector) Detect(ctx context.Context) EnvStatus {
 	d.mu.Lock()
@@ -345,7 +366,9 @@ func writeSettingsAtomic(dataDir string, cfg persistedMediaSettings) error {
 func probeVersion(ctx context.Context, ffmpegPath string) string {
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(pctx, ffmpegPath, "-version").Output()
+	cmd := exec.CommandContext(pctx, ffmpegPath, "-version")
+	cmd.WaitDelay = 500 * time.Millisecond
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -354,9 +377,11 @@ func probeVersion(ctx context.Context, ffmpegPath string) string {
 }
 
 func detectBestH264Encoder(ctx context.Context, ffmpegPath string) string {
-	pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(pctx, ffmpegPath, "-hide_banner", "-encoders").Output()
+	cmd := exec.CommandContext(pctx, ffmpegPath, "-hide_banner", "-encoders")
+	cmd.WaitDelay = 500 * time.Millisecond
+	out, err := cmd.Output()
 	if err != nil {
 		return "libx264"
 	}
@@ -375,7 +400,7 @@ func detectBestH264Encoder(ctx context.Context, ffmpegPath string) string {
 }
 
 func probeEncoderWorks(ctx context.Context, ffmpegPath, encoder string) bool {
-	pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	pctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	args := []string{
 		"-v", "quiet",
@@ -384,7 +409,9 @@ func probeEncoderWorks(ctx context.Context, ffmpegPath, encoder string) bool {
 		"-c:v", encoder,
 		"-f", "null", "-",
 	}
-	return exec.CommandContext(pctx, ffmpegPath, args...).Run() == nil
+	cmd := exec.CommandContext(pctx, ffmpegPath, args...)
+	cmd.WaitDelay = 500 * time.Millisecond
+	return cmd.Run() == nil
 }
 
 func installHintForOS() string {

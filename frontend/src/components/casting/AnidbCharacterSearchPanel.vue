@@ -13,6 +13,7 @@ import {
   proxiedImageUrl,
   type CharacterSearchResult,
 } from '../../api/client';
+import { dedupeAndRankCharacters, normalizeCharacterKey } from '../../stores/catalog';
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
 import { GENDER_META, STUDIO_PALETTE } from '../../utils/studioConstants';
@@ -33,42 +34,50 @@ const query = ref('');
 const loading = ref(false);
 const importing = ref(false);
 const warning = ref('');
+const sourceLabel = ref('');
 const results = ref<CharacterSearchResult[]>([]);
 const selectedIds = ref<Set<string>>(new Set());
 
 const currentEpisode = computed(() => projectStore.snapshot?.episode || null);
+const episodeBadge = computed(() => {
+  const ep = currentEpisode.value;
+  if (!ep || ep.media_type === 'movie' || (!ep.season && !ep.episode_num)) return '';
+  return `S${String(ep.season || 1).padStart(2, '0')}E${String(ep.episode_num || 1).padStart(2, '0')}`;
+});
 
 const existingKeys = computed(() => {
   const keys = new Set<string>();
   for (const ch of projectStore.snapshot?.characters || []) {
-    keys.add(ch.name.trim().toLowerCase());
+    keys.add(normalizeCharacterKey(ch.name));
     for (const al of ch.aliases || []) {
-      keys.add(al.trim().toLowerCase());
+      keys.add(normalizeCharacterKey(al));
     }
   }
   return keys;
 });
 
 function isAlreadyInProject(ch: CharacterSearchResult): boolean {
-  if (existingKeys.value.has(ch.name.trim().toLowerCase())) return true;
-  return (ch.aliases || []).some((al) => existingKeys.value.has(al.trim().toLowerCase()));
+  if (existingKeys.value.has(normalizeCharacterKey(ch.name))) return true;
+  return (ch.aliases || []).some((al) => existingKeys.value.has(normalizeCharacterKey(al)));
 }
 
-async function runSearch(loadCastFromTitle = false): Promise<void> {
+async function runSearch(loadCastFromTitle = false, forceEpisodeCast = false): Promise<void> {
   loading.value = true;
   warning.value = '';
+  sourceLabel.value = '';
   selectedIds.value = new Set();
   try {
     const ep = currentEpisode.value;
+    const byTitle = loadCastFromTitle || forceEpisodeCast;
     const { data, error } = await apiClient.GET('/api/catalog/characters/search', {
       params: {
         query: {
-          q: loadCastFromTitle ? '' : query.value.trim(),
+          q: byTitle ? '' : query.value.trim(),
           mal_id: ep?.mal_id || undefined,
           anidb_id: ep?.anidb_id || undefined,
           imdb_id: ep?.imdb_id || undefined,
-          season: ep?.season || undefined,
-          episode: ep?.episode_num || undefined,
+          season: loadCastFromTitle ? undefined : ep?.season || undefined,
+          episode: loadCastFromTitle ? undefined : ep?.episode_num || undefined,
           type: ep?.media_type || undefined,
           title: projectStore.snapshot?.project.title_en || projectStore.snapshot?.project.title_ru || '',
         },
@@ -79,8 +88,14 @@ async function runSearch(loadCastFromTitle = false): Promise<void> {
       return;
     }
     const norm = normalizeCharacterSearchResponse(data);
-    results.value = norm.characters;
+    results.value = dedupeAndRankCharacters(norm.characters);
     warning.value = norm.warning || '';
+    sourceLabel.value =
+      norm.source === 'anime-cast-episode' || norm.source === 'imdb-cast-episode'
+        ? `Каст серии${episodeBadge.value ? ` · ${episodeBadge.value}` : ''} · ${norm.source}`
+        : norm.source
+          ? `Весь каст тайтла · ${norm.source}`
+          : '';
 
     // Pre-select missing Main/Supporting characters for convenience
     const nextSel = new Set<string>();
@@ -139,10 +154,20 @@ async function importSelected(): Promise<void> {
       </div>
       <div class="flex items-center gap-1.5">
         <button
+          v-if="episodeBadge || currentEpisode?.mal_id || currentEpisode?.anidb_id || currentEpisode?.imdb_id"
+          type="button"
+          :disabled="loading"
+          title="Подтянуть каст именно этой серии (AniDB / TVmaze), а не весь список персонажей"
+          class="rounded border border-teal/40 bg-teal/15 px-2 py-0.5 text-[11px] font-medium text-teal hover:bg-teal/25"
+          @click="runSearch(false, true)"
+        >
+          Каст текущей серии<template v-if="episodeBadge"> · {{ episodeBadge }}</template>
+        </button>
+        <button
           v-if="currentEpisode?.mal_id || currentEpisode?.anidb_id || currentEpisode?.imdb_id || projectStore.snapshot?.project.title_en || projectStore.snapshot?.project.title_ru"
           type="button"
           :disabled="loading"
-          class="rounded border border-teal/40 bg-teal/15 px-2 py-0.5 text-[11px] font-medium text-teal hover:bg-teal/25"
+          class="rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] font-medium text-ink-muted hover:text-ink"
           @click="runSearch(true)"
         >
           Весь каст тайтла
@@ -176,6 +201,7 @@ async function importSelected(): Promise<void> {
       </button>
     </form>
 
+    <p v-if="sourceLabel" class="text-[11px] font-medium text-teal">{{ sourceLabel }}</p>
     <p v-if="warning" class="text-[11px] text-ink-muted">{{ warning }}</p>
 
     <div v-if="loading" class="flex items-center justify-center gap-2 py-4 text-ink-muted">

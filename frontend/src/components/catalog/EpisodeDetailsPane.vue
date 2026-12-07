@@ -25,7 +25,7 @@ import {
   type ProviderStatus,
   type SubtitleTrack,
 } from '../../api/client';
-import { useCatalogStore } from '../../stores/catalog';
+import { dedupeAndRankCharacters, normalizeCharacterKey, useCatalogStore } from '../../stores/catalog';
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
 import {
@@ -54,7 +54,6 @@ const toastStore = useToastStore();
 const tab = ref<DetailsTab>('episodes');
 const selectedSeason = ref(1);
 const selectedEpisode = ref(1);
-const originalOnly = ref(true);
 const onlyNoSubtitles = ref(false);
 
 const videosLoading = ref(false);
@@ -89,8 +88,9 @@ const filteredEpisodes = computed(() => {
 });
 
 const filteredVideos = computed(() => {
-  if (!onlyNoSubtitles.value) return videos.value;
-  return videos.value.filter(
+  const withoutRuDub = videos.value.filter((src) => !src.has_russian_dub);
+  if (!onlyNoSubtitles.value) return withoutRuDub;
+  return withoutRuDub.filter(
     (src) => src.is_original_audio && (!src.subtitle_mode || src.subtitle_mode === 'none')
   );
 });
@@ -159,13 +159,13 @@ async function loadVideos(): Promise<void> {
           season: isMovie.value ? 0 : selectedSeason.value,
           episode: isMovie.value ? 0 : selectedEpisode.value,
           type: item.value.type,
-          original_only: originalOnly.value,
+          original_only: true,
         },
       },
     });
     if (data) {
       const norm = normalizeVideosResponse(data);
-      videos.value = norm.sources;
+      videos.value = norm.sources.filter((src) => !src.has_russian_dub);
       videoStatuses.value = norm.statuses;
     }
   } finally {
@@ -210,7 +210,7 @@ function startEpisodeCasting(epNum: number): void {
     season: isMovie.value ? 0 : selectedSeason.value,
     episodeNum: isMovie.value ? 0 : epNum,
     existingDetails: props.details,
-    originalOnly: originalOnly.value,
+    originalOnly: true,
   });
 }
 
@@ -222,7 +222,7 @@ function openEpisodeInPlayer(epNum: number): void {
     season: isMovie.value ? 0 : selectedSeason.value,
     episodeNum: isMovie.value ? 0 : epNum,
     existingDetails: props.details,
-    originalOnly: originalOnly.value,
+    originalOnly: true,
   });
 }
 
@@ -236,17 +236,6 @@ function loadVideoIntoMonitor(src: OnlineVideoSource): void {
     preferredVideo: src,
     knownSources: videos.value,
     skipContentSync: true,
-  });
-}
-
-function loadAniLibriaEpisodeDirect(hlsUrl: string, epNum: number): void {
-  if (!item.value) return;
-  emit('applied-to-studio');
-  void catalogStore.openItemInStudio(item.value, {
-    season: selectedSeason.value,
-    episodeNum: epNum,
-    existingDetails: props.details,
-    directHlsUrl: hlsUrl,
   });
 }
 
@@ -316,19 +305,19 @@ async function pullDetailsCharacters(): Promise<void> {
       toastStore.error('Не удалось подтянуть персонажей из онлайн-баз');
       return;
     }
-    const found = normalizeCharacterSearchResponse(data).characters;
+    const found = dedupeAndRankCharacters(normalizeCharacterSearchResponse(data).characters);
     if (found.length === 0) {
       toastStore.info('Персонажи для этого тайтла не найдены');
       return;
     }
     const existing = props.details?.characters || [];
-    const seen = new Set(existing.map((c) => c.name.trim().toLowerCase()));
+    const seen = new Set(existing.flatMap((c) => [normalizeCharacterKey(c.name), ...(c.aliases || []).map(normalizeCharacterKey)]).filter(Boolean));
     const merged = [...existing];
     let added = 0;
     for (const g of found) {
-      const k = g.name.trim().toLowerCase();
-      if (!k || seen.has(k)) continue;
-      seen.add(k);
+      const keys = [normalizeCharacterKey(g.name), ...(g.aliases || []).map(normalizeCharacterKey)].filter(Boolean);
+      if (keys.some((k) => seen.has(k))) continue;
+      for (const k of keys) seen.add(k);
       merged.push({
         id: g.id,
         name: g.name,
@@ -376,7 +365,7 @@ function goToCastingStep(): void {
     season: isMovie.value ? 0 : selectedSeason.value,
     episodeNum: isMovie.value ? 0 : selectedEpisode.value,
     existingDetails: props.details,
-    originalOnly: originalOnly.value,
+    originalOnly: true,
   });
 }
 
@@ -387,7 +376,7 @@ function applyFullEpisodeToProject(): void {
     season: isMovie.value ? 0 : selectedSeason.value,
     episodeNum: isMovie.value ? 0 : selectedEpisode.value,
     existingDetails: props.details,
-    originalOnly: originalOnly.value,
+    originalOnly: true,
   });
 }
 
@@ -472,6 +461,19 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5 font-mono-tabular text-[10px] text-ink-muted">
+              <span
+                v-for="src in item.score_sources || []"
+                :key="src.source"
+                class="rounded bg-amber/15 px-1.5 py-0.5 font-bold text-amber"
+              >
+                ★ {{ src.score }} · {{ src.label }}
+              </span>
+              <span
+                v-if="(!item.score_sources || item.score_sources.length === 0) && item.score"
+                class="rounded bg-amber/15 px-1.5 py-0.5 font-bold text-amber"
+              >
+                ★ {{ item.score }}
+              </span>
               <span v-if="item.mal_id" class="rounded bg-elevated px-1.5 py-0.5">MAL #{{ item.mal_id }}</span>
               <span v-if="item.anidb_id" class="rounded bg-elevated px-1.5 py-0.5 text-teal">AniDB #{{ item.anidb_id }}</span>
               <span v-if="item.imdb_id" class="rounded bg-elevated px-1.5 py-0.5">IMDb {{ item.imdb_id }}</span>
@@ -598,15 +600,6 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
                 >
                   <Play class="h-3 w-3" />
                 </button>
-                <button
-                  v-if="ep.hls_url"
-                  type="button"
-                  title="Открыть резервный HLS поток (RU озвучка) с anilibria.top"
-                  class="flex items-center gap-1 rounded bg-teal/20 px-2 py-1 text-[10px] font-semibold text-teal hover:bg-teal/30"
-                  @click="loadAniLibriaEpisodeDirect(ep.hls_url, ep.number)"
-                >
-                  <span>anilibria.top</span>
-                </button>
               </div>
             </div>
           </div>
@@ -616,10 +609,6 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
         <div v-else-if="tab === 'videos'" class="space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-2">
-              <label class="flex cursor-pointer items-center gap-1.5 rounded border border-hairline bg-surface px-2.5 py-1 text-ink">
-                <input v-model="originalOnly" type="checkbox" class="accent-amber" @change="loadVideos" />
-                <span>Только оригинальная озвучка</span>
-              </label>
               <label class="flex cursor-pointer items-center gap-1.5 rounded border border-hairline bg-surface px-2.5 py-1 text-ink">
                 <input v-model="onlyNoSubtitles" type="checkbox" class="accent-teal" />
                 <span>Только без вшитых субтитров</span>

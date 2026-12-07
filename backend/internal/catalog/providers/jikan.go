@@ -27,15 +27,19 @@ func NewJikan(baseURL string, client *http.Client) *Jikan {
 
 func (j *Jikan) Name() string { return "jikan" }
 
+func (j *Jikan) CanSearch(q catalog.SearchQuery) bool {
+	return q.Type == "" || q.Type == "all" || q.Type == "anime"
+}
+
 func (j *Jikan) Search(ctx context.Context, q catalog.SearchQuery) ([]catalog.CatalogItem, error) {
-	if q.Type != "" && q.Type != "all" && q.Type != "anime" {
+	if !j.CanSearch(q) {
 		return nil, nil
 	}
 	limit := q.Limit
-	if limit <= 0 || limit > 15 {
-		limit = 10
+	if limit <= 0 || limit > 25 {
+		limit = 16
 	}
-	endpoint := fmt.Sprintf("%s/top/anime?limit=%d&filter=bypopularity", j.BaseURL, limit)
+	endpoint := fmt.Sprintf("%s/top/anime?limit=%d&sfw=true", j.BaseURL, limit)
 	if strings.TrimSpace(q.Query) != "" {
 		endpoint = fmt.Sprintf("%s/anime?q=%s&limit=%d&sfw=true", j.BaseURL, url.QueryEscape(q.Query), limit)
 	}
@@ -73,8 +77,10 @@ func (j *Jikan) Search(ctx context.Context, q catalog.SearchQuery) ([]catalog.Ca
 			poster = a.Images.JPG.ImageURL
 		}
 		score := ""
+		var scoreSources []catalog.CatalogScoreSource
 		if a.Score > 0 {
 			score = fmt.Sprintf("%.2f", a.Score)
+			scoreSources = []catalog.CatalogScoreSource{{Source: "mal", Label: "MAL", Score: score}}
 		}
 		items = append(items, catalog.CatalogItem{
 			ID:            fmt.Sprintf("jikan:%d", a.MalID),
@@ -88,6 +94,7 @@ func (j *Jikan) Search(ctx context.Context, q catalog.SearchQuery) ([]catalog.Ca
 			EpisodesCount: a.Episodes,
 			Poster:        poster,
 			Score:         score,
+			ScoreSources:  scoreSources,
 			Synopsis:      a.Synopsis,
 		})
 	}
@@ -202,6 +209,12 @@ func (j *Jikan) Details(ctx context.Context, externalID string) (*catalog.Catalo
 	if titleEn == "" {
 		titleEn = animeResp.Data.Title
 	}
+	score := ""
+	var scoreSources []catalog.CatalogScoreSource
+	if animeResp.Data.Score > 0 {
+		score = fmt.Sprintf("%.2f", animeResp.Data.Score)
+		scoreSources = []catalog.CatalogScoreSource{{Source: "mal", Label: "MAL", Score: score}}
+	}
 	return &catalog.CatalogDetails{
 		Item: catalog.CatalogItem{
 			ID:            fmt.Sprintf("jikan:%d", animeResp.Data.MalID),
@@ -214,6 +227,8 @@ func (j *Jikan) Details(ctx context.Context, externalID string) (*catalog.Catalo
 			Year:          animeResp.Data.Year,
 			EpisodesCount: animeResp.Data.Episodes,
 			Poster:        animeResp.Data.Images.JPG.LargeImageURL,
+			Score:         score,
+			ScoreSources:  scoreSources,
 			Synopsis:      animeResp.Data.Synopsis,
 		},
 		Characters: chars,

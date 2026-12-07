@@ -212,7 +212,7 @@ describe('Catalog -> Studio player immediate transfer', () => {
     expect(callOrder.indexOf('batchChars')).toBeLessThan(callOrder.indexOf('importSubs'));
   });
 
-  it('falls back to AniLibria HLS from episode details when original_only returns no sources', async () => {
+  it('does not fall back to AniLibria RU-dub HLS when original_only returns no sources', async () => {
     const projectStore = useProjectStore();
     const catalogStore = useCatalogStore();
 
@@ -245,30 +245,12 @@ describe('Catalog -> Studio player immediate transfer', () => {
     }) as unknown as typeof apiClient.GET);
 
     vi.spyOn(apiClient, 'PATCH').mockResolvedValue({ data: makeSnapshot() } as never);
-    vi.spyOn(apiClient, 'POST').mockImplementation((async (url: string) => {
-      if (url === '/api/projects/{id}/media/attach-url') {
-        return {
-          data: {
-            id: 'media-al',
-            project_id: 'proj-test',
-            kind: 'online_stream',
-            rel_path: 'https://cache.libria.fun/videos/ep1/1080p.m3u8',
-            codec_info_json: '{}',
-            audio_track_index: 0,
-            duration_ms: 1440000,
-            sample_rate: 48000,
-            created_at: 3000,
-          },
-        };
-      }
-      return { error: { detail: 'no subs' } };
-    }) as unknown as typeof apiClient.POST);
+    vi.spyOn(apiClient, 'POST').mockResolvedValue({ error: { detail: 'no subs' } } as never);
 
     await catalogStore.openItemInStudio(makeItem());
 
-    expect(projectStore.activeVideoUrl).toBe('https://cache.libria.fun/videos/ep1/1080p.m3u8');
-    expect(projectStore.activeVideoKind).toBe('hls');
-    expect(projectStore.catalogVideoSources).toHaveLength(1);
+    expect(projectStore.activeVideoUrl).toBe('');
+    expect(projectStore.catalogVideoSources).toHaveLength(0);
     expect(projectStore.catalogLoading).toBe(false);
   });
 
@@ -729,5 +711,94 @@ describe('Catalog -> Studio player immediate transfer', () => {
       url: 'https://kodik-cdn.com/clean.m3u8',
       source_site: 'yummyanime.tv',
     });
+  });
+});
+
+describe('Episode-scoped character import', () => {
+  it('keeps only characters mentioned in the current episode cues', async () => {
+    const { filterCharactersByEpisodeCues } = await import('../stores/catalog');
+    const chars = [
+      { id: 'c1', name: 'Фрирен', aliases: ['Фрирен'], role: 'Main', source: 'AniDB' },
+      { id: 'c2', name: 'Химмель', aliases: ['Химмель'], role: 'Main', source: 'AniDB' },
+      { id: 'c3', name: 'Золвин', aliases: ['Золвин'], role: 'Supporting', source: 'AniDB' },
+    ];
+    const cues = [
+      { text: 'Фрирен: ну что, Химмель, пойдём?', secondary_text: '' },
+      { text: 'Химмель: конечно.', secondary_text: '' },
+    ];
+    expect(filterCharactersByEpisodeCues(chars, cues).map((c) => c.id)).toEqual(['c1', 'c2']);
+    expect(filterCharactersByEpisodeCues(chars, [])).toHaveLength(3);
+  });
+
+  it('imports authoritative per-episode IMDb cast without cue filtering', async () => {
+    setActivePinia(createPinia());
+    const projectStore = useProjectStore();
+    const catalogStore = useCatalogStore();
+    const snap = makeSnapshot({
+      episode: {
+        id: 'ep-5',
+        project_id: 'proj-test',
+        mal_id: 0,
+        anilibria_id: 0,
+        anidb_id: 0,
+        imdb_id: 'tt1234567',
+        media_type: 'series',
+        season: 1,
+        episode_num: 5,
+        episode_title: 'Episode 5',
+        poster_url: '',
+      },
+      cues: [
+        { text: 'Текст серии без имён', secondary_text: '' },
+      ] as never,
+    });
+    projectStore.applySnapshot(snap);
+
+    vi.spyOn(apiClient, 'GET').mockResolvedValue({
+      data: {
+        characters: [
+          { id: 'guest-1', name: 'Гость SE05', role: 'Supporting', gender: 'female', aliases: [], source: 'TVmaze' },
+          { id: 'guest-2', name: 'Гость SE05B', role: 'Supporting', gender: 'male', aliases: [], source: 'TVmaze' },
+        ],
+        source: 'imdb-cast-episode',
+      },
+    } as never);
+    const batch = vi.spyOn(projectStore, 'batchCreateCharacters').mockResolvedValue([] as never);
+
+    const added = await catalogStore.pullCharactersForCurrentProject();
+
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch.mock.calls[0][0].map((c) => c.name)).toEqual(['Гость SE05', 'Гость SE05B']);
+    expect(added).toBeGreaterThanOrEqual(0);
+  });
+
+  it('deduplicates by name/alias and prioritizes characters with avatars', async () => {
+    const { dedupeAndRankCharacters } = await import('../stores/catalog');
+    const chars = [
+      { id: 'a', name: 'Фрирен', aliases: ['Frieren'], role: 'Supporting', avatar: '' },
+      { id: 'b', name: 'Фрёрен', aliases: ['Frieren'], role: 'Main', avatar: 'https://img/frieren.jpg' },
+      { id: 'c', name: 'Химмель', aliases: ['Himmel'], role: 'Supporting', avatar: '' },
+    ];
+    const out = dedupeAndRankCharacters(chars);
+    expect(out).toHaveLength(2);
+    expect(out[0].name).toBe('Фрирен');
+    expect(out[0].avatar).toContain('frieren.jpg');
+    expect(out[0].role).toBe('Main');
+    expect(out[1].name).toBe('Химмель');
+  });
+});
+
+
+describe('Episode-scoped casting', () => {
+  it('excludes whole-title characters with no cues in the current episode', async () => {
+    const { charactersInCurrentEpisode } = await import('../stores/project');
+    const snap = makeSnapshot({
+      characters: [
+        { id: 'in', project_id: 'proj-test', name: 'В серии', role: 'Main', gender: 'neutral', color_hex: '#fff', muted: false, solo: false, note: '', aliases: [], avatar_url: '' },
+        { id: 'out', project_id: 'proj-test', name: 'Вне серии', role: 'Supporting', gender: 'neutral', color_hex: '#000', muted: false, solo: false, note: '', aliases: [], avatar_url: '' },
+      ],
+      cues: [{ id: 'cue-1', character_id: 'in', text: 'Реплика', secondary_text: '' }] as never,
+    });
+    expect(charactersInCurrentEpisode(snap).map((ch) => ch.id)).toEqual(['in']);
   });
 });

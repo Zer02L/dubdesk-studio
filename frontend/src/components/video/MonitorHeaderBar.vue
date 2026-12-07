@@ -17,6 +17,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Upload,
+  X,
 } from '@lucide/vue';
 import { apiClient, normalizeVideosResponse, type OnlineVideoSource } from '../../api/client';
 import { useProjectStore } from '../../stores/project';
@@ -49,6 +50,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'update:layoutPreset', val: EditorLayoutPreset): void;
+  (e: 'toggle-cinema'): void;
   (e: 'open-video-url'): void;
   (e: 'trigger-upload-video'): void;
   (e: 'trigger-syncplay-local'): void;
@@ -63,12 +65,14 @@ const toastStore = useToastStore();
 
 const onlineMenuOpen = ref(false);
 const loadingOnline = ref(false);
-const originalOnly = ref(true);
 const withoutSubsOnly = ref(false);
 const onlineSources = ref<OnlineVideoSource[]>([]);
 const menuRootEl = ref<HTMLElement | null>(null);
+const menuPanelEl = ref<HTMLElement | null>(null);
 const rawSources = computed(() =>
-  onlineSources.value.length > 0 ? onlineSources.value : projectStore.catalogVideoSources
+  (onlineSources.value.length > 0 ? onlineSources.value : projectStore.catalogVideoSources).filter(
+    (src) => !src.has_russian_dub
+  )
 );
 const displayedSources = computed(() => {
   if (!withoutSubsOnly.value) return rawSources.value;
@@ -155,12 +159,12 @@ async function fetchOnlineVideos(): Promise<void> {
           season,
           episode,
           type: mediaType,
-          original_only: originalOnly.value,
+          original_only: true,
         },
       },
     });
     if (data) {
-      onlineSources.value = normalizeVideosResponse(data).sources;
+      onlineSources.value = normalizeVideosResponse(data).sources.filter((src) => !src.has_russian_dub);
     }
   } catch {
     toastStore.error('Не удалось получить список онлайн-потоков');
@@ -190,14 +194,28 @@ function chooseOnlineSource(src: OnlineVideoSource): void {
   toastStore.success(`Загружен поток: ${site || src.source_label}`);
 }
 
-function handleDocClick(e: MouseEvent): void {
-  if (onlineMenuOpen.value && menuRootEl.value && e.target instanceof Node && !menuRootEl.value.contains(e.target)) {
-    onlineMenuOpen.value = false;
-  }
+function closeOnlineMenu(): void {
+  onlineMenuOpen.value = false;
 }
 
-onMounted(() => document.addEventListener('mousedown', handleDocClick));
-onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick));
+function handleDocClick(e: MouseEvent): void {
+  if (!onlineMenuOpen.value || !(e.target instanceof Node)) return;
+  if (menuRootEl.value?.contains(e.target) || menuPanelEl.value?.contains(e.target)) return;
+  closeOnlineMenu();
+}
+
+function handleEscape(e: KeyboardEvent): void {
+  if (e.code === 'Escape' && onlineMenuOpen.value) closeOnlineMenu();
+}
+
+onMounted(() => {
+  document.addEventListener('mousedown', handleDocClick);
+  document.addEventListener('keydown', handleEscape);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', handleDocClick);
+  document.removeEventListener('keydown', handleEscape);
+});
 </script>
 
 <template>
@@ -262,91 +280,97 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
           <ChevronDown class="h-3 w-3 text-ink-muted" />
         </button>
 
-        <div
-          v-if="onlineMenuOpen"
-          class="absolute right-0 top-full z-40 mt-1.5 w-[380px] max-w-[92vw] rounded-lg border border-border-strong bg-surface p-2.5 shadow-2xl"
-        >
-          <div class="mb-2 flex items-center justify-between gap-2 border-b border-hairline pb-2">
-            <span class="flex items-center gap-1.5 font-display text-xs font-semibold text-ink">
-              <Sparkles class="h-3.5 w-3.5 text-amber" />
-              Источники серии
-            </span>
-            <div class="flex flex-wrap items-center justify-end gap-2">
-              <label class="flex cursor-pointer items-center gap-1 text-[11px] text-ink-muted">
-                <input
-                  v-model="withoutSubsOnly"
-                  type="checkbox"
-                  class="accent-ready"
-                />
-                <span>Без вшитых сабов</span>
-              </label>
-              <label class="flex cursor-pointer items-center gap-1 text-[11px] text-ink-muted">
-                <input
-                  v-model="originalOnly"
-                  type="checkbox"
-                  class="accent-amber"
-                  @change="fetchOnlineVideos"
-                />
-                <span>Только оригинал</span>
-              </label>
-              <button
-                type="button"
-                class="rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] text-ink hover:border-amber/60"
-                @click="fetchOnlineVideos"
-              >
-                Обновить
-              </button>
-            </div>
-          </div>
-
-          <div v-if="loadingOnline" class="flex items-center justify-center gap-2 py-6 text-xs text-ink-muted">
-            <Loader2 class="h-4 w-4 animate-spin text-amber" />
-            <span>Поиск на yummyanime.tv, old.yummyani.me, anisub.tv...</span>
-          </div>
-          <div v-else-if="displayedSources.length === 0" class="py-5 text-center text-xs text-ink-muted">
-            Потоки не найдены. Попробуйте снять фильтр «Без вшитых сабов» / «Только оригинал» или вставьте URL вручную.
-          </div>
-          <div v-else class="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
-            <button
-              v-for="src in displayedSources"
-              :key="src.id"
-              type="button"
-              class="w-full rounded border p-2 text-left transition-colors"
-              :class="
-                src.stream_url === projectStore.activeVideoUrl
-                  ? 'border-amber bg-amber/10'
-                  : 'border-hairline bg-elevated hover:border-amber/60 hover:bg-hover'
-              "
-              @click="chooseOnlineSource(src)"
+        <Teleport to="body">
+          <div
+            v-if="onlineMenuOpen"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+            @click.self="closeOnlineMenu"
+          >
+            <div
+              ref="menuPanelEl"
+              class="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border-strong bg-surface p-4 text-xs shadow-2xl"
             >
-              <div class="flex flex-wrap items-center justify-between gap-1.5">
-                <div class="flex min-w-0 items-center gap-1">
-                  <span class="shrink-0 rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-amber">
-                    Источник: {{ formatVideoSourceSite(src.provider, src.source_site, src.stream_url) }}
-                  </span>
-                  <span
-                    v-if="isPriorityVideoSource(src.provider, src.source_site)"
-                    class="shrink-0 rounded bg-teal/15 px-1 py-0.5 text-[9px] font-semibold text-teal"
+              <div class="mb-3 flex items-center justify-between gap-3 border-b border-hairline pb-3">
+                <span class="flex items-center gap-1.5 font-display text-sm font-semibold text-ink">
+                  <Sparkles class="h-4 w-4 text-amber" />
+                  Источники серии
+                </span>
+                <div class="flex flex-wrap items-center justify-end gap-2">
+                  <label class="flex cursor-pointer items-center gap-1 text-[11px] text-ink-muted">
+                    <input v-model="withoutSubsOnly" type="checkbox" class="accent-ready" />
+                    <span>Без вшитых сабов</span>
+                  </label>
+                  <button
+                    type="button"
+                    class="rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] text-ink hover:border-amber/60"
+                    @click="fetchOnlineVideos"
                   >
-                    Приоритет
-                  </span>
-                </div>
-                <div class="flex shrink-0 items-center gap-1">
-                  <span
-                    class="rounded border px-1.5 py-0.5 font-mono-tabular text-[9px] font-semibold"
-                    :class="streamCleanBadge(src).cls"
+                    Обновить
+                  </button>
+                  <button
+                    type="button"
+                    title="Закрыть список источников"
+                    aria-label="Закрыть список источников"
+                    class="rounded p-1 text-ink-muted hover:bg-hover hover:text-ink"
+                    @click="closeOnlineMenu"
                   >
-                    {{ streamCleanBadge(src).label }}
-                  </span>
-                  <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber">
-                    {{ src.quality || src.stream_type.toUpperCase() }}
-                  </span>
+                    <X class="h-4 w-4" />
+                  </button>
                 </div>
               </div>
-              <p class="mt-1 line-clamp-2 text-[11px] text-ink-muted">{{ src.title }}</p>
-            </button>
+
+              <div class="min-h-0 flex-1 overflow-y-auto pr-1">
+                <div v-if="loadingOnline" class="flex items-center justify-center gap-2 py-8 text-xs text-ink-muted">
+                  <Loader2 class="h-4 w-4 animate-spin text-amber" />
+                  <span>Поиск на yummyanime.tv, old.yummyani.me, anisub.tv, jutsu.tv...</span>
+                </div>
+                <div v-else-if="displayedSources.length === 0" class="py-8 text-center text-xs text-ink-muted">
+                  Потоки не найдены. Попробуйте снять фильтр «Без вшитых сабов» или вставьте URL вручную.
+                </div>
+                <div v-else class="space-y-1.5">
+                  <button
+                    v-for="src in displayedSources"
+                    :key="src.id"
+                    type="button"
+                    class="w-full rounded border p-2 text-left transition-colors"
+                    :class="
+                      src.stream_url === projectStore.activeVideoUrl
+                        ? 'border-amber bg-amber/10'
+                        : 'border-hairline bg-elevated hover:border-amber/60 hover:bg-hover'
+                    "
+                    @click="chooseOnlineSource(src)"
+                  >
+                    <div class="flex flex-wrap items-center justify-between gap-1.5">
+                      <div class="flex min-w-0 items-center gap-1">
+                        <span class="shrink-0 rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-amber">
+                          Источник: {{ formatVideoSourceSite(src.provider, src.source_site, src.stream_url) }}
+                        </span>
+                        <span
+                          v-if="isPriorityVideoSource(src.provider, src.source_site)"
+                          class="shrink-0 rounded bg-teal/15 px-1 py-0.5 text-[9px] font-semibold text-teal"
+                        >
+                          Приоритет
+                        </span>
+                      </div>
+                      <div class="flex shrink-0 items-center gap-1">
+                        <span
+                          class="rounded border px-1.5 py-0.5 font-mono-tabular text-[9px] font-semibold"
+                          :class="streamCleanBadge(src).cls"
+                        >
+                          {{ streamCleanBadge(src).label }}
+                        </span>
+                        <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber">
+                          {{ src.quality || src.stream_type.toUpperCase() }}
+                        </span>
+                      </div>
+                    </div>
+                    <p class="mt-1 line-clamp-2 text-[11px] text-ink-muted">{{ src.title }}</p>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
+        </Teleport>
       </div>
 
       <button
@@ -451,11 +475,11 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleDocClick))
         </button>
         <button
           type="button"
-          title="Кинорежим (только монитор)"
+          :title="layoutPreset === 'watch' ? 'Выйти из кинорежима' : 'Кинорежим (во весь экран)'"
           aria-label="Режим Кино"
           class="px-1.5 py-1 text-[10px] transition-colors"
           :class="layoutPreset === 'watch' ? 'bg-amber text-canvas font-bold' : 'text-ink-muted hover:text-ink'"
-          @click="emit('update:layoutPreset', 'watch')"
+          @click="emit('toggle-cinema')"
         >
           <Maximize2 class="h-3.5 w-3.5" />
         </button>

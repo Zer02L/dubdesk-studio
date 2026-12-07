@@ -259,23 +259,25 @@ func TestShikimoriAliasesCinemetaTVmazeWikidata(t *testing.T) {
 				"charLabel":{"value":"Нео"},
 				"charEnLabel":{"value":"Neo"},
 				"charGender":{"value":"http://www.wikidata.org/entity/Q6581097"},
-				"actorLabel":{"value":"Keanu Reeves"}
+				"actorLabel":{"value":"Keanu Reeves"},
+				"actorImage":{"value":"http://commons.wikimedia.org/wiki/Special:FilePath/Keanu_Reeves.jpg"}
 			}
 		]}}`))
 	}))
 	defer wdSrv.Close()
 
 	wdCast, err := providers.FetchWikidataCastByIMDbWithEndpoint(ctx, wdSrv.Client(), wdSrv.URL, "tt0133093")
-	if err != nil || len(wdCast) != 1 || wdCast[0].Name != "Нео" || wdCast[0].Gender != "male" {
+	if err != nil || len(wdCast) != 1 || wdCast[0].Name != "Нео" || wdCast[0].Gender != "male" || wdCast[0].Avatar != "https://commons.wikimedia.org/wiki/Special:FilePath/Keanu_Reeves.jpg?width=320" {
 		t.Fatalf("unexpected Wikidata cast: err=%v cast=%+v", err, wdCast)
 	}
 }
 
 func TestVideoPriorityAndSubtitleMovieQueries(t *testing.T) {
-	// 1. DedupeAndSortVideoSources orders original+none -> original+ru -> original+en -> ru_dub,
+	// 1. DedupeAndSortVideoSources excludes RU dubs and orders original+none -> original+ru -> original+en,
 	// prioritizing yummyanime_tv -> kodik_yummy -> anisubtv -> secondary providers within each tier.
 	candidates := []providers.RankedVideoCandidate{
 		{Rank: 1, Source: catalog.OnlineVideoSource{ID: "dub", Provider: "anilibria", StreamURL: "https://ex/dub.mp4", StreamType: "mp4", IsOriginalAudio: false, HasRussianDub: true}},
+		{Rank: 1, Source: catalog.OnlineVideoSource{ID: "dub-lang", Provider: "jutsu_tv", StreamURL: "https://ex/dub-lang.mp4", StreamType: "mp4", IsOriginalAudio: false, Language: "ru", AudioType: "dub"}},
 		{Rank: 2, Source: catalog.OnlineVideoSource{ID: "en-sub", Provider: "rutube", StreamURL: "https://ex/ensub.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: true, SubtitleMode: "en"}},
 		{Rank: 5, Source: catalog.OnlineVideoSource{ID: "ru-joy", Provider: "otakujoy", StreamURL: "https://ex/rujoy.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: true, SubtitleMode: "ru"}},
 		{Rank: 44, Source: catalog.OnlineVideoSource{ID: "ru-oldyummy", Provider: "kodik_yummy", StreamURL: "https://ex/ruoldyummy.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: true, SubtitleMode: "ru"}},
@@ -286,7 +288,7 @@ func TestVideoPriorityAndSubtitleMovieQueries(t *testing.T) {
 		{Rank: 10, Source: catalog.OnlineVideoSource{ID: "clean-yummytv", Provider: "yummyanime_tv", StreamURL: "https://ex/clean-yummytv.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: false, SubtitleMode: "none"}},
 	}
 	sorted := providers.DedupeAndSortVideoSources(candidates)
-	wantOrder := []string{"clean-yummytv", "clean-oldyummy", "clean-anisub", "clean-ia", "ru-yummytv", "ru-oldyummy", "ru-joy", "en-sub", "dub"}
+	wantOrder := []string{"clean-yummytv", "clean-oldyummy", "clean-anisub", "clean-ia", "ru-yummytv", "ru-oldyummy", "ru-joy", "en-sub"}
 	if len(sorted) != len(wantOrder) {
 		t.Fatalf("expected %d sorted sources, got %d: %+v", len(wantOrder), len(sorted), sorted)
 	}
@@ -534,5 +536,291 @@ func TestAnimeCastMergeJikanNormalizationAndTitleFallback(t *testing.T) {
 	}
 	if !sawFrieren || !sawHimmel {
 		t.Fatalf("expected both Фрирен and Химмель localized with gender despite >25 Shikimori entries, got %+v", out.Characters[:min(5, len(out.Characters))])
+	}
+}
+
+func TestExtraCharacterImageSources(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/jikan/characters/42/pictures"):
+			_, _ = w.Write([]byte(`{"data":[{"jpg":{"image_url":"https://cdn.myanimelist.net/images/characters/4/50198.jpg"}}]}`))
+		case strings.HasPrefix(r.URL.Path, "/jikan/characters"):
+			_, _ = w.Write([]byte(`{"data":[{"mal_id":42,"name":"Spiegel, Spike","name_kanji":"スパイク","images":{"jpg":{"image_url":"https://cdn.myanimelist.net/images/characters/4/50197.jpg"}}}]}`))
+		case strings.HasPrefix(r.URL.Path, "/jikan/anime/1/characters"):
+			_, _ = w.Write([]byte(`{"data":[{"role":"Main","character":{"mal_id":42,"name":"Spiegel, Spike","images":{"jpg":{"image_url":"https://cdn.myanimelist.net/images/characters/4/50197.jpg"}}}}]}`))
+		case strings.HasPrefix(r.URL.Path, "/kitsu/characters"):
+			_, _ = w.Write([]byte(`{"data":[{"id":"7","attributes":{"canonicalName":"Faye Valentine","names":{"en":"Faye Valentine","ja_jp":"フェイ"},"image":{"medium":"https://media.kitsu.app/characters/images/7/medium.jpg"}}}]}`))
+		case strings.HasPrefix(r.URL.Path, "/wiki"):
+			_, _ = w.Write([]byte(`{"query":{"pages":{"101":{"pageid":101,"index":1,"title":"Walter White","thumbnail":{"source":"https://upload.wikimedia.org/wikipedia/en/0/03/Walter_White_S5B.png"},"terms":{"description":["fictional character"]}}}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	jk := providers.SearchJikanCharacters(ctx, srv.Client(), srv.URL+"/jikan", "Spike")
+	if len(jk) != 1 || jk[0].Name != "Spike Spiegel" || jk[0].Avatar != "https://cdn.myanimelist.net/images/characters/4/50197.jpg" {
+		t.Fatalf("unexpected Jikan chars: %+v", jk)
+	}
+
+	kt := providers.SearchKitsuCharacters(ctx, srv.Client(), srv.URL+"/kitsu", "Faye")
+	if len(kt) != 1 || kt[0].Name != "Faye Valentine" || kt[0].Avatar != "https://media.kitsu.app/characters/images/7/medium.jpg" {
+		t.Fatalf("unexpected Kitsu chars: %+v", kt)
+	}
+
+	wk := providers.SearchWikipediaCharacters(ctx, srv.Client(), srv.URL+"/wiki", srv.URL+"/wiki", "Walter White")
+	if len(wk) != 1 || wk[0].Name != "Walter White" || wk[0].Avatar != "https://upload.wikimedia.org/wikipedia/en/0/03/Walter_White_S5B.png" {
+		t.Fatalf("unexpected Wikipedia chars: %+v", wk)
+	}
+
+	// Verify CharacterSearchService merges Jikan + Kitsu + Wikipedia when no title filter is set.
+	cs := providers.NewCharacterSearchService(srv.Client())
+	cs.ShikimoriBaseURL = srv.URL + "/empty"
+	cs.JikanBaseURL = srv.URL + "/jikan"
+	cs.KitsuBaseURL = srv.URL + "/kitsu"
+	cs.WikiRuBaseURL = srv.URL + "/wiki"
+	cs.WikiEnBaseURL = srv.URL + "/wiki"
+	cs.DanbooruBaseURL = srv.URL + "/empty"
+	cs.SafebooruBaseURL = srv.URL + "/empty"
+
+	res, err := cs.SearchCharacters(ctx, catalog.CharacterSearchQuery{Query: "Walter"})
+	if err != nil {
+		t.Fatalf("SearchCharacters failed: %v", err)
+	}
+	if len(res.Characters) < 3 {
+		t.Fatalf("expected merged results from Jikan, Kitsu, and Wikipedia, got %+v", res.Characters)
+	}
+
+	// Verify strict title-scoped search returns ONLY the character from that title + Jikan pictures.
+	strictRes, err := cs.SearchCharacters(ctx, catalog.CharacterSearchQuery{
+		Query: "Spike",
+		MALID: 1,
+		Title: "Cowboy Bebop",
+	})
+	if err != nil {
+		t.Fatalf("strict SearchCharacters failed: %v", err)
+	}
+	if len(strictRes.Characters) != 1 || strictRes.Characters[0].Name != "Spike Spiegel" {
+		t.Fatalf("expected only Spike Spiegel from Cowboy Bebop, got %+v", strictRes.Characters)
+	}
+	if len(strictRes.Characters[0].Avatars) < 2 {
+		t.Fatalf("expected >= 2 avatars (cast + Jikan pictures) for Spike Spiegel, got %+v", strictRes.Characters[0].Avatars)
+	}
+}
+
+func TestJutsuTVAndKodikSerialParsers(t *testing.T) {
+	searchHTML := `
+	<div class="krasik expand-link grid-items__item">
+	  <div class="jutsutv-krasik__desc">
+	    <a class="krasik__title expand-link__trg d-block" href="/667-o-moem-pererozhdenii-v-mech-2-sezon-e1.html">О моём перерождении в меч 2 сезон</a>
+	  </div>
+	</div>
+	<div class="krasik expand-link grid-items__item">
+	  <div class="jutsutv-krasik__desc">
+	    <a class="krasik__title expand-link__trg d-block" href="/668-rezero-zhizn-s-nulja-v-alternativnom-mire-4.html">Re:Zero. Жизнь с нуля в альтернативном мире 4 сезон</a>
+	  </div>
+	</div>`
+	cards := providers.ParseJutsuTVSearchHTML(searchHTML)
+	if len(cards) != 2 || cards[0].ID != "667" || cards[0].Path != "/667-o-moem-pererozhdenii-v-mech-2-sezon-e1.html" ||
+		cards[0].Title != "О моём перерождении в меч 2 сезон" || cards[1].ID != "668" {
+		t.Fatalf("unexpected jutsu.tv search cards: %+v", cards)
+	}
+
+	animeHTML := `
+	<div class="jutsutv-zfx__player tabs-block" id="zfx__player" data-player-anime-id="667"></div>
+	<div class="jutsutv-zfx__original">Tensei shitara Ken deshita II</div>`
+	playerID, originalTitle := providers.ParseJutsuTVAnimePage(animeHTML)
+	if playerID != "667" || originalTitle != "Tensei shitara Ken deshita II" {
+		t.Fatalf("unexpected jutsu.tv anime page: id=%q original=%q", playerID, originalTitle)
+	}
+
+	serialHTML := `
+	<div class="serial-series-box"><select>
+	  <option value="1" data-id="1672819" data-hash="9d438155136ff6eab595950b25e97d42" data-title="1 серия">1 серия</option>
+	  <option value="2" data-id="1675494" data-hash="0aabe7f249488a525dbdddcaaa208ee8" data-title="2 серия">2 серия</option>
+	</select></div>
+	<div class="serial-translations-box"><select>
+	  <option value="923" data-id="923" data-translation-type="voice" data-media-id="78325" data-media-hash="e7d07584d2fd7049c9c9e78f9731158b" data-media-type="serial" data-title="AnimeVost">AnimeVost (10 эп.)</option>
+	</select></div>`
+	translations := providers.ParseKodikSerialTranslations(serialHTML)
+	if len(translations) != 1 || translations[0].MediaID != "78325" ||
+		translations[0].MediaHash != "e7d07584d2fd7049c9c9e78f9731158b" || translations[0].Label != "AnimeVost" {
+		t.Fatalf("unexpected Kodik translations: %+v", translations)
+	}
+	episodes := providers.ParseKodikSerialEpisodes(serialHTML)
+	if len(episodes) != 2 || episodes[1].Number != "2" || episodes[1].ID != "1675494" ||
+		episodes[1].Hash != "0aabe7f249488a525dbdddcaaa208ee8" {
+		t.Fatalf("unexpected Kodik episodes: %+v", episodes)
+	}
+}
+
+func TestAniDBCharacterEpisodesFilter(t *testing.T) {
+	xmlData := `<anime id="23"><characters>
+	<character id="10" type="main character in"><name>Лафиэль</name><episodes>1-3, 5</episodes></character>
+	<character id="11" type="secondary cast in"><name>Джинто</name><episodes>1,2,4</episodes></character>
+	<character id="12" type="secondary cast in"><name>Без эпизодов</name></character>
+	</characters></anime>`
+	eps := providers.ParseAniDBCharacterEpisodes([]byte(xmlData))
+	if len(eps) != 2 || !eps["10"][2] || !eps["10"][3] || eps["10"][4] || !eps["11"][4] || eps["11"][3] {
+		t.Fatalf("unexpected AniDB episode map: %+v", eps)
+	}
+	if _, ok := eps["12"]; ok {
+		t.Fatalf("character without episode data must be absent: %+v", eps)
+	}
+}
+
+func TestVideoSourcesInterleavedAcrossSites(t *testing.T) {
+	clean := func(id, provider, site string, rank int) providers.RankedVideoCandidate {
+		return providers.RankedVideoCandidate{Rank: rank, Source: catalog.OnlineVideoSource{
+			ID: id, Provider: provider, SourceSite: site, StreamURL: "https://ex/" + id + ".mp4",
+			StreamType: "mp4", IsOriginalAudio: true, SubtitleMode: "none", HasSubtitles: false,
+		}}
+	}
+	candidates := []providers.RankedVideoCandidate{
+		clean("yummy-1", "yummyanime_tv", "yummyanime.tv", 1),
+		clean("yummy-2", "yummyanime_tv", "yummyanime.tv", 2),
+		clean("yummy-3", "yummyanime_tv", "yummyanime.tv", 3),
+		clean("anisub-1", "anisubtv", "anisub.tv", 4),
+		clean("ia-1", "internet_archive", "archive.org", 5),
+		{Rank: 6, Source: catalog.OnlineVideoSource{
+			ID: "ru-dub", Provider: "anilibria", SourceSite: "anilibria.top", StreamURL: "https://ex/dub.mp4",
+			StreamType: "mp4", HasRussianDub: true,
+		}},
+	}
+	got := providers.DedupeAndSortVideoSources(candidates)
+	want := []string{"yummy-1", "anisub-1", "ia-1", "yummy-2", "yummy-3"}
+	if len(got) != len(want) {
+		t.Fatalf("expected %d sources, got %d: %+v", len(want), len(got), got)
+	}
+	for i, id := range want {
+		if got[i].ID != id {
+			t.Fatalf("interleaved order mismatch at %d: want %s, got %s (full: %+v)", i, id, got[i].ID, got)
+		}
+	}
+}
+
+func TestSubtitleSourcesAndQualityRanking(t *testing.T) {
+	// 1. Metadata score rewards clean ASS from reputable sources over subtitle farms.
+	ass := providers.SubtitleCandidateScore(catalog.SubtitleTrack{
+		Format: "ASS", Filename: "Frieren E05 [SubsPlease] (RU).ass", Source: "Anime365 · ASS · SubsPlease",
+	})
+	farm := providers.SubtitleCandidateScore(catalog.SubtitleTrack{
+		Format: "SRT", Filename: "Frieron.E05.srt", Source: "SubtitleCat · SRT",
+	})
+	if ass <= farm {
+		t.Fatalf("expected reputable ASS score > farm SRT: ass=%v farm=%v", ass, farm)
+	}
+	if a, b := providers.SubtitleContentHash([]byte("  same cues\n")), providers.SubtitleContentHash([]byte("same cues")); a != b {
+		t.Fatal("content hashes must ignore surrounding whitespace")
+	}
+	if !providers.IsAllowedSubtitleHost("api.subdl.com") || !providers.IsAllowedSubtitleHost("dl.subdl.com") {
+		t.Fatal("SubDL hosts must be allowed for HTTPS subtitle downloads")
+	}
+
+	// 2. Archive.org + SubDL discovery with mocked upstreams.
+	mock := &http.Client{Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+		var body string
+		switch {
+		case strings.Contains(r.URL.Host, "archive.org") && strings.Contains(r.URL.Path, "advancedsearch"):
+			body = `{"response":{"docs":[{"identifier":"sample_show"}]}}`
+		case strings.Contains(r.URL.Host, "archive.org") && strings.Contains(r.URL.Path, "/metadata/"):
+			body = `{"files":[{"name":"Sample.Show.S01E05.RU.srt","format":"SubRip"},{"name":"Sample.Show.S01E05.eng.ass","format":"ASS"},{"name":"Sample.Show.S01E05.viet.srt","format":"SubRip"}]}`
+		case strings.Contains(r.URL.Host, "api.subdl.com"):
+			body = `{"status":true,"subtitles":[{"release_name":"Sample Show S01E05","url":"/subtitle/1-2.zip","season":1,"episode":5,"unpack_files":[{"name":"Sample.Show.S01E05.ru.srt","language":"RU","format":"srt","url":"/subtitle/1-2/file1"},{"name":"Sample.Show.S01E05.en.ass","language":"EN","format":"ass","url":"/subtitle/1-2/file2"}]}]}`
+		default:
+			body = `[]`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: r}, nil
+	})}
+
+	iaTracks := providers.FetchInternetArchiveSubtitles(context.Background(), mock, "Sample Show", "", 1, 5, false)
+	if len(iaTracks) != 2 {
+		t.Fatalf("expected 2 RU/EN Archive.org tracks (foreign filtered), got %+v", iaTracks)
+	}
+	if iaTracks[0].Track().Lang != "ru" || !strings.Contains(iaTracks[0].Track().URL, "archive.org/download/sample_show/") {
+		t.Fatalf("unexpected Archive.org track: %+v", iaTracks[0].Track())
+	}
+
+	subTracks, err := providers.FetchSubDLSubtitles(context.Background(), mock, "test-key", "tt1234567", "Sample Show", 1, 5, false)
+	if err != nil || len(subTracks) != 2 {
+		t.Fatalf("expected 2 SubDL tracks, err=%v tracks=%+v", err, subTracks)
+	}
+	if !strings.HasPrefix(subTracks[0].Track().URL, "https://dl.subdl.com/subtitle/") {
+		t.Fatalf("unexpected SubDL download URL: %s", subTracks[0].Track().URL)
+	}
+}
+
+func TestStrictCharacterFilteringAndFanArt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/animes/46569/roles":
+			_, _ = w.Write([]byte(`[
+				{"roles":["Main"],"character":{"id":101,"name":"Gabimaru","russian":"Габимару","image":{"preview":"https://shikimori.io/g.jpg"}}},
+				{"roles":["Supporting"],"character":{"id":102,"name":"Gabimaru no Haha","russian":"Мать Габимару","image":{"preview":"https://shikimori.io/mother.jpg"}}}
+			]`))
+		case r.URL.Path == "/api/characters/search":
+			_, _ = w.Write([]byte(`[
+				{"id":101,"name":"Gabimaru","russian":"Габимару","image":{"preview":"https://shikimori.io/g.jpg"}},
+				{"id":999,"name":"Gabimaru Rikiya","russian":"Габимару Рикия","image":{"preview":"https://shikimori.io/rikiya.jpg"}}
+			]`))
+		case strings.HasPrefix(r.URL.Path, "/jikan/anime/46569/characters"):
+			_, _ = w.Write([]byte(`{"data":[{"role":"Main","character":{"mal_id":16012,"name":"Gabimaru","images":{"jpg":{"image_url":"https://cdn.myanimelist.net/g.jpg"}}}}]}`))
+		case strings.HasPrefix(r.URL.Path, "/jikan/characters/16012/pictures"):
+			_, _ = w.Write([]byte(`{"data":[{"jpg":{"image_url":"https://cdn.myanimelist.net/g_pic.jpg"}}]}`))
+		case r.URL.Path == "/danbooru/tags.json":
+			_, _ = w.Write([]byte(`[
+				{"name":"gabimaru","post_count":110,"is_deprecated":false},
+				{"name":"gabimaru_(other_anime)","post_count":50,"is_deprecated":false}
+			]`))
+		case r.URL.Path == "/danbooru/posts.json":
+			_, _ = w.Write([]byte(`[
+				{"rating":"g","is_deleted":false,"is_flagged":false,"tag_count_character":1,"tag_string_character":"gabimaru","tag_string_copyright":"jigokuraku","large_file_url":"https://cdn.donmai.us/sample/gabimaru_valid.jpg"},
+				{"rating":"q","is_deleted":false,"is_flagged":false,"tag_count_character":1,"tag_string_character":"gabimaru","tag_string_copyright":"jigokuraku","large_file_url":"https://cdn.donmai.us/sample/gabimaru_nsfw.jpg"},
+				{"rating":"g","is_deleted":false,"is_flagged":false,"tag_count_character":2,"tag_string_character":"gabimaru sagiri","tag_string_copyright":"jigokuraku","large_file_url":"https://cdn.donmai.us/sample/gabimaru_group.jpg"},
+				{"rating":"g","is_deleted":false,"is_flagged":false,"tag_count_character":1,"tag_string_character":"gabimaru","tag_string_copyright":"city_hunter","large_file_url":"https://cdn.donmai.us/sample/gabimaru_wrong_anime.jpg"}
+			]`))
+		case r.URL.Path == "/safebooru/index.php":
+			_, _ = w.Write([]byte(`[
+				{"rating":"general","tags":"1boy solo gabimaru jigokuraku","sample_url":"https://safebooru.org/samples/gabimaru_safe.jpg"},
+				{"rating":"general","tags":"1boy solo gabimaru cyber_city_oedo_808","sample_url":"https://safebooru.org/samples/gabimaru_wrong.jpg"}
+			]`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+
+	cs := providers.NewCharacterSearchService(srv.Client())
+	cs.ShikimoriBaseURL = srv.URL
+	cs.JikanBaseURL = srv.URL + "/jikan"
+	cs.KitsuBaseURL = srv.URL + "/empty"
+	cs.DanbooruBaseURL = srv.URL + "/danbooru"
+	cs.SafebooruBaseURL = srv.URL + "/safebooru"
+
+	res, err := cs.SearchCharacters(context.Background(), catalog.CharacterSearchQuery{
+		Query: "Gabimaru",
+		MALID: 46569,
+		Title: "Jigokuraku",
+		Type:  "anime",
+	})
+	if err != nil {
+		t.Fatalf("SearchCharacters failed: %v", err)
+	}
+	// Expect: 1 official character ("Габимару") + 2 fan-art sources (Danbooru, Safebooru).
+	// Excluded: "Gabimaru no Haha", "Gabimaru Rikiya", wrong-anime/NSFW/group fan art.
+	if len(res.Characters) != 3 {
+		t.Fatalf("expected 3 results (official + Danbooru + Safebooru), got %d: %+v", len(res.Characters), res.Characters)
+	}
+	if res.Characters[0].Name != "Габимару" {
+		t.Fatalf("expected first result to be Габимару, got %+v", res.Characters[0])
+	}
+	if res.Characters[1].Source != "Фан-арт · Danbooru" || len(res.Characters[1].Avatars) != 1 || res.Characters[1].Avatars[0] != "https://cdn.donmai.us/sample/gabimaru_valid.jpg" {
+		t.Fatalf("unexpected Danbooru fan art result: %+v", res.Characters[1])
+	}
+	if res.Characters[2].Source != "Фан-арт · Safebooru" || len(res.Characters[2].Avatars) != 1 || res.Characters[2].Avatars[0] != "https://safebooru.org/samples/gabimaru_safe.jpg" {
+		t.Fatalf("unexpected Safebooru fan art result: %+v", res.Characters[2])
 	}
 }

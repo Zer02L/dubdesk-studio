@@ -993,6 +993,7 @@ export interface components {
             poster?: string;
             provider: string;
             score?: string;
+            score_sources?: components["schemas"]["CatalogScoreSource"][] | null;
             synopsis?: string;
             title_en: string;
             title_ja?: string;
@@ -1001,6 +1002,11 @@ export interface components {
             type: string;
             /** Format: int64 */
             year?: number;
+        };
+        CatalogScoreSource: {
+            label: string;
+            score: string;
+            source: string;
         };
         Character: {
             actor_id?: string;
@@ -1054,6 +1060,7 @@ export interface components {
             anidb_id?: number;
             anime_title?: string;
             avatar?: string;
+            avatars?: string[] | null;
             gender?: string;
             id: string;
             /** Format: int64 */

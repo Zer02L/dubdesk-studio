@@ -4,11 +4,48 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 )
+
+var reRuFansubGroup = regexp.MustCompile(`(?i)anilibria|crunchyroll|subsplease|erai|horrible|animedia|studioband|wakanim|netflix|kazoku|anirise|medusa|sovetromantica`)
+
+// SubtitleCandidateScore ranks a subtitle candidate by provider reputation and
+// format before its content is downloaded. It is shared by the aggregate list
+// endpoint and the best-subtitle auto-import so both show quality first.
+func SubtitleCandidateScore(tr SubtitleTrack) float64 {
+	score := 24.0
+	switch strings.ToUpper(strings.TrimSpace(tr.Format)) {
+	case "ASS", "SSA":
+		score += 18
+	case "VTT":
+		score += 6
+	}
+	lowerSource := strings.ToLower(tr.Source)
+	switch {
+	case strings.Contains(lowerSource, "anime365"):
+		score += 36
+	case strings.Contains(lowerSource, "subdl"):
+		score += 24
+	case strings.Contains(lowerSource, "opensubtitles"):
+		score += 12
+	case strings.Contains(lowerSource, "anisub"):
+		score += 14
+	case strings.Contains(lowerSource, "subtitlecat"), strings.Contains(lowerSource, "archive.org"):
+		score += 4
+	}
+	if reRuFansubGroup.MatchString(tr.Filename) {
+		score += 10
+	}
+	if tr.Downloads > 0 {
+		score += min(16, math.Log10(float64(tr.Downloads)+1)*6)
+	}
+	return min(100, score)
+}
 
 // SearchResponse aggregates items across providers together with per-provider health diagnostics.
 type SearchResponse struct {
@@ -36,6 +73,20 @@ type Service struct {
 	detailsEnricher  DetailsEnricher
 	bestSubsFetcher  BestSubtitlesFetcher
 	subExtraSearcher SubtitleExtraSearcher
+
+	searchMu       sync.Mutex
+	searchMem      map[string]cachedSearchEntry
+	searchInFlight map[string]*searchCall
+}
+
+type cachedSearchEntry struct {
+	resp      SearchResponse
+	expiresAt time.Time
+}
+
+type searchCall struct {
+	done chan struct{}
+	resp SearchResponse
 }
 
 // NewService constructs a resilient catalog aggregator service.
@@ -44,11 +95,13 @@ func NewService(cache *Cache, limiter *HostLimiter, providers ...CatalogProvider
 		limiter = NewHostLimiter()
 	}
 	return &Service{
-		providers: providers,
-		limiter:   limiter,
-		cache:     cache,
-		timeout:   5 * time.Second,
-		cacheTTL:  15 * time.Minute,
+		providers:      providers,
+		limiter:        limiter,
+		cache:          cache,
+		timeout:        5 * time.Second,
+		cacheTTL:       15 * time.Minute,
+		searchMem:      make(map[string]cachedSearchEntry),
+		searchInFlight: make(map[string]*searchCall),
 	}
 }
 
@@ -68,6 +121,19 @@ func (s *Service) SetSubtitleExtraSearcher(x SubtitleExtraSearcher) {
 	s.subExtraSearcher = x
 }
 
+func cloneSearchResponseCached(resp SearchResponse) SearchResponse {
+	items := make([]CatalogItem, len(resp.Items))
+	copy(items, resp.Items)
+	statuses := make([]ProviderStatus, len(resp.Statuses))
+	for i, st := range resp.Statuses {
+		if st.OK && st.Count > 0 {
+			st.Cached = true
+		}
+		statuses[i] = st
+	}
+	return SearchResponse{Items: items, Statuses: statuses}
+}
+
 // Search queries matching providers concurrently; a failing or slow provider never aborts others.
 func (s *Service) Search(ctx context.Context, q SearchQuery) SearchResponse {
 	if q.Limit <= 0 {
@@ -75,6 +141,34 @@ func (s *Service) Search(ctx context.Context, q SearchQuery) SearchResponse {
 	}
 	if q.Type == "" {
 		q.Type = "all"
+	}
+
+	normQuery := strings.ToLower(strings.TrimSpace(q.Query))
+	cacheType := q.Type
+	if normQuery == "" && cacheType == "all" {
+		cacheType = "anime"
+	}
+	memKey := fmt.Sprintf("v2:%s:%s:%d", normQuery, cacheType, q.Limit)
+
+	var call *searchCall
+	if s.cache != nil {
+		s.searchMu.Lock()
+		if entry, ok := s.searchMem[memKey]; ok && time.Now().Before(entry.expiresAt) {
+			s.searchMu.Unlock()
+			return cloneSearchResponseCached(entry.resp)
+		}
+		if inflight, ok := s.searchInFlight[memKey]; ok {
+			s.searchMu.Unlock()
+			select {
+			case <-inflight.done:
+				return cloneSearchResponseCached(inflight.resp)
+			case <-ctx.Done():
+				return SearchResponse{Items: []CatalogItem{}, Statuses: []ProviderStatus{}}
+			}
+		}
+		call = &searchCall{done: make(chan struct{})}
+		s.searchInFlight[memKey] = call
+		s.searchMu.Unlock()
 	}
 
 	type provResult struct {
@@ -86,12 +180,29 @@ func (s *Service) Search(ctx context.Context, q SearchQuery) SearchResponse {
 	results := make([]provResult, len(s.providers))
 	var wg sync.WaitGroup
 
+	ttl := s.cacheTTL
+	if normQuery == "" && ttl < time.Hour {
+		ttl = time.Hour
+	}
+
 	for i, p := range s.providers {
+		if sf, ok := p.(SearchFilter); ok && !sf.CanSearch(q) {
+			results[i] = provResult{
+				idx: i,
+				status: ProviderStatus{
+					Provider: p.Name(),
+					OK:       true,
+					Count:    0,
+				},
+			}
+			continue
+		}
+
 		wg.Add(1)
 		go func(idx int, prov CatalogProvider) {
 			defer wg.Done()
 			started := time.Now()
-			cacheKey := fmt.Sprintf("search:%s:%s:%s:%d", prov.Name(), strings.ToLower(strings.TrimSpace(q.Query)), q.Type, q.Limit)
+			cacheKey := fmt.Sprintf("search:v2:%s:%s:%s:%d", prov.Name(), normQuery, cacheType, q.Limit)
 			var cached []CatalogItem
 			if s.cache != nil && s.cache.Get(ctx, cacheKey, &cached) {
 				results[idx] = provResult{
@@ -139,7 +250,7 @@ func (s *Service) Search(ctx context.Context, q SearchQuery) SearchResponse {
 			}
 
 			if s.cache != nil && len(items) > 0 {
-				s.cache.Set(ctx, cacheKey, prov.Name(), items, s.cacheTTL)
+				s.cache.Set(ctx, cacheKey, prov.Name(), items, ttl)
 			}
 			results[idx] = provResult{
 				idx:   idx,
@@ -164,6 +275,27 @@ func (s *Service) Search(ctx context.Context, q SearchQuery) SearchResponse {
 		resp.Items = append(resp.Items, r.items...)
 	}
 	resp.Items = DedupeAndRankCatalogItems(q.Query, resp.Items)
+	if q.Limit > 0 && len(resp.Items) > q.Limit {
+		resp.Items = resp.Items[:q.Limit]
+	}
+
+	if call != nil {
+		s.searchMu.Lock()
+		if len(resp.Items) > 0 {
+			if len(s.searchMem) >= 64 {
+				clear(s.searchMem)
+			}
+			s.searchMem[memKey] = cachedSearchEntry{
+				resp:      resp,
+				expiresAt: time.Now().Add(min(ttl, 5*time.Minute)),
+			}
+		}
+		delete(s.searchInFlight, memKey)
+		call.resp = resp
+		close(call.done)
+		s.searchMu.Unlock()
+	}
+
 	return resp
 }
 
@@ -319,7 +451,11 @@ func (s *Service) Subtitles(ctx context.Context, q SubtitleQuery) SubtitlesRespo
 		}
 	}
 	sort.SliceStable(resp.Tracks, func(i, j int) bool {
-		return subLangRank(resp.Tracks[i].Lang) < subLangRank(resp.Tracks[j].Lang)
+		li, lj := subLangRank(resp.Tracks[i].Lang), subLangRank(resp.Tracks[j].Lang)
+		if li != lj {
+			return li < lj
+		}
+		return SubtitleCandidateScore(resp.Tracks[i]) > SubtitleCandidateScore(resp.Tracks[j])
 	})
 	return resp
 }
@@ -337,7 +473,7 @@ func (s *Service) SearchVideos(ctx context.Context, q VideoQuery) VideosResponse
 			q.Episode = 1
 		}
 	}
-	cacheKey := fmt.Sprintf("videos:v4:%s:%s:%s:%s:%s:%s:%s:%d:%d:%d:%d:%v",
+	cacheKey := fmt.Sprintf("videos:v5:%s:%s:%s:%s:%s:%s:%s:%d:%d:%d:%d:%v",
 		strings.ToLower(strings.TrimSpace(q.Title)),
 		strings.ToLower(strings.TrimSpace(q.TitleEn)),
 		strings.ToLower(strings.TrimSpace(q.TitleRu)),
@@ -427,7 +563,7 @@ func (s *Service) SearchCharacters(ctx context.Context, q CharacterSearchQuery) 
 	if s.charSearcher == nil {
 		return CharacterSearchResponse{Characters: []CharacterSearchResult{}, Source: "disabled"}
 	}
-	cacheKey := fmt.Sprintf("chars:v4:%s:%d:%d:%s:%d:%d:%s:%s",
+	cacheKey := fmt.Sprintf("chars:v7:%s:%d:%d:%s:%d:%d:%s:%s",
 		strings.ToLower(strings.TrimSpace(q.Query)),
 		q.MALID, q.AniDBID,
 		q.IMDbID, q.Season, q.Episode, q.Type,

@@ -1,0 +1,33 @@
+# Air (live reload) for the DubDesk Go backend.
+# Run from backend/: `air` or `mise run dev:air` from the repo root.
+# Pass CLI flags to dubdesk after `--`, e.g.:
+#   air -- --dev-proxy http://127.0.0.1:5173
+# (mise run dev:air задаёт DUBDESK_DATA_DIR из mise.toml; при прямом запуске
+#  air из backend/ данные попадут в backend/.dubdesk-data.)
+
+root = "."
+tmp_dir = "tmp"
+
+[build]
+# Zero-CGo invariant (modernc.org/sqlite) must hold in hot builds too.
+cmd = "CGO_ENABLED=0 go build -o ./tmp/dubdesk ./cmd/dubdesk"
+entrypoint = ["./tmp/dubdesk"]
+include_ext = ["go", "tpl", "tmpl", "html"]
+exclude_dir = ["tmp", "dist", "node_modules", ".git"]
+exclude_regex = ["_test\\.go"]
+delay = 300
+stop_on_error = true
+send_interrupt = true
+# main.go graceful shutdown budget is 5s (http.Server.Shutdown).
+kill_delay = 6000
+log = "air.log"
+
+[build.windows]
+cmd = "set CGO_ENABLED=0&& go build -o ./tmp/dubdesk.exe ./cmd/dubdesk"
+entrypoint = ["tmp\\dubdesk.exe"]
+
+[log]
+time = true
+
+[screen]
+clear_on_rebuild = false

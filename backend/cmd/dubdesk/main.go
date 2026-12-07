@@ -104,7 +104,14 @@ func main() {
 
 	mediaDetector := media.NewDetector(*ffmpegPath, *ffprobePath)
 	mediaDetector.SetDataDir(absDataDir)
-	mediaEnv := mediaDetector.Detect(rootCtx)
+	resolvedFFmpeg, resolvedFFprobe := mediaDetector.ResolvePaths()
+	mediaEnv := media.EnvStatus{
+		FFmpegPath:  resolvedFFmpeg,
+		FFprobePath: resolvedFFprobe,
+		Available:   resolvedFFmpeg != "" && resolvedFFprobe != "",
+		HWEncoder:   "libx264",
+	}
+	go func() { _ = mediaDetector.Detect(rootCtx) }()
 
 	hub := room.NewHub(rootCtx)
 

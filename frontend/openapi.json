@@ -664,6 +664,15 @@
           "score": {
             "type": "string"
           },
+          "score_sources": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogScoreSource"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "synopsis": {
             "type": "string"
           },
@@ -692,6 +701,26 @@
           "provider",
           "title_en",
           "type"
+        ],
+        "type": "object"
+      },
+      "CatalogScoreSource": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "score": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "label",
+          "score"
         ],
         "type": "object"
       },
@@ -873,6 +902,15 @@
           },
           "avatar": {
             "type": "string"
+          },
+          "avatars": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "gender": {
             "type": "string"

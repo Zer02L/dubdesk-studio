@@ -110,6 +110,49 @@ func (s *SubtitleDiscoveryService) SearchExtraSubtitles(ctx context.Context, q c
 		}()
 	}
 
+	// 1b. SubDL (enabled with SUBDL_API_KEY; RU + EN by IMDb id or title)
+	if apiKey := SubDLAPIKey(); apiKey != "" && (hasValidIMDb || cleanTitle != "") {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			started := time.Now()
+			tracks, err := FetchSubDLSubtitles(ctx, s.Client, apiKey, q.IMDbID, cleanTitle, season, episode, isMovie)
+			mu.Lock()
+			for _, t := range tracks {
+				pushTrack(t)
+			}
+			statuses = append(statuses, catalog.ProviderStatus{
+				Provider:  "subdl",
+				OK:        err == nil,
+				LatencyMs: time.Since(started).Milliseconds(),
+				Count:     len(tracks),
+				Error:     errString(err),
+			})
+			mu.Unlock()
+		}()
+	}
+
+	// 1c. Internet Archive standalone subtitle files (keyless source)
+	if cleanTitle != "" || titleRu != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			started := time.Now()
+			tracks := FetchInternetArchiveSubtitles(ctx, s.Client, cleanTitle, titleRu, season, episode, isMovie)
+			mu.Lock()
+			for _, t := range tracks {
+				pushTrack(t)
+			}
+			statuses = append(statuses, catalog.ProviderStatus{
+				Provider:  "archive_org_subtitles",
+				OK:        true,
+				LatencyMs: time.Since(started).Milliseconds(),
+				Count:     len(tracks),
+			})
+			mu.Unlock()
+		}()
+	}
+
 	// 2. AniSub.tv VTT synced subtitles
 	isAnimeSubTarget := q.Type == "anime" || q.MALID > 0 || q.AniLibriaID > 0
 	if isAnimeSubTarget && (cleanTitle != "" || titleRu != "") {
@@ -322,23 +365,36 @@ func (s *SubtitleDiscoveryService) FetchBestSubtitles(ctx context.Context, q cat
 		var bestTrack *catalog.SubtitleTrack
 		var bestRaw []byte
 		bestScore := -1.0
-		for _, tr := range list {
+		seenContent := make(map[string]struct{}, len(list))
+		// Candidates arrive best-first; cap downloads to keep auto-import within
+		// the 15s FetchBestSubtitles budget even when many sources respond.
+		attempts := min(len(list), 5)
+		for _, tr := range list[:attempts] {
 			raw, err := DownloadOnlineSubtitle(ctx, s.Client, tr.URL)
 			if err != nil {
 				continue
 			}
-			sc := scoreDownloadedSubtitleQuality(string(raw), expectedLang)
-			if sc < 0 {
+			// Same cues re-uploaded to several aggregators should not win twice.
+			hash := SubtitleContentHash(raw)
+			if _, dup := seenContent[hash]; dup {
 				continue
 			}
-			trCopy := tr
-			if sc >= 55 {
-				return &trCopy, raw
+			seenContent[hash] = struct{}{}
+			contentScore := scoreDownloadedSubtitleQuality(string(raw), expectedLang)
+			if contentScore < 0 {
+				continue
 			}
-			if sc > bestScore {
-				bestScore = sc
+			// Combine the downloaded text quality with source reputation: a short
+			// dump from a subtitle farm must not outrank a clean ASS from a fansub.
+			combined := 0.55*contentScore + 0.45*SubtitleCandidateScore(tr)
+			trCopy := tr
+			if combined > bestScore {
+				bestScore = combined
 				bestTrack = &trCopy
 				bestRaw = raw
+			}
+			if combined >= 92 {
+				break
 			}
 		}
 		return bestTrack, bestRaw

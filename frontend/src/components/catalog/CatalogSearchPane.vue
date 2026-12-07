@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Film, Loader2, Search, Tv } from '@lucide/vue';
+import { Film, Loader2, Search, Tv, X } from '@lucide/vue';
 import { proxiedImageUrl, type CatalogItem } from '../../api/client';
 
 const props = defineProps<{
@@ -46,6 +46,25 @@ function markImgBroken(id: string): void {
   next.add(id);
   brokenImages.value = next;
 }
+
+function formatScoreBadge(item: CatalogItem): string {
+  const sources = item.score_sources;
+  if (sources && sources.length > 0) {
+    const primary = sources[0];
+    return sources.length > 1
+      ? `★ ${primary.score} · ${primary.label} +${sources.length - 1}`
+      : `★ ${primary.score} · ${primary.label}`;
+  }
+  return `★ ${item.score}`;
+}
+
+function formatScoreTooltip(item: CatalogItem): string {
+  const sources = item.score_sources;
+  if (sources && sources.length > 0) {
+    return sources.map((s) => `${s.label}: ${s.score}`).join(' · ');
+  }
+  return item.score ? `Оценка: ${item.score}` : '';
+}
 </script>
 
 <template>
@@ -59,9 +78,18 @@ function markImgBroken(id: string): void {
             type="text"
             aria-label="Поиск аниме, сериалов и фильмов"
             placeholder="Аниме, сериал или фильм..."
-            class="w-full rounded border border-hairline bg-elevated py-1.5 pr-2 pl-8 text-xs text-ink placeholder:text-ink-subtle"
+            class="w-full rounded border border-hairline bg-elevated py-1.5 pr-7 pl-8 text-xs text-ink placeholder:text-ink-subtle"
             @input="emit('update:query', ($event.target as HTMLInputElement).value)"
           />
+          <button
+            v-if="props.query"
+            type="button"
+            aria-label="Очистить поиск"
+            class="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-ink-subtle hover:text-ink"
+            @click="emit('update:query', ''); emit('search')"
+          >
+            <X class="h-3.5 w-3.5" />
+          </button>
         </div>
         <button
           type="submit"
@@ -111,7 +139,14 @@ function markImgBroken(id: string): void {
     <div class="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
       <div v-if="props.loading && props.items.length === 0" class="flex items-center justify-center gap-2 py-12 text-ink-muted">
         <Loader2 class="h-4 w-4 animate-spin text-amber" />
-        <span>Поиск по Shikimori, AniLibria, Jikan, YummyAnime, Cinemeta...</span>
+        <span>{{ props.query.trim() ? 'Поиск по Shikimori, AniLibria, Jikan, YummyAnime, Cinemeta...' : 'Загрузка топа аниме по оценкам...' }}</span>
+      </div>
+
+      <div
+        v-if="!props.query.trim() && props.items.length > 0 && (props.mediaType === 'all' || props.mediaType === 'anime')"
+        class="px-1 pb-0.5 text-[10px] font-semibold tracking-wide text-ink-subtle uppercase"
+      >
+        Топ аниме по оценкам
       </div>
 
       <button
@@ -148,9 +183,10 @@ function markImgBroken(id: string): void {
             </h4>
             <span
               v-if="item.score"
-              class="shrink-0 rounded bg-amber/15 px-1 py-0.2 font-mono-tabular text-[10px] font-bold text-amber"
+              :title="formatScoreTooltip(item)"
+              class="shrink-0 rounded bg-amber/15 px-1.5 py-0.2 font-mono-tabular text-[10px] font-bold text-amber"
             >
-              ★ {{ item.score }}
+              {{ formatScoreBadge(item) }}
             </span>
           </div>
           <p class="line-clamp-1 text-[11px] text-ink-muted">{{ item.title_en }}</p>

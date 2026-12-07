@@ -13,6 +13,20 @@ export const STUDIO_PALETTE = [
   '#06B6D4',
 ] as const;
 
+export const ACTOR_VOICE_TYPES = [
+  'Тенор · универсальный',
+  'Лирический тенор',
+  'Драматический тенор',
+  'Баритон',
+  'Бас',
+  'Сопрано',
+  'Меццо-сопрано',
+  'Контральто / Альт',
+  'Детский / Юный',
+  'Характерный / Гротеск',
+  'Универсальный голос',
+] as const;
+
 export const SUBTITLE_FONTS = [
   { id: 'Manrope', label: 'Manrope (Современный UI)' },
   { id: 'Montserrat', label: 'Montserrat (Кино / Фансаб)' },
@@ -164,6 +178,7 @@ export const VIDEO_PROVIDER_SITE_MAP: Record<string, string> = {
   animejoy: 'animejoy.ru',
   rutube: 'rutube.ru',
   anilibria: 'anilibria.top',
+  jutsu_tv: 'jutsu.tv',
 };
 
 export const PRIORITY_VIDEO_PROVIDERS = new Set(['yummyanime_tv', 'kodik_yummy', 'anisubtv']);

@@ -21,13 +21,22 @@ export function useFullscreenTimeline(stageContainerEl: Ref<HTMLElement | null>)
     }
   }
 
-  function toggleFullscreen(): void {
+  function requestFullscreen(): void {
     const el = stageContainerEl.value;
-    if (!el) return;
-    if (!document.fullscreenElement) {
-      void el.requestFullscreen?.().catch(() => {});
+    if (!el || document.fullscreenElement) return;
+    void el.requestFullscreen?.().catch(() => {});
+  }
+
+  function exitFullscreen(): void {
+    if (!document.fullscreenElement) return;
+    void document.exitFullscreen?.().catch(() => {});
+  }
+
+  function toggleFullscreen(): void {
+    if (document.fullscreenElement) {
+      exitFullscreen();
     } else {
-      void document.exitFullscreen?.().catch(() => {});
+      requestFullscreen();
     }
   }
 
@@ -85,6 +94,8 @@ export function useFullscreenTimeline(stageContainerEl: Ref<HTMLElement | null>)
     fullscreenTimelineMode,
     scrubberHoverSec,
     toggleFullscreen,
+    requestFullscreen,
+    exitFullscreen,
     handleScrubberAreaEnter,
     handleScrubberAreaLeave,
     handleFullscreenTimelineDragChange,

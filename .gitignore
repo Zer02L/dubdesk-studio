@@ -9,6 +9,7 @@ projects/
 backend/dist/
 backend/cmd/dubdesk/dist/*
 !backend/cmd/dubdesk/dist/.keep
+backend/tmp/
 
 # Frontend
 frontend/dist/

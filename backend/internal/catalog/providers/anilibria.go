@@ -278,6 +278,11 @@ func FindMatchingAniLibriaRelease(ctx context.Context, client *http.Client, base
 	return full
 }
 
+func (a *AniLibria) CanSearch(q catalog.SearchQuery) bool {
+	return (q.Type == "" || q.Type == "all" || q.Type == "anime" || q.Type == "movie") &&
+		strings.TrimSpace(q.Query) != ""
+}
+
 func (a *AniLibria) Search(ctx context.Context, q catalog.SearchQuery) ([]catalog.CatalogItem, error) {
 	if q.Type != "" && q.Type != "all" && q.Type != "anime" && q.Type != "movie" {
 		return nil, nil

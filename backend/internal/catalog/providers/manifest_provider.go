@@ -63,6 +63,10 @@ func LoadManifestProviders(dir string, client *http.Client) ([]catalog.CatalogPr
 
 func (m *ManifestProvider) Name() string { return m.cfg.Name }
 
+func (m *ManifestProvider) CanSearch(q catalog.SearchQuery) bool {
+	return strings.TrimSpace(q.Query) != "" || !strings.Contains(m.cfg.SearchURL, "{{query}}")
+}
+
 func (m *ManifestProvider) Search(ctx context.Context, q catalog.SearchQuery) ([]catalog.CatalogItem, error) {
 	limit := q.Limit
 	if limit <= 0 {

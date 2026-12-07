@@ -21,6 +21,21 @@ import {
 import { decodePeaksBinary, type PeakFile } from '../audio/peaks';
 import { formatVideoSourceSite } from '../utils/studioConstants';
 
+/** Character IDs that actually speak in the current episode's cues. */
+export function episodeCharacterIds(snapshot?: ProjectSnapshotDTO | null): Set<string> {
+  const ids = new Set<string>();
+  for (const cue of snapshot?.cues || []) {
+    if (cue.character_id) ids.add(cue.character_id);
+  }
+  return ids;
+}
+
+/** Cast scoped to the current episode — whole-title extras are excluded. */
+export function charactersInCurrentEpisode(snapshot?: ProjectSnapshotDTO | null): CharacterDTO[] {
+  const ids = episodeCharacterIds(snapshot);
+  return (snapshot?.characters || []).filter((ch) => ids.has(ch.id));
+}
+
 export const useProjectStore = defineStore('project', () => {
   const projectsList = ref<ProjectDTO[]>([]);
   const snapshot = ref<ProjectSnapshotDTO | null>(null);

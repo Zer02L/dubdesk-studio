@@ -679,3 +679,47 @@ func TestBatchCharactersReplaceAndAliasSpeakerBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchCharactersDedupeAndAvatarPriority(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	cRes, err := http.Post(ts.URL+"/api/projects", "application/json", strings.NewReader(`{"title_ru":"Фрирен","title_en":"Frieren"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap api.ProjectSnapshotDTO
+	if err := json.NewDecoder(cRes.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	_ = cRes.Body.Close()
+
+	body := `{"replace":true,"characters":[
+		{"name":"Фрирен","role":"Supporting","aliases":["Frieren"]},
+		{"name":"Фрирен","role":"Main","aliases":["Frieren"],"avatar_url":"https://img/frieren.jpg"},
+		{"name":"Химмель","role":"Supporting","aliases":["Himmel"]}
+	]}`
+	res, err := http.Post(ts.URL+"/api/projects/"+snap.Project.ID+"/characters/batch", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var out struct {
+		Characters []api.CharacterDTO `json:"characters"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || len(out.Characters) != 2 {
+		t.Fatalf("expected 2 deduped characters, status=%d out=%+v", res.StatusCode, out)
+	}
+	first := out.Characters[0]
+	if first.Name != "Фрирен" || first.AvatarURL == "" || first.Role != "Main" {
+		t.Fatalf("expected illustrated Main Фрирен first, got %+v", first)
+	}
+	if out.Characters[1].Name != "Химмель" {
+		t.Fatalf("unexpected second character: %+v", out.Characters[1])
+	}
+}

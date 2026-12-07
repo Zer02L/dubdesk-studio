@@ -28,8 +28,12 @@ func NewShikimori(baseURL string, client *http.Client) *Shikimori {
 
 func (s *Shikimori) Name() string { return "shikimori" }
 
+func (s *Shikimori) CanSearch(q catalog.SearchQuery) bool {
+	return q.Type == "" || q.Type == "all" || q.Type == "anime"
+}
+
 func (s *Shikimori) Search(ctx context.Context, q catalog.SearchQuery) ([]catalog.CatalogItem, error) {
-	if q.Type != "" && q.Type != "all" && q.Type != "anime" {
+	if !s.CanSearch(q) {
 		return nil, nil
 	}
 	limit := q.Limit
@@ -70,6 +74,10 @@ func (s *Shikimori) Search(ctx context.Context, q catalog.SearchQuery) ([]catalo
 				poster = s.BaseURL + a.Image.Original
 			}
 		}
+		var scoreSources []catalog.CatalogScoreSource
+		if strings.TrimSpace(a.Score) != "" {
+			scoreSources = []catalog.CatalogScoreSource{{Source: "shikimori", Label: "Shikimori", Score: a.Score}}
+		}
 		items = append(items, catalog.CatalogItem{
 			ID:            fmt.Sprintf("shikimori:%d", a.ID),
 			Provider:      s.Name(),
@@ -82,6 +90,7 @@ func (s *Shikimori) Search(ctx context.Context, q catalog.SearchQuery) ([]catalo
 			EpisodesCount: a.Episodes,
 			Poster:        poster,
 			Score:         a.Score,
+			ScoreSources:  scoreSources,
 		})
 	}
 	return items, nil
@@ -141,6 +150,10 @@ func (s *Shikimori) Details(ctx context.Context, externalID string) (*catalog.Ca
 		year, _ = strconv.Atoi(info.AiredOn[:4])
 	}
 	poster := resolveShikimoriAssetURL(s.BaseURL, info.Image.Original)
+	var scoreSources []catalog.CatalogScoreSource
+	if strings.TrimSpace(info.Score) != "" {
+		scoreSources = []catalog.CatalogScoreSource{{Source: "shikimori", Label: "Shikimori", Score: info.Score}}
+	}
 	return &catalog.CatalogDetails{
 		Item: catalog.CatalogItem{
 			ID:            fmt.Sprintf("shikimori:%d", info.ID),
@@ -153,6 +166,7 @@ func (s *Shikimori) Details(ctx context.Context, externalID string) (*catalog.Ca
 			EpisodesCount: info.Episodes,
 			Poster:        poster,
 			Score:         info.Score,
+			ScoreSources:  scoreSources,
 			Synopsis:      info.Desc,
 		},
 		Characters: chars,
@@ -300,4 +314,22 @@ func SearchShikimoriAnimeMALID(ctx context.Context, client *http.Client, baseURL
 
 func (s *Shikimori) Subtitles(_ context.Context, _ catalog.SubtitleQuery) ([]catalog.SubtitleTrack, error) {
 	return nil, nil
+}
+
+// FetchShikimoriAnimeScore fetches the Shikimori rating string for a MAL/Shikimori anime ID.
+func FetchShikimoriAnimeScore(ctx context.Context, client *http.Client, baseURL string, malID int64) string {
+	if malID <= 0 {
+		return ""
+	}
+	if baseURL == "" {
+		baseURL = "https://shikimori.io"
+	}
+	var info struct {
+		Score string `json:"score"`
+	}
+	endpoint := fmt.Sprintf("%s/api/animes/%d", strings.TrimRight(baseURL, "/"), malID)
+	if err := doGetJSON(ctx, client, endpoint, nil, &info); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(info.Score)
 }

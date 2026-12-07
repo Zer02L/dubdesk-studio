@@ -27,8 +27,12 @@ func NewCinemeta(baseURL string, client *http.Client) *Cinemeta {
 
 func (c *Cinemeta) Name() string { return "cinemeta" }
 
+func (c *Cinemeta) CanSearch(q catalog.SearchQuery) bool {
+	return strings.TrimSpace(q.Query) != "" && q.Type != "anime"
+}
+
 func (c *Cinemeta) Search(ctx context.Context, q catalog.SearchQuery) ([]catalog.CatalogItem, error) {
-	if strings.TrimSpace(q.Query) == "" {
+	if !c.CanSearch(q) {
 		return nil, nil
 	}
 	cTypes := []string{"series", "movie"}

@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 
@@ -13,12 +14,15 @@ import (
 )
 
 var (
-	reOfficialFansub = regexp.MustCompile(`(?i)crunchyroll|subsplease|erai|wakanim|netflix|hidive`)
-	reRuFansubGroup  = regexp.MustCompile(`(?i)anilibria|crunchyroll|subsplease|erai|horrible|animedia|studioband|wakanim|netflix|kazoku|anirise|medusa|sovetromantica`)
-	reSubBatchBlock  = regexp.MustCompile(`(?i)\b(?:batch|complete|pack|trailer|pv|promo|preview)\b`)
-	reSubCatLink     = regexp.MustCompile(`href="(subs/[^"]+\.html)"[^>]*>([^<]+)<`)
-	reSubCatSrtLink  = regexp.MustCompile(`href="(/subs/[^"]+\.srt)"`)
-	reSubCatLangSuf  = regexp.MustCompile(`(?i)[-_][a-z]{2}(?:-[a-z]{2})?\.srt$`)
+	reOfficialFansub  = regexp.MustCompile(`(?i)crunchyroll|subsplease|erai|wakanim|netflix|hidive`)
+	reRuFansubGroup   = regexp.MustCompile(`(?i)anilibria|crunchyroll|subsplease|erai|horrible|animedia|studioband|wakanim|netflix|kazoku|anirise|medusa|sovetromantica`)
+	reSubBatchBlock   = regexp.MustCompile(`(?i)\b(?:batch|complete|pack|trailer|pv|promo|preview)\b`)
+	reSubCatLink      = regexp.MustCompile(`href="(subs/[^"]+\.html)"[^>]*>([^<]+)<`)
+	reSubCatSrtLink   = regexp.MustCompile(`href="(/subs/[^"]+\.srt)"`)
+	reSubCatLangSuf   = regexp.MustCompile(`(?i)[-_][a-z]{2}(?:-[a-z]{2})?\.srt$`)
+	reSubtitleFileExt = regexp.MustCompile(`(?i)\.(srt|ass|ssa|vtt|sub)$`)
+	reSubRuFilename   = regexp.MustCompile(`(?i)(?:^|[-_.\[( ])(?:ru|rus|russian|рус|русск)(?:[-_.)\] ]|$)`)
+	reSubEnFilename   = regexp.MustCompile(`(?i)(?:^|[-_.\[( ])(?:en|eng|english|англ)(?:[-_.)\] ]|$)`)
 )
 
 // FetchAnime365Subtitles queries smotret-anime.com / .co for official & fansub ASS files by MAL ID.
@@ -364,6 +368,306 @@ func fetchOpenSubtitlesRest(
 				},
 			},
 		})
+	}
+	return out
+}
+
+// subDLFile is one unwrapped subtitle file from a SubDL season pack.
+type subDLFile struct {
+	Name        string `json:"name"`
+	ReleaseName string `json:"release_name"`
+	Season      int    `json:"season"`
+	Episode     int    `json:"episode"`
+	Language    string `json:"language"`
+	Format      string `json:"format"`
+	URL         string `json:"url"`
+}
+
+type subDLSubtitle struct {
+	Name        string      `json:"name"`
+	ReleaseName string      `json:"release_name"`
+	URL         string      `json:"url"`
+	Season      int         `json:"season"`
+	Episode     int         `json:"episode"`
+	EpisodeFrom int         `json:"episode_from"`
+	EpisodeEnd  int         `json:"episode_end"`
+	FullSeason  bool        `json:"full_season"`
+	Files       []subDLFile `json:"unpack_files"`
+}
+
+type subDLResponse struct {
+	Status    bool            `json:"status"`
+	Error     string          `json:"error"`
+	Subtitles []subDLSubtitle `json:"subtitles"`
+}
+
+// SubDLAPIKey returns the optional key enabling the SubDL subtitle source.
+// Without a key the source is skipped silently, so no credentials are required.
+func SubDLAPIKey() string {
+	return strings.TrimSpace(os.Getenv("SUBDL_API_KEY"))
+}
+
+// FetchSubDLSubtitles queries the documented SubDL v1 API. It is enabled when
+// SUBDL_API_KEY is set; unpacked episode files are preferred over season zips.
+func FetchSubDLSubtitles(ctx context.Context, client *http.Client, apiKey, imdbID, title string, season, episode int, isMovie bool) ([]rankedSubTrack, error) {
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		return nil, nil
+	}
+	params := url.Values{}
+	params.Set("api_key", apiKey)
+	params.Set("languages", "RU,EN")
+	params.Set("unpack", "1")
+	params.Set("client", "custom_integration")
+	params.Set("subs_per_page", "20")
+	if reValidIMDbID.MatchString(imdbID) {
+		params.Set("imdb_id", imdbID)
+	} else if clean := strings.Join(strings.Fields(reTitleCleanPunct.ReplaceAllString(title, " ")), " "); clean != "" {
+		params.Set("film_name", clean)
+	} else {
+		return nil, nil
+	}
+	if isMovie {
+		params.Set("type", "movie")
+	} else {
+		params.Set("type", "tv")
+		if season > 0 {
+			params.Set("season_number", fmt.Sprint(season))
+		}
+		if episode > 0 {
+			params.Set("episode_number", fmt.Sprint(episode))
+		}
+	}
+	var resp subDLResponse
+	if err := doGetJSON(ctx, client, "https://api.subdl.com/api/v1/subtitles?"+params.Encode(), map[string]string{
+		"User-Agent": "DubDeskStudio/2.0",
+		"Accept":     "application/json",
+	}, &resp); err != nil {
+		return nil, err
+	}
+	if !resp.Status || len(resp.Subtitles) == 0 {
+		if resp.Error != "" {
+			return nil, fmt.Errorf("SubDL: %s", resp.Error)
+		}
+		return nil, nil
+	}
+
+	var out []rankedSubTrack
+	for _, sub := range resp.Subtitles {
+		type fileRef struct {
+			name, release, lang, format, relURL string
+			season, episode                     int
+		}
+		var files []fileRef
+		for _, f := range sub.Files {
+			files = append(files, fileRef{
+				name: f.Name, release: f.ReleaseName, lang: f.Language, format: f.Format,
+				relURL: f.URL, season: f.Season, episode: f.Episode,
+			})
+		}
+		if len(files) == 0 && sub.URL != "" {
+			files = append(files, fileRef{
+				name: sub.Name, release: sub.ReleaseName, format: "zip", relURL: sub.URL,
+				season: sub.Season, episode: sub.Episode,
+			})
+		}
+		for _, f := range files {
+			if f.relURL == "" {
+				continue
+			}
+			if !isMovie && episode > 0 && f.episode > 0 && f.episode != episode {
+				continue
+			}
+			if !isMovie && season > 0 && f.season > 0 && f.season != season {
+				continue
+			}
+			langRaw := f.lang
+			if langRaw == "" && f.name != "" {
+				langRaw = detectSubtitleLangFromFilename(f.name)
+			}
+			code, label, prio := normalizeSubtitleLangInfo(langRaw)
+			if code != "ru" && code != "en" {
+				continue
+			}
+			format := strings.ToUpper(strings.TrimSpace(f.format))
+			if format == "" {
+				format = "SRT"
+			}
+			dl := catalog.SanitizeHTTPSURL(f.relURL)
+			if dl == "" {
+				dl = "https://dl.subdl.com" + f.relURL
+			}
+			filename := strings.TrimSpace(f.name)
+			if filename == "" {
+				filename = fmt.Sprintf("%s_S%02dE%02d_%s.%s", imdbID, season, episode, code, strings.ToLower(format))
+			}
+			if reSubBatchBlock.MatchString(filename) && !isMovie {
+				continue
+			}
+			qScore := 64
+			if format == "ASS" || format == "SSA" {
+				qScore += 10
+			}
+			if f.episode == episode && episode > 0 {
+				qScore += 10
+			}
+			if f.release != "" && reOfficialFansub.MatchString(f.release) {
+				qScore += 8
+			}
+			out = append(out, rankedSubTrack{
+				priority:     prio,
+				qualityScore: qScore,
+				track: catalog.SubtitleTrack{
+					ID:        fmt.Sprintf("subdl-%s-%d-%d", code, len(out), f.episode),
+					Lang:      code,
+					LangLabel: label,
+					URL:       dl,
+					Filename:  filename,
+					Source:    "SubDL · " + format,
+					Format:    format,
+				},
+			})
+		}
+	}
+	return out, nil
+}
+
+type iaSearchResponse struct {
+	Response struct {
+		Docs []struct {
+			Identifier string `json:"identifier"`
+		} `json:"docs"`
+	} `json:"response"`
+}
+
+type iaMetadataResponse struct {
+	Files []struct {
+		Name   string `json:"name"`
+		Format string `json:"format"`
+		Size   string `json:"size"`
+	} `json:"files"`
+}
+
+// detectSubtitleLangFromFilename recognizes RU/EN language hints in a filename.
+func detectSubtitleLangFromFilename(name string) string {
+	lower := strings.ToLower(name)
+	if reSubRuFilename.MatchString(lower) {
+		return "ru"
+	}
+	if reSubEnFilename.MatchString(lower) {
+		return "en"
+	}
+	return ""
+}
+
+// FetchInternetArchiveSubtitles searches archive.org for standalone subtitle
+// files (keyless, HTTPS allowlisted) and scores them against title/episode.
+func FetchInternetArchiveSubtitles(ctx context.Context, client *http.Client, title, titleRu string, season, episode int, isMovie bool) []rankedSubTrack {
+	titles := make([]string, 0, 2)
+	if clean := strings.Join(strings.Fields(reTitleCleanPunct.ReplaceAllString(title, " ")), " "); len([]rune(clean)) >= 3 {
+		titles = append(titles, clean)
+	}
+	if cleanRu := strings.Join(strings.Fields(reTitleCleanPunct.ReplaceAllString(titleRu, " ")), " "); len([]rune(cleanRu)) >= 3 && (len(titles) == 0 || !strings.EqualFold(cleanRu, titles[0])) {
+		titles = append(titles, cleanRu)
+	}
+	if len(titles) == 0 {
+		return nil
+	}
+
+	seenIDs := make(map[string]struct{})
+	var ids []string
+	for _, name := range titles {
+		queries := []string{name + " subtitles"}
+		if !isMovie && episode > 0 {
+			queries = append([]string{fmt.Sprintf("%s S%02dE%02d subtitles", name, season, episode)}, queries...)
+		}
+		for _, q := range queries {
+			params := url.Values{}
+			params.Set("q", q)
+			params.Set("fl[]", "identifier")
+			params.Set("rows", "6")
+			params.Set("page", "1")
+			params.Set("output", "json")
+			var found iaSearchResponse
+			if err := doGetJSON(ctx, client, "https://archive.org/advancedsearch.php?"+params.Encode(), map[string]string{
+				"User-Agent": "DubDeskStudio/2.0",
+			}, &found); err != nil {
+				continue
+			}
+			for _, doc := range found.Response.Docs {
+				id := strings.TrimSpace(doc.Identifier)
+				if id == "" {
+					continue
+				}
+				if _, dup := seenIDs[id]; dup {
+					continue
+				}
+				seenIDs[id] = struct{}{}
+				ids = append(ids, id)
+				if len(ids) >= 8 {
+					break
+				}
+			}
+			if len(ids) >= 8 {
+				break
+			}
+		}
+	}
+
+	var out []rankedSubTrack
+	for _, id := range ids {
+		var meta iaMetadataResponse
+		if err := doGetJSON(ctx, client, "https://archive.org/metadata/"+url.PathEscape(id), map[string]string{
+			"User-Agent": "DubDeskStudio/2.0",
+		}, &meta); err != nil {
+			continue
+		}
+		for _, file := range meta.Files {
+			name := strings.TrimSpace(file.Name)
+			ext := reSubtitleFileExt.FindStringSubmatch(strings.ToLower(name))
+			if len(ext) < 2 || reSubBatchBlock.MatchString(name) {
+				continue
+			}
+			code, label, prio := normalizeSubtitleLangInfo(detectSubtitleLangFromFilename(name))
+			if code != "ru" && code != "en" {
+				continue
+			}
+			epScore := 0
+			if !isMovie && episode > 0 {
+				epScore = ScoreEpisodeFilename(name, episode)
+				if epScore == 0 && !strings.Contains(strings.ToLower(id), "s"+fmt.Sprintf("%02d", season)+"e"+fmt.Sprintf("%02d", episode)) {
+					continue
+				}
+			}
+			format := strings.ToUpper(ext[1])
+			if format == "SSA" {
+				format = "ASS"
+			}
+			qScore := 22
+			if epScore >= 80 {
+				qScore += 24
+			}
+			if format == "ASS" {
+				qScore += 10
+			}
+			if catalog.ComputeTitleSimilarity(titles[0], name) >= 0.55 {
+				qScore += 12
+			}
+			dl := "https://archive.org/download/" + url.PathEscape(id) + "/" + (&url.URL{Path: name}).EscapedPath()
+			out = append(out, rankedSubTrack{
+				priority:     prio,
+				qualityScore: qScore,
+				track: catalog.SubtitleTrack{
+					ID:        fmt.Sprintf("ia-sub-%s-%d", id, len(out)),
+					Lang:      code,
+					LangLabel: label,
+					URL:       dl,
+					Filename:  name,
+					Source:    "Archive.org · " + format,
+					Format:    format,
+				},
+			})
+		}
 	}
 	return out
 }

@@ -27,13 +27,15 @@ func FetchWikidataCastByIMDbWithEndpoint(ctx context.Context, client *http.Clien
 		return nil, fmt.Errorf("invalid IMDb ID %q", imdbID)
 	}
 
-	sparql := fmt.Sprintf(`SELECT ?char ?charLabel ?charEnLabel ?charGender ?actorGender ?actorLabel WHERE {
+	sparql := fmt.Sprintf(`SELECT ?char ?charLabel ?charEnLabel ?charGender ?actorGender ?actorLabel ?charImage ?actorImage WHERE {
   ?work wdt:P345 "%s" .
   ?work p:P161 ?stmt .
   ?stmt ps:P161 ?actor .
   ?stmt pq:P453 ?char .
   OPTIONAL { ?char wdt:P21 ?charGender . }
   OPTIONAL { ?actor wdt:P21 ?actorGender . }
+  OPTIONAL { ?char wdt:P18 ?charImage . }
+  OPTIONAL { ?actor wdt:P18 ?actorImage . }
   OPTIONAL { ?char rdfs:label ?charEnLabel . FILTER(LANG(?charEnLabel) = "en") }
   SERVICE wikibase:label { bd:serviceParam wikibase:language "ru,en". }
 } LIMIT 40`, cleanID)
@@ -51,6 +53,8 @@ func FetchWikidataCastByIMDbWithEndpoint(ctx context.Context, client *http.Clien
 				CharGender  struct{ Value string `json:"value"` } `json:"charGender"`
 				ActorGender struct{ Value string `json:"value"` } `json:"actorGender"`
 				ActorLabel  struct{ Value string `json:"value"` } `json:"actorLabel"`
+				CharImage   struct{ Value string `json:"value"` } `json:"charImage"`
+				ActorImage  struct{ Value string `json:"value"` } `json:"actorImage"`
 			} `json:"bindings"`
 		} `json:"results"`
 	}
@@ -79,11 +83,18 @@ func FetchWikidataCastByIMDbWithEndpoint(ctx context.Context, client *http.Clien
 		if gender == "" {
 			gender = parseWikidataGenderIRI(b.ActorGender.Value)
 		}
+		avatar := normalizeWikimediaImageURL(b.CharImage.Value)
+		if avatar == "" {
+			avatar = normalizeWikimediaImageURL(b.ActorImage.Value)
+		}
 
 		iri := strings.TrimSpace(b.Char.Value)
 		if idx, exists := byIRI[iri]; exists && iri != "" {
 			if out[idx].Gender == "" && gender != "" {
 				out[idx].Gender = gender
+			}
+			if out[idx].Avatar == "" && avatar != "" {
+				out[idx].Avatar = avatar
 			}
 			out[idx].Aliases = buildCharacterAliases(append(out[idx].Aliases, b.CharEnLabel.Value, b.ActorLabel.Value)...)
 			continue
@@ -112,6 +123,7 @@ func FetchWikidataCastByIMDbWithEndpoint(ctx context.Context, client *http.Clien
 			Name:    name,
 			Role:    role,
 			Gender:  gender,
+			Avatar:  avatar,
 			Aliases: buildCharacterAliases(name, b.CharEnLabel.Value, b.ActorLabel.Value),
 		})
 		if len(out) >= 24 {
@@ -119,6 +131,20 @@ func FetchWikidataCastByIMDbWithEndpoint(ctx context.Context, client *http.Clien
 		}
 	}
 	return out, nil
+}
+
+func normalizeWikimediaImageURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "http://commons.wikimedia.org/") {
+		trimmed = "https://" + strings.TrimPrefix(trimmed, "http://")
+	}
+	if strings.HasPrefix(trimmed, "https://commons.wikimedia.org/wiki/Special:FilePath/") && !strings.Contains(trimmed, "?") {
+		trimmed += "?width=320"
+	}
+	return catalog.SanitizeHTTPSURL(trimmed)
 }
 
 func parseWikidataGenderIRI(iri string) string {

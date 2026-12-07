@@ -137,7 +137,7 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
       <button
         type="button"
-        :title="isFullscreen ? 'Выйти из полноэкранного режима' : 'Во весь экран'"
+        :title="isFullscreen ? 'Выйти из кинорежима' : 'Кинорежим (во весь экран)'"
         class="rounded border border-hairline bg-elevated p-1 text-ink-muted hover:border-border-strong hover:text-ink transition-colors"
         @click="emit('toggle-fullscreen')"
       >

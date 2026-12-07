@@ -32,7 +32,7 @@ export type WorkloadReport = NonNullArrays<components['schemas']['WorkloadReport
 export type ActorConflict = components['schemas']['ActorConflict'];
 export type ActorWorkload = NonNullArrays<components['schemas']['ActorWorkload']>;
 export type SystemHealth = NonNullArrays<components['schemas']['SystemHealthOutputBody']>;
-export type CatalogItem = components['schemas']['CatalogItem'];
+export type CatalogItem = NonNullArrays<components['schemas']['CatalogItem']>;
 export type CatalogDetails = NonNullArrays<components['schemas']['CatalogDetails']>;
 export type SubtitleTrack = components['schemas']['SubtitleTrack'];
 export type SearchResponse = NonNullArrays<components['schemas']['SearchResponse']>;
@@ -75,9 +75,17 @@ export function normalizeWorkload(raw: components['schemas']['WorkloadReport']):
   };
 }
 
+export function normalizeCatalogItem(raw: components['schemas']['CatalogItem']): CatalogItem {
+  return {
+    ...raw,
+    score_sources: raw.score_sources || [],
+  };
+}
+
 export function normalizeCatalogDetails(raw: components['schemas']['CatalogDetails']): CatalogDetails {
   return {
     ...raw,
+    item: normalizeCatalogItem(raw.item),
     characters: (raw.characters || []).map((c) => ({ ...c, aliases: c.aliases || [] })),
     episodes: raw.episodes || [],
   };
@@ -85,7 +93,7 @@ export function normalizeCatalogDetails(raw: components['schemas']['CatalogDetai
 
 export function normalizeSearchResponse(raw: components['schemas']['SearchResponse']): SearchResponse {
   return {
-    items: raw.items || [],
+    items: (raw.items || []).map(normalizeCatalogItem),
     statuses: raw.statuses || [],
   };
 }
@@ -114,7 +122,7 @@ export function normalizeAudioTracksResponse(raw: components['schemas']['AudioTr
 export function normalizeCharacterSearchResponse(raw: components['schemas']['CharacterSearchResponse']): CharacterSearchResponse {
   return {
     ...raw,
-    characters: (raw.characters || []).map((c) => ({ ...c, aliases: c.aliases || [] })),
+    characters: (raw.characters || []).map((c) => ({ ...c, aliases: c.aliases || [], avatars: c.avatars || [] })),
   };
 }
 

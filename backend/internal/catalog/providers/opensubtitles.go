@@ -33,6 +33,8 @@ func NewOpenSubtitles(restBase, stremBase string, client *http.Client) *OpenSubt
 
 func (o *OpenSubtitles) Name() string { return "opensubtitles" }
 
+func (o *OpenSubtitles) CanSearch(_ catalog.SearchQuery) bool { return false }
+
 func (o *OpenSubtitles) Search(_ context.Context, _ catalog.SearchQuery) ([]catalog.CatalogItem, error) {
 	return nil, nil
 }

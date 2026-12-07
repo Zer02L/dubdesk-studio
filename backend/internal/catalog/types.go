@@ -24,24 +24,32 @@ type SubtitleQuery struct {
 	PreferOriginal bool   `json:"prefer_original,omitempty"`
 }
 
+// CatalogScoreSource identifies a rating provider and its score for a catalog item.
+type CatalogScoreSource struct {
+	Source string `json:"source"`
+	Label  string `json:"label"`
+	Score  string `json:"score"`
+}
+
 // CatalogItem represents a normalized anime/series/movie search result.
 type CatalogItem struct {
-	ID            string `json:"id"`
-	Provider      string `json:"provider"`
-	MALID         int64  `json:"mal_id,omitempty"`
-	AniDBID       int64  `json:"anidb_id,omitempty"`
-	AniLibriaID   int64  `json:"anilibria_id,omitempty"`
-	IMDbID        string `json:"imdb_id,omitempty"`
-	TitleEn       string `json:"title_en"`
-	TitleRomaji   string `json:"title_romaji,omitempty"`
-	TitleRu       string `json:"title_ru,omitempty"`
-	TitleJa       string `json:"title_ja,omitempty"`
-	Type          string `json:"type"` // "anime" | "series" | "movie"
-	Year          int    `json:"year,omitempty"`
-	EpisodesCount int    `json:"episodes_count,omitempty"`
-	Poster        string `json:"poster,omitempty"`
-	Score         string `json:"score,omitempty"`
-	Synopsis      string `json:"synopsis,omitempty"`
+	ID            string               `json:"id"`
+	Provider      string               `json:"provider"`
+	MALID         int64                `json:"mal_id,omitempty"`
+	AniDBID       int64                `json:"anidb_id,omitempty"`
+	AniLibriaID   int64                `json:"anilibria_id,omitempty"`
+	IMDbID        string               `json:"imdb_id,omitempty"`
+	TitleEn       string               `json:"title_en"`
+	TitleRomaji   string               `json:"title_romaji,omitempty"`
+	TitleRu       string               `json:"title_ru,omitempty"`
+	TitleJa       string               `json:"title_ja,omitempty"`
+	Type          string               `json:"type"` // "anime" | "series" | "movie"
+	Year          int                  `json:"year,omitempty"`
+	EpisodesCount int                  `json:"episodes_count,omitempty"`
+	Poster        string               `json:"poster,omitempty"`
+	Score         string               `json:"score,omitempty"`
+	ScoreSources  []CatalogScoreSource `json:"score_sources,omitempty"`
+	Synopsis      string               `json:"synopsis,omitempty"`
 }
 
 // CatalogCharacter describes a voice-castable character returned by a provider.
@@ -116,12 +124,15 @@ type CharacterSearchResult struct {
 	Role       string   `json:"role"`
 	Gender     string   `json:"gender,omitempty"`
 	Avatar     string   `json:"avatar,omitempty"`
+	Avatars    []string `json:"avatars,omitempty"`
 	Source     string   `json:"source"`
 	AnimeTitle string   `json:"anime_title,omitempty"`
 	Note       string   `json:"note,omitempty"`
-	Aliases    []string `json:"aliases,omitempty"`
-	AniDBID    int64    `json:"anidb_id,omitempty"`
-	MALID      int64    `json:"mal_id,omitempty"`
+	Aliases     []string `json:"aliases,omitempty"`
+	AniDBID     int64    `json:"anidb_id,omitempty"`
+	MALID       int64    `json:"mal_id,omitempty"`
+	MediaMALIDs []int64  `json:"-"`
+	MediaTitles []string `json:"-"`
 }
 
 // CharacterSearchResponse returns found characters and metadata warnings (e.g. AniDB config).
@@ -261,4 +272,10 @@ type BestSubtitlesFetcher interface {
 // to run alongside standard CatalogProvider.Subtitles calls.
 type SubtitleExtraSearcher interface {
 	SearchExtraSubtitles(ctx context.Context, q SubtitleQuery) ([]SubtitleTrack, []ProviderStatus)
+}
+
+// SearchFilter is an optional interface providers can implement to skip
+// Search calls (and rate-limiter waits/cache lookups) when a query is not applicable.
+type SearchFilter interface {
+	CanSearch(q SearchQuery) bool
 }

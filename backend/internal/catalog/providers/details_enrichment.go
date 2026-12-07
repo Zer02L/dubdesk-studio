@@ -106,8 +106,18 @@ func (d *DetailsEnrichmentService) enrichMALAnime(ctx context.Context, det *cata
 	var aniZip *AniZipMapping
 	var alChars []AniListCharacterMeta
 	var shikiChars []catalog.CatalogCharacter
+	var shikiScore string
 	var matchedAL *AniLibriaRelease
 	var resolvedIMDb string
+
+	hasShikiScore := false
+	for _, s := range det.Item.ScoreSources {
+		if strings.EqualFold(s.Source, "shikimori") && s.Score != "" {
+			hasShikiScore = true
+			break
+		}
+	}
+	needShikiScore := !strings.EqualFold(providerName, "shikimori") && !hasShikiScore && malID > 0
 
 	needShikiRoles := !strings.EqualFold(providerName, "shikimori") || len(det.Characters) == 0
 	var wg sync.WaitGroup
@@ -139,7 +149,24 @@ func (d *DetailsEnrichmentService) enrichMALAnime(ctx context.Context, det *cata
 			shikiChars = FetchShikimoriAnimeRoles(ctx, d.Client, d.shikiBase(), malID)
 		}()
 	}
+	if needShikiScore {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			shikiScore = FetchShikimoriAnimeScore(ctx, d.Client, d.shikiBase(), malID)
+		}()
+	}
 	wg.Wait()
+
+	if shikiScore != "" {
+		det.Item.ScoreSources = catalog.MergeScoreSources(
+			det.Item.ScoreSources,
+			catalog.CatalogScoreSource{Source: "shikimori", Label: "Shikimori", Score: shikiScore},
+		)
+		if det.Item.Score == "" {
+			det.Item.Score = shikiScore
+		}
+	}
 
 	if aniZip != nil {
 		if det.Item.AniDBID == 0 && aniZip.AniDBID > 0 {
@@ -405,11 +432,61 @@ func MergeAnimeCast(
 		})
 	}
 
-	sort.SliceStable(out, func(i, j int) bool {
-		return out[i].Role == "Main" && out[j].Role != "Main"
+	deduped := dedupeCatalogCharacters(out)
+	sort.SliceStable(deduped, func(i, j int) bool {
+		return deduped[i].Role == "Main" && deduped[j].Role != "Main"
 	})
-	if len(out) > limit {
-		out = out[:limit]
+	if limit > 0 && len(deduped) > limit {
+		deduped = deduped[:limit]
+	}
+	return deduped
+}
+
+// dedupeCatalogCharacters collapses entries that share a normalized name/alias
+// and keeps the illustrated variant. Order is left untouched so AniList
+// [ROLE, RELEVANCE] ordering survives enrichment.
+func dedupeCatalogCharacters(chars []catalog.CatalogCharacter) []catalog.CatalogCharacter {
+	seen := make(map[string]int, len(chars)*2)
+	out := make([]catalog.CatalogCharacter, 0, len(chars))
+	for _, ch := range chars {
+		keys := []string{catalog.NormalizeCharNameKey(ch.Name)}
+		for _, al := range ch.Aliases {
+			keys = append(keys, catalog.NormalizeCharNameKey(al))
+		}
+		target := -1
+		for _, k := range keys {
+			if idx, ok := seen[k]; ok {
+				target = idx
+				break
+			}
+		}
+		if target < 0 {
+			target = len(out)
+			out = append(out, ch)
+		} else {
+			prev := &out[target]
+			if prev.Avatar == "" {
+				prev.Avatar = ch.Avatar
+			}
+			if prev.Gender == "" {
+				prev.Gender = ch.Gender
+			}
+			if prev.Role != "Main" && strings.EqualFold(ch.Role, "Main") {
+				prev.Role = "Main"
+			}
+			names := append(append([]string{prev.Name}, prev.Aliases...), ch.Name)
+			prev.Aliases = buildCharacterAliases(append(names, ch.Aliases...)...)
+		}
+		merged := out[target]
+		keys = []string{catalog.NormalizeCharNameKey(merged.Name)}
+		for _, al := range merged.Aliases {
+			keys = append(keys, catalog.NormalizeCharNameKey(al))
+		}
+		for _, k := range keys {
+			if k != "" {
+				seen[k] = target
+			}
+		}
 	}
 	return out
 }

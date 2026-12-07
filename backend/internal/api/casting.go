@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/casting"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store/sqlc"
 	"github.com/google/uuid"
 )
@@ -218,22 +220,69 @@ func (s *Server) registerCastingRoutes() {
 		if err != nil {
 			return nil, humaInternal(err)
 		}
-		known := make(map[string]struct{}, len(existing)*2)
+		known := newCharNameMatcher(len(existing))
 		paletteIdx := len(existing)
 		if in.Body.Replace {
 			paletteIdx = 0
 		} else {
-			for _, ch := range existing {
-				if k := strings.ToLower(strings.TrimSpace(ch.Name)); k != "" {
-					known[k] = struct{}{}
+			for i := range existing {
+				ch := &existing[i]
+				known.register(ch, decodeAliasesJSON(ch.AliasesJson))
+			}
+		}
+
+		// Collapse duplicates before insert: one character per normalized
+		// name/alias, keeping the variant with an avatar and merging aliases.
+		ordered := make([]BatchCharItem, 0, len(in.Body.Characters))
+		indexByKey := make(map[string]int, len(in.Body.Characters)*2)
+		keysOf := func(c BatchCharItem) []string {
+			keys := []string{catalog.NormalizeCharNameKey(c.Name)}
+			for _, al := range c.Aliases {
+				keys = append(keys, catalog.NormalizeCharNameKey(al))
+			}
+			return keys
+		}
+		for _, item := range in.Body.Characters {
+			if strings.TrimSpace(item.Name) == "" {
+				continue
+			}
+			target := -1
+			for _, k := range keysOf(item) {
+				if idx, ok := indexByKey[k]; ok {
+					target = idx
+					break
 				}
-				for _, al := range decodeAliasesJSON(ch.AliasesJson) {
-					if k := strings.ToLower(strings.TrimSpace(al)); k != "" {
-						known[k] = struct{}{}
-					}
+			}
+			if target < 0 {
+				target = len(ordered)
+				ordered = append(ordered, item)
+			} else {
+				prev := &ordered[target]
+				if prev.AvatarURL == "" {
+					prev.AvatarURL = item.AvatarURL
+				}
+				if prev.Role != "Main" && item.Role == "Main" {
+					prev.Role = item.Role
+				}
+				if prev.Gender == "" {
+					prev.Gender = item.Gender
+				}
+				if prev.Note == "" {
+					prev.Note = item.Note
+				}
+				prev.Aliases = mergeBatchAliases(prev.Aliases, item.Aliases)
+			}
+			for _, k := range keysOf(ordered[target]) {
+				if k != "" {
+					indexByKey[k] = target
 				}
 			}
 		}
+		// Characters with avatars lead the import so named, illustrated cast
+		// wins the palette slots and the top of the role list.
+		sort.SliceStable(ordered, func(i, j int) bool {
+			return ordered[i].AvatarURL != "" && ordered[j].AvatarURL == ""
+		})
 
 		err = s.deps.DB.ExecTx(ctx, func(q *sqlc.Queries) error {
 			if in.Body.Replace {
@@ -241,23 +290,26 @@ func (s *Server) registerCastingRoutes() {
 					return err
 				}
 			}
-			for _, item := range in.Body.Characters {
+			for _, item := range ordered {
 				name := strings.TrimSpace(item.Name)
 				if name == "" {
 					continue
 				}
-				nameKey := strings.ToLower(name)
-				if _, exists := known[nameKey]; exists {
-					continue
-				}
-				aliasHit := false
-				for _, al := range item.Aliases {
-					if _, exists := known[strings.ToLower(strings.TrimSpace(al))]; exists {
-						aliasHit = true
-						break
+				hit := known.find(name, item.Aliases...)
+				if hit != nil {
+					// Re-importing a character with a better candidate upgrades
+					// the avatar instead of creating a near-duplicate entry.
+					if hit.AvatarUrl == "" && item.AvatarURL != "" {
+						aliases := mergeBatchAliases(decodeAliasesJSON(hit.AliasesJson), item.Aliases)
+						if _, uerr := q.UpdateCharacter(ctx, sqlc.UpdateCharacterParams{
+							Name: hit.Name, Role: hit.Role, Gender: hit.Gender, ActorID: hit.ActorID,
+							ColorHex: hit.ColorHex, Muted: hit.Muted, Solo: hit.Solo, Note: hit.Note,
+							AvatarUrl: item.AvatarURL, AliasesJson: encodeAliasesJSON(aliases), ID: hit.ID,
+						}); uerr != nil {
+							return uerr
+						}
+						hit.AvatarUrl = item.AvatarURL
 					}
-				}
-				if aliasHit {
 					continue
 				}
 				role := item.Role
@@ -277,7 +329,7 @@ func (s *Server) registerCastingRoutes() {
 					}, nil)
 				}
 				paletteIdx++
-				if _, err := q.CreateCharacter(ctx, sqlc.CreateCharacterParams{
+				created, err := q.CreateCharacter(ctx, sqlc.CreateCharacterParams{
 					ID:          "char-" + uuid.NewString()[:8],
 					ProjectID:   in.ProjectID,
 					Name:        name,
@@ -288,15 +340,11 @@ func (s *Server) registerCastingRoutes() {
 					Note:        item.Note,
 					AvatarUrl:   item.AvatarURL,
 					AliasesJson: encodeAliasesJSON(item.Aliases),
-				}); err != nil {
+				})
+				if err != nil {
 					return err
 				}
-				known[nameKey] = struct{}{}
-				for _, al := range item.Aliases {
-					if k := strings.ToLower(strings.TrimSpace(al)); k != "" {
-						known[k] = struct{}{}
-					}
-				}
+				known.register(&created, item.Aliases)
 			}
 			return nil
 		})
@@ -681,6 +729,27 @@ func decodeAliasesJSON(raw string) []string {
 	var out []string
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
 		return nil
+	}
+	return out
+}
+
+// mergeBatchAliases appends aliases that are not already present (case-insensitive).
+func mergeBatchAliases(existing, more []string) []string {
+	seen := make(map[string]struct{}, len(existing)+len(more))
+	out := make([]string, 0, len(existing)+len(more))
+	for _, list := range [][]string{existing, more} {
+		for _, alias := range list {
+			trimmed := strings.TrimSpace(alias)
+			if trimmed == "" {
+				continue
+			}
+			key := catalog.NormalizeCharNameKey(trimmed)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, trimmed)
+		}
 	}
 	return out
 }

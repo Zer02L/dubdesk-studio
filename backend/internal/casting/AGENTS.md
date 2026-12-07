@@ -11,9 +11,10 @@ Pure-Go voice gender inference, rapid character-switch conflict detection, actor
 ## Local Contracts
 
 - Zero internal package dependencies; normalized gender domain `"male" | "female" | "neutral"` (or `""`).
-- **Gender inference (`gender.go`)**: `InferActorGender` (explicit -> voice-type regex -> name dictionaries -> `neutral`); `InferCharacterGender` (explicit -> note regex -> neutral role prefixes -> honorifics/suffixes -> name/alias dictionaries -> RU 1st-person past-tense cue voting -> Cyrillic/JP/Latin ending heuristics with `maleAEndings` exceptions -> `neutral`).
+- **Gender inference (`gender.go`)**: `InferActorGender` (explicit -> voice-type regex -> name/patronymic/surname scoring -> ending heuristics -> `neutral`); `InferCharacterGender` (explicit -> note hit voting -> JP kinship/honorifics with male `-chan`/`-тян` priority -> neutral role prefixes unless gendered title -> strong RU/EN titles -> name/alias token & RU patronymic/surname scoring -> RU/EN 1st-person dialogue cue voting -> Cyrillic/JP/Latin ending heuristics skipping `japaneseSurnames` and `maleAEndings` -> weak profession titles -> `neutral`); `AutoClassifyCharactersGender` re-evaluates `"neutral"` characters when `forceRedetect == false` while preserving explicit `"male" | "female"`.
 - **Conflicts & workload (`workload.go`)**: `DetectConflicts` flags adjacent cues for the same actor on **different** characters with gap `< ConflictMinGapMs (800ms)` (same-character back-to-back cues never conflict). `ComputeWorkloads` floors cue durations at `100ms` and classifies `"free" | "balanced" | "heavy"` (`sharePercent > min(60, avgFairShare*1.45) || len(Conflicts) > 0`).
-- **Auto-balancing**: `AutoBalance` sorts gendered targets first then descending speech duration, greedily minimizing `genderPenalty (0 / 40 / 100000) + newConflicts*500 + curLoadSec`.
+- **Episode scope**: `charactersWithCues` restricts distribution and workload to characters with cues in the current episode; whole-title extras keep their existing `ActorID` and never take actor slots, even with `reassignAll`.
+- **Auto-balancing**: `AutoBalance` precomputes pairwise `<minGapMs` conflict counts and voice-type affinity, places gendered/high-conflict/high-duration targets greedily, then runs 1-move + 1-swap local search minimizing `genderPenalty (0 / 40 / 100000) + voiceAffinity + conflicts*500 + extraMainRoles*15 + loadVariance`.
 
 ## Work Guidance
 

@@ -190,7 +190,7 @@ func SearchAniListCharactersByName(ctx context.Context, client *http.Client, que
           name { full native alternative }
           gender
           image { medium }
-          media(perPage: 1, sort: POPULARITY_DESC, type: ANIME) {
+          media(perPage: 5, sort: POPULARITY_DESC) {
             nodes { idMal title { romaji english } }
           }
         }
@@ -237,26 +237,39 @@ func SearchAniListCharactersByName(ctx context.Context, client *http.Client, que
 		}
 		var animeTitle string
 		var malID int64
-		if len(node.Media.Nodes) > 0 {
-			m := node.Media.Nodes[0]
-			malID = m.IDMal
-			animeTitle = m.Title.English
-			if animeTitle == "" {
-				animeTitle = m.Title.Romaji
+		var mediaMALIDs []int64
+		var mediaTitles []string
+		for idx, m := range node.Media.Nodes {
+			if m.IDMal > 0 {
+				mediaMALIDs = append(mediaMALIDs, m.IDMal)
+			}
+			for _, t := range []string{m.Title.English, m.Title.Romaji} {
+				if trimmed := strings.TrimSpace(t); trimmed != "" {
+					mediaTitles = append(mediaTitles, trimmed)
+				}
+			}
+			if idx == 0 {
+				malID = m.IDMal
+				animeTitle = m.Title.English
+				if animeTitle == "" {
+					animeTitle = m.Title.Romaji
+				}
 			}
 		}
 		all := append([]string{full, node.Name.Native}, node.Name.Alternative...)
 		out = append(out, catalog.CharacterSearchResult{
-			ID:         fmt.Sprintf("char-al-%d", node.ID),
-			Name:       full,
-			NativeName: node.Name.Native,
-			Role:       "Supporting",
-			Gender:     parseAniListGender(node.Gender),
-			Aliases:    buildCharacterAliases(all...),
-			Avatar:     catalog.SanitizeHTTPSURL(node.Image.Medium),
-			AnimeTitle: animeTitle,
-			Source:     "AniList",
-			MALID:      malID,
+			ID:          fmt.Sprintf("char-al-%d", node.ID),
+			Name:        full,
+			NativeName:  node.Name.Native,
+			Role:        "Supporting",
+			Gender:      parseAniListGender(node.Gender),
+			Aliases:     buildCharacterAliases(all...),
+			Avatar:      catalog.SanitizeHTTPSURL(node.Image.Medium),
+			AnimeTitle:  animeTitle,
+			Source:      "AniList",
+			MALID:       malID,
+			MediaMALIDs: mediaMALIDs,
+			MediaTitles: mediaTitles,
 		})
 	}
 	return out

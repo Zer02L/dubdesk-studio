@@ -6,7 +6,7 @@ Pure-Go (`CGO_ENABLED=0`, Go 1.27) backend module (`github.com/dubdesk/dubdesk-s
 
 ## Ownership
 
-- Owns `go.mod`, `go.sum`, `Makefile`, `sqlc.yaml`, build output `dist/`, and the `cmd/` directory wrapper (`cmd/dubdesk/` is the sole binary).
+- Owns `go.mod`, `go.sum`, `Makefile`, `sqlc.yaml`, `.air.toml` (Air live-reload config; `tmp/` is its gitignored build dir), build output `dist/`, and the `cmd/` directory wrapper (`cmd/dubdesk/` is the sole binary).
 - Delegates binary entrypoint details to [cmd/dubdesk/AGENTS.md](cmd/dubdesk/AGENTS.md) and domain/infrastructure packages to [internal/AGENTS.md](internal/AGENTS.md).
 
 ## Local Contracts
@@ -15,11 +15,13 @@ Pure-Go (`CGO_ENABLED=0`, Go 1.27) backend module (`github.com/dubdesk/dubdesk-s
 - Codegen: `sqlc.yaml` generates `internal/store/sqlc/*.go` from `internal/store/migrations/` and `internal/store/queries/` (`emit_json_tags: true`, `emit_empty_slices: true`, `database/sql`). Never hand-edit `internal/store/sqlc/`.
 - Frontend embedding: `make build-frontend` / `mise run build:frontend` copies `../frontend/dist/.` into `cmd/dubdesk/dist/` while preserving `cmd/dubdesk/dist/.keep` so `//go:embed all:dist` always compiles.
 - Cross-compilation: `make release` builds `linux/amd64`, `linux/arm64`, `windows/amd64`, and `darwin/arm64` binaries with `-trimpath -ldflags="-s -w -X main.version=$(VERSION)"`.
+- Air hot reload: `.air.toml` builds `./cmd/dubdesk` into `tmp/dubdesk` with `CGO_ENABLED=0` (POSIX + Windows overrides) and runs it without `--dev-proxy` by default; append flags after `--` to pass them to the binary. Watcher ignores `_test.go`, `tmp/`, `dist/`, and `node_modules/`.
 
 ## Work Guidance
 
 - Keep one consolidated `<pkg>_test.go` per package.
 - Run `mise run openapi` whenever Huma REST routes or DTOs change, and `mise run sqlc` whenever SQL queries or migrations change.
+- Use `mise run dev:air` for backend-only hot reload; run `mise run dev:frontend` separately for full-stack reload and forward flags with a double `--`: `mise run dev:air -- -- --dev-proxy http://127.0.0.1:5173` (or `mise exec -- air -- --dev-proxy ...` from `backend/`).
 
 ## Verification
 

@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -154,13 +155,96 @@ func SanitizeHTTPSURL(raw string) string {
 	return u.String()
 }
 
-// DedupeAndRankCatalogItems merges cross-provider duplicates and sorts by query relevance + rich metadata.
+func parseCatalogScore(raw string) float64 {
+	v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0
+	}
+	return v
+}
+
+func defaultScoreSourceForProvider(provider, score string) []CatalogScoreSource {
+	if strings.TrimSpace(score) == "" {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "shikimori":
+		return []CatalogScoreSource{{Source: "shikimori", Label: "Shikimori", Score: score}}
+	case "jikan":
+		return []CatalogScoreSource{{Source: "mal", Label: "MAL", Score: score}}
+	case "yummyanime":
+		return []CatalogScoreSource{{Source: "yummyanime", Label: "YummyAnime", Score: score}}
+	default:
+		if provider == "" {
+			return nil
+		}
+		return []CatalogScoreSource{{Source: strings.ToLower(provider), Label: provider, Score: score}}
+	}
+}
+
+// MergeScoreSources combines rating sources without duplicates, keeping Shikimori first when present.
+func MergeScoreSources(dst []CatalogScoreSource, extra ...CatalogScoreSource) []CatalogScoreSource {
+	out := make([]CatalogScoreSource, 0, len(dst)+len(extra))
+	seen := make(map[string]int, len(dst)+len(extra))
+	add := func(s CatalogScoreSource) {
+		key := strings.ToLower(strings.TrimSpace(s.Source))
+		score := strings.TrimSpace(s.Score)
+		if key == "" || score == "" {
+			return
+		}
+		s.Source = key
+		s.Score = score
+		if s.Label == "" {
+			s.Label = key
+		}
+		if idx, ok := seen[key]; ok {
+			if out[idx].Score == "" {
+				out[idx] = s
+			}
+			return
+		}
+		seen[key] = len(out)
+		out = append(out, s)
+	}
+	for _, s := range dst {
+		add(s)
+	}
+	for _, s := range extra {
+		add(s)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		rank := func(src string) int {
+			switch src {
+			case "shikimori":
+				return 0
+			case "mal":
+				return 1
+			case "yummyanime":
+				return 2
+			default:
+				return 3
+			}
+		}
+		return rank(out[i].Source) < rank(out[j].Source)
+	})
+	return out
+}
+
+// DedupeAndRankCatalogItems merges cross-provider duplicates and sorts by query relevance
+// (or by rating descending when query is empty) plus rich metadata.
 func DedupeAndRankCatalogItems(query string, items []CatalogItem) []CatalogItem {
 	if len(items) <= 1 {
 		return items
 	}
 	deduped := make([]CatalogItem, 0, len(items))
+	byMAL := make(map[int64]int, len(items))
+	byAniLibria := make(map[int64]int, len(items))
+	byIMDb := make(map[string]int, len(items))
+
 	for _, item := range items {
+		if len(item.ScoreSources) == 0 && item.Score != "" {
+			item.ScoreSources = defaultScoreSourceForProvider(item.Provider, item.Score)
+		}
 		if known, ok := KnownMALToIMDb[item.MALID]; ok {
 			if item.IMDbID == "" {
 				item.IMDbID = known.IMDbID
@@ -169,30 +253,47 @@ func DedupeAndRankCatalogItems(query string, items []CatalogItem) []CatalogItem 
 				item.TitleRu = known.TitleRu
 			}
 		}
-		var dupIdx = -1
-		for i := range deduped {
-			ex := &deduped[i]
-			if (item.MALID > 0 && ex.MALID == item.MALID) ||
-				(item.AniLibriaID > 0 && ex.AniLibriaID == item.AniLibriaID) ||
-				(item.IMDbID != "" && ex.IMDbID == item.IMDbID && item.Type == ex.Type) ||
-				(item.TitleRu != "" && ex.TitleRu != "" && item.Type == ex.Type && ComputeTitleSimilarity(item.TitleRu, ex.TitleRu) >= 0.88) {
-				dupIdx = i
-				break
+		dupIdx := -1
+		if item.MALID > 0 {
+			if idx, ok := byMAL[item.MALID]; ok {
+				dupIdx = idx
+			}
+		}
+		if dupIdx < 0 && item.AniLibriaID > 0 {
+			if idx, ok := byAniLibria[item.AniLibriaID]; ok {
+				dupIdx = idx
+			}
+		}
+		if dupIdx < 0 && item.IMDbID != "" {
+			if idx, ok := byIMDb[item.Type+":"+item.IMDbID]; ok {
+				dupIdx = idx
+			}
+		}
+		if dupIdx < 0 && item.TitleRu != "" {
+			for i := range deduped {
+				ex := &deduped[i]
+				if ex.TitleRu != "" && item.Type == ex.Type && ComputeTitleSimilarity(item.TitleRu, ex.TitleRu) >= 0.88 {
+					dupIdx = i
+					break
+				}
 			}
 		}
 		if dupIdx >= 0 {
 			ex := &deduped[dupIdx]
 			if ex.MALID == 0 && item.MALID > 0 {
 				ex.MALID = item.MALID
+				byMAL[item.MALID] = dupIdx
 			}
 			if ex.AniDBID == 0 && item.AniDBID > 0 {
 				ex.AniDBID = item.AniDBID
 			}
 			if ex.AniLibriaID == 0 && item.AniLibriaID > 0 {
 				ex.AniLibriaID = item.AniLibriaID
+				byAniLibria[item.AniLibriaID] = dupIdx
 			}
 			if ex.IMDbID == "" && item.IMDbID != "" {
 				ex.IMDbID = item.IMDbID
+				byIMDb[ex.Type+":"+item.IMDbID] = dupIdx
 			}
 			if ex.TitleRu == "" && item.TitleRu != "" {
 				ex.TitleRu = item.TitleRu
@@ -200,11 +301,17 @@ func DedupeAndRankCatalogItems(query string, items []CatalogItem) []CatalogItem 
 			if ex.TitleRomaji == "" && item.TitleRomaji != "" {
 				ex.TitleRomaji = item.TitleRomaji
 			}
+			if ex.TitleJa == "" && item.TitleJa != "" {
+				ex.TitleJa = item.TitleJa
+			}
 			if ex.Poster == "" && item.Poster != "" {
 				ex.Poster = item.Poster
 			}
-			if ex.Score == "" && item.Score != "" {
+			if parseCatalogScore(item.Score) > parseCatalogScore(ex.Score) {
 				ex.Score = item.Score
+			}
+			if len(item.ScoreSources) > 0 {
+				ex.ScoreSources = MergeScoreSources(ex.ScoreSources, item.ScoreSources...)
 			}
 			if ex.Synopsis == "" && item.Synopsis != "" {
 				ex.Synopsis = item.Synopsis
@@ -217,25 +324,52 @@ func DedupeAndRankCatalogItems(query string, items []CatalogItem) []CatalogItem 
 			}
 			continue
 		}
+		idx := len(deduped)
 		deduped = append(deduped, item)
+		if item.MALID > 0 {
+			byMAL[item.MALID] = idx
+		}
+		if item.AniLibriaID > 0 {
+			byAniLibria[item.AniLibriaID] = idx
+		}
+		if item.IMDbID != "" {
+			byIMDb[item.Type+":"+item.IMDbID] = idx
+		}
 	}
 
 	q := strings.TrimSpace(query)
-	scoreOf := func(it CatalogItem) float64 {
-		var rel float64
-		if q != "" {
-			rel = max(ComputeTitleSimilarity(q, it.TitleRu), ComputeTitleSimilarity(q, it.TitleEn)) * 10
-		}
+	metaBonus := func(it CatalogItem) float64 {
+		var bonus float64
 		if it.AniLibriaID > 0 {
-			rel += 3
+			bonus += 3
 		}
 		if it.IMDbID != "" {
-			rel += 2
+			bonus += 2
 		}
 		if it.TitleRu != "" {
-			rel += 1.5
+			bonus += 1.5
 		}
-		return rel
+		if it.Poster != "" {
+			bonus += 0.5
+		}
+		return bonus
+	}
+
+	if q == "" {
+		sort.SliceStable(deduped, func(i, j int) bool {
+			si := parseCatalogScore(deduped[i].Score)
+			sj := parseCatalogScore(deduped[j].Score)
+			if si != sj {
+				return si > sj
+			}
+			return metaBonus(deduped[i]) > metaBonus(deduped[j])
+		})
+		return deduped
+	}
+
+	scoreOf := func(it CatalogItem) float64 {
+		rel := max(ComputeTitleSimilarity(q, it.TitleRu), ComputeTitleSimilarity(q, it.TitleEn)) * 10
+		return rel + metaBonus(it)
 	}
 
 	sort.SliceStable(deduped, func(i, j int) bool {

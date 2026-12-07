@@ -162,3 +162,97 @@ func TestDetailsDoesNotCacheEmptyCharacters(t *testing.T) {
 		t.Fatalf("expected 2 provider calls (empty response uncached, non-empty cached), got %d", prov.calls)
 	}
 }
+
+func TestSubtitleCandidateQualityRanking(t *testing.T) {
+	good := catalog.SubtitleCandidateScore(catalog.SubtitleTrack{
+		Format: "ASS", Source: "Anime365 · ASS · SubsPlease", Filename: "Frieren E05 [SubsPlease] (RU).ass",
+	})
+	poor := catalog.SubtitleCandidateScore(catalog.SubtitleTrack{
+		Format: "SRT", Source: "SubtitleCat · SRT", Filename: "frieren05.srt",
+	})
+	if good <= poor {
+		t.Fatalf("expected reputable ASS to outrank generic SRT: good=%v poor=%v", good, poor)
+	}
+}
+
+func TestDefaultCatalogTopAnimeByScoreAndSkipOptimization(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "top.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	var shikiCalls, jikanCalls, anilibriaCalls atomic.Int32
+	shikiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		shikiCalls.Add(1)
+		if r.URL.Query().Get("order") != "ranked" {
+			t.Errorf("expected shikimori order=ranked, got %q", r.URL.RawQuery)
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"id": 5114, "name": "Fullmetal Alchemist: Brotherhood", "russian": "Стальной алхимик: Братство", "score": "9.10", "episodes": 64, "aired_on": "2009-04-05"},
+			{"id": 52991, "name": "Sousou no Frieren", "russian": "Провожающая в последний путь Фрирен", "score": "9.32", "episodes": 28, "aired_on": "2023-09-29"},
+		})
+	}))
+	defer shikiSrv.Close()
+
+	jikanSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		jikanCalls.Add(1)
+		if r.URL.Path != "/top/anime" || r.URL.Query().Get("filter") == "bypopularity" {
+			t.Errorf("expected jikan /top/anime without bypopularity, got %s?%s", r.URL.Path, r.URL.RawQuery)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"mal_id": 52991, "title": "Sousou no Frieren", "title_english": "Frieren: Beyond Journey's End", "title_japanese": "葬送のフリーレン", "score": 9.30, "episodes": 28, "year": 2023},
+				{"mal_id": 9253, "title": "Steins;Gate", "title_english": "Steins;Gate", "score": 9.07, "episodes": 24, "year": 2011},
+			},
+		})
+	}))
+	defer jikanSrv.Close()
+
+	anilibriaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		anilibriaCalls.Add(1)
+		http.Error(w, "should not be called on empty query", http.StatusInternalServerError)
+	}))
+	defer anilibriaSrv.Close()
+
+	lim := catalog.NewHostLimiter()
+	lim.SetRate("shikimori", 50, 50)
+	lim.SetRate("jikan", 50, 50)
+	lim.SetRate("anilibria", 50, 50)
+
+	svc := catalog.NewService(
+		catalog.NewCache(db),
+		lim,
+		providers.NewShikimori(shikiSrv.URL, shikiSrv.Client()),
+		providers.NewJikan(jikanSrv.URL, jikanSrv.Client()),
+		providers.NewAniLibria(anilibriaSrv.URL, anilibriaSrv.URL, anilibriaSrv.Client()),
+	)
+
+	resp := svc.Search(ctx, catalog.SearchQuery{Query: "", Type: "all", Limit: 16})
+	if anilibriaCalls.Load() != 0 {
+		t.Fatalf("expected 0 AniLibria calls on empty query, got %d", anilibriaCalls.Load())
+	}
+	if len(resp.Items) != 3 {
+		t.Fatalf("expected 3 deduped top anime items, got %d (%+v)", len(resp.Items), resp.Items)
+	}
+	if resp.Items[0].MALID != 52991 || resp.Items[1].MALID != 5114 || resp.Items[2].MALID != 9253 {
+		t.Fatalf("expected items sorted by score descending [52991, 5114, 9253], got [%d, %d, %d]",
+			resp.Items[0].MALID, resp.Items[1].MALID, resp.Items[2].MALID)
+	}
+	if resp.Items[0].TitleJa != "葬送のフリーレン" || resp.Items[0].TitleRu == "" {
+		t.Fatalf("expected merged RU+JA titles on Frieren, got %+v", resp.Items[0])
+	}
+	if len(resp.Items[0].ScoreSources) != 2 ||
+		resp.Items[0].ScoreSources[0].Source != "shikimori" || resp.Items[0].ScoreSources[0].Score != "9.32" ||
+		resp.Items[0].ScoreSources[1].Source != "mal" || resp.Items[0].ScoreSources[1].Score != "9.30" {
+		t.Fatalf("expected merged shikimori + mal score sources on Frieren, got %+v", resp.Items[0].ScoreSources)
+	}
+
+	// Switching between "all" and "anime" with empty query must hit cache with 0 extra HTTP calls.
+	respAnime := svc.Search(ctx, catalog.SearchQuery{Query: "", Type: "anime", Limit: 16})
+	if len(respAnime.Items) != 3 || shikiCalls.Load() != 1 || jikanCalls.Load() != 1 {
+		t.Fatalf("expected instant cache hit across all/anime empty query: shiki=%d jikan=%d items=%d",
+			shikiCalls.Load(), jikanCalls.Load(), len(respAnime.Items))
+	}
+}

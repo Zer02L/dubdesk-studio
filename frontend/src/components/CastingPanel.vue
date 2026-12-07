@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { ArrowLeft, Film, Mic, Play, Subtitles, Users } from '@lucide/vue';
 import { proxiedImageUrl } from '../api/client';
 import { useCatalogStore } from '../stores/catalog';
-import { useProjectStore } from '../stores/project';
+import { charactersInCurrentEpisode, useProjectStore } from '../stores/project';
 import RoleAssignmentList from './casting/RoleAssignmentList.vue';
 import ActorWorkloadPanel from './casting/ActorWorkloadPanel.vue';
 
@@ -20,10 +20,9 @@ const catalogStore = useCatalogStore();
 const snap = computed(() => projectStore.snapshot);
 const prep = computed(() => catalogStore.episodePrep);
 
-const assignedRolesCount = computed(
-  () => (snap.value?.characters || []).filter((ch) => Boolean(ch.actor_id)).length
-);
-const totalRolesCount = computed(() => (snap.value?.characters || []).length);
+const episodeCast = computed(() => charactersInCurrentEpisode(snap.value));
+const assignedRolesCount = computed(() => episodeCast.value.filter((ch) => Boolean(ch.actor_id)).length);
+const totalRolesCount = computed(() => episodeCast.value.length);
 
 const unassignedCount = computed(
   () =>

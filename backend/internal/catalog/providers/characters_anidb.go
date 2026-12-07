@@ -21,23 +21,25 @@ import (
 )
 
 var (
-	reAniDBAnimeURL  = regexp.MustCompile(`(?i)^https?://(?:www\.)?anidb\.net/(?:anime/|a)(\d{1,8})(?:[/?#].*)?$`)
-	reAniDBAidToken  = regexp.MustCompile(`(?i)^(?:anidb|aid)\s*[:#]\s*(\d{1,8})$`)
-	reAniDBCharURL   = regexp.MustCompile(`(?i)^https?://(?:www\.)?anidb\.net/(?:character/|ch)(\d{1,8})(?:[/?#].*)?$`)
-	reAniDBCidToken  = regexp.MustCompile(`(?i)^cid\s*[:#]\s*(\d{1,8})$`)
+	reAniDBAnimeURL   = regexp.MustCompile(`(?i)^https?://(?:www\.)?anidb\.net/(?:anime/|a)(\d{1,8})(?:[/?#].*)?$`)
+	reAniDBAidToken   = regexp.MustCompile(`(?i)^(?:anidb|aid)\s*[:#]\s*(\d{1,8})$`)
+	reAniDBCharURL    = regexp.MustCompile(`(?i)^https?://(?:www\.)?anidb\.net/(?:character/|ch)(\d{1,8})(?:[/?#].*)?$`)
+	reAniDBCidToken   = regexp.MustCompile(`(?i)^cid\s*[:#]\s*(\d{1,8})$`)
 	reAniDBClientSafe = regexp.MustCompile(`^[a-zA-Z0-9_-]{3,32}$`)
-	reAniDBVerSafe   = regexp.MustCompile(`^\d{1,4}$`)
-	reAniDBPicSafe   = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
-	reCharsBlock     = regexp.MustCompile(`(?is)<characters>(.*?)</characters>`)
-	reMainTitleXML   = regexp.MustCompile(`(?is)<title[^>]*type="main"[^>]*>(.*?)</title>`)
-	reCharNodeXML    = regexp.MustCompile(`(?is)<character\b([^>]*)>(.*?)</character>`)
-	reAttrID         = regexp.MustCompile(`(?i)\bid="(\d+)"`)
-	reAttrType       = regexp.MustCompile(`(?i)\btype="([^"]*)"`)
-	reTagNameXML     = regexp.MustCompile(`(?is)<name>(.*?)</name>`)
-	reTagGenderXML   = regexp.MustCompile(`(?is)<gender>(.*?)</gender>`)
-	reTagPictureXML  = regexp.MustCompile(`(?is)<picture>(.*?)</picture>`)
-	reTagDescXML     = regexp.MustCompile(`(?is)<description>(.*?)</description>`)
-	reAniDBDescLinks = regexp.MustCompile(`(?i)https?://anidb\.net/[^\s\]]+`)
+	reAniDBVerSafe    = regexp.MustCompile(`^\d{1,4}$`)
+	reAniDBPicSafe    = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+	reCharsBlock      = regexp.MustCompile(`(?is)<characters>(.*?)</characters>`)
+	reMainTitleXML    = regexp.MustCompile(`(?is)<title[^>]*type="main"[^>]*>(.*?)</title>`)
+	reCharNodeXML     = regexp.MustCompile(`(?is)<character\b([^>]*)>(.*?)</character>`)
+	reAttrID          = regexp.MustCompile(`(?i)\bid="(\d+)"`)
+	reAttrType        = regexp.MustCompile(`(?i)\btype="([^"]*)"`)
+	reTagNameXML      = regexp.MustCompile(`(?is)<name>(.*?)</name>`)
+	reTagGenderXML    = regexp.MustCompile(`(?is)<gender>(.*?)</gender>`)
+	reTagPictureXML   = regexp.MustCompile(`(?is)<picture>(.*?)</picture>`)
+	reTagDescXML      = regexp.MustCompile(`(?is)<description>(.*?)</description>`)
+	reTagEpisodesXML  = regexp.MustCompile(`(?is)<episodes>(.*?)</episodes>`)
+	reEpisodeToken    = regexp.MustCompile(`(^|[^a-z])(\d{1,4})(?:\s*-\s*(\d{1,4}))?`)
+	reAniDBDescLinks  = regexp.MustCompile(`(?i)https?://anidb\.net/[^\s\]]+`)
 )
 
 var (
@@ -165,8 +167,57 @@ func ParseAniDBCharactersXML(xmlBytes []byte, anidbAnimeID int64) []catalog.Char
 	return results
 }
 
-// FetchAniDBAnimeCharacters calls AniDB HTTP XML API (2.2s spacing) when ANIDB_CLIENT env is set.
-func FetchAniDBAnimeCharacters(ctx context.Context, client *http.Client, anidbID int64) ([]catalog.CharacterSearchResult, string) {
+// ParseAniDBCharacterEpisodes extracts the optional per-character episode lists
+// from an AniDB anime XML response, keyed by numeric AniDB character id.
+// An empty map means AniDB did not supply episode-level appearance data.
+func ParseAniDBCharacterEpisodes(xmlBytes []byte) map[string]map[int]bool {
+	out := make(map[string]map[int]bool)
+	xmlStr := string(xmlBytes)
+	bm := reCharsBlock.FindStringSubmatch(xmlStr)
+	if len(bm) < 2 {
+		return out
+	}
+	for _, m := range reCharNodeXML.FindAllStringSubmatch(bm[1], -1) {
+		attrs, body := m[1], m[2]
+		im := reAttrID.FindStringSubmatch(attrs)
+		if len(im) < 2 {
+			continue
+		}
+		em := reTagEpisodesXML.FindStringSubmatch(body)
+		if len(em) < 2 {
+			continue
+		}
+		eps := make(map[int]bool)
+		for _, t := range reEpisodeToken.FindAllStringSubmatch(strings.ToLower(em[1]), -1) {
+			// Tokens prefixed by a letter (S1, O2, ...) are specials, not regular episodes.
+			if t[1] != "" && t[1] != " " && len(t[1]) > 0 {
+				prefix := t[1][len(t[1])-1]
+				if prefix >= 'a' && prefix <= 'z' {
+					continue
+				}
+			}
+			start, err := strconv.Atoi(t[2])
+			if err != nil || start <= 0 {
+				continue
+			}
+			end := start
+			if t[3] != "" {
+				if parsed, perr := strconv.Atoi(t[3]); perr == nil && parsed >= start && parsed-start <= 1000 {
+					end = parsed
+				}
+			}
+			for n := start; n <= end; n++ {
+				eps[n] = true
+			}
+		}
+		if len(eps) > 0 {
+			out[im[1]] = eps
+		}
+	}
+	return out
+}
+
+func fetchAniDBAnimeXML(ctx context.Context, client *http.Client, anidbID int64) ([]byte, string) {
 	if anidbID <= 0 {
 		return nil, ""
 	}
@@ -229,7 +280,23 @@ func FetchAniDBAnimeCharacters(ctx context.Context, client *http.Client, anidbID
 			}
 		}
 	}
-	return ParseAniDBCharactersXML(raw, anidbID), ""
+	return raw, ""
+}
+
+// FetchAniDBAnimeCastWithEpisodes fetches the AniDB anime XML once and returns both
+// the normalized cast and the optional per-character episode appearance map.
+func FetchAniDBAnimeCastWithEpisodes(ctx context.Context, client *http.Client, anidbID int64) ([]catalog.CharacterSearchResult, map[string]map[int]bool, string) {
+	raw, warning := fetchAniDBAnimeXML(ctx, client, anidbID)
+	if len(raw) == 0 {
+		return nil, nil, warning
+	}
+	return ParseAniDBCharactersXML(raw, anidbID), ParseAniDBCharacterEpisodes(raw), warning
+}
+
+// FetchAniDBAnimeCharacters calls AniDB HTTP XML API (2.2s spacing) when ANIDB_CLIENT env is set.
+func FetchAniDBAnimeCharacters(ctx context.Context, client *http.Client, anidbID int64) ([]catalog.CharacterSearchResult, string) {
+	chars, _, warning := FetchAniDBAnimeCastWithEpisodes(ctx, client, anidbID)
+	return chars, warning
 }
 
 type AniZipMapping struct {

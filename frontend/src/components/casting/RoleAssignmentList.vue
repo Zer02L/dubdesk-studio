@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   Loader2,
   Plus,
@@ -12,12 +12,13 @@ import {
   VolumeX,
   Wand2,
 } from '@lucide/vue';
-import { apiClient, normalizeWorkload, proxiedImageUrl } from '../../api/client';
+import { apiClient, normalizeWorkload, proxiedImageUrl, type CharacterDTO } from '../../api/client';
 import { useCatalogStore } from '../../stores/catalog';
-import { useProjectStore } from '../../stores/project';
+import { charactersInCurrentEpisode, useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
 import { GENDER_META, STUDIO_PALETTE } from '../../utils/studioConstants';
 import AnidbCharacterSearchPanel from './AnidbCharacterSearchPanel.vue';
+import CharacterAvatarGalleryModal from './CharacterAvatarGalleryModal.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -38,11 +39,15 @@ const charGender = ref('neutral');
 const charNote = ref('');
 const showAddForm = ref(false);
 const showOnlineSearch = ref(false);
+const galleryChar = ref<CharacterDTO | null>(null);
 const balancing = ref(false);
 const classifying = ref(false);
-const charFilter = ref<'all' | 'episode' | 'unassigned'>('all');
+const charFilter = ref<'episode' | 'unassigned' | 'all'>('episode');
 
-const characters = computed(() => projectStore.snapshot?.characters || []);
+// Only characters with lines in the current episode are assignable here.
+const characters = computed(() => charactersInCurrentEpisode(projectStore.snapshot));
+const allCharacters = computed(() => projectStore.snapshot?.characters || []);
+const hiddenCount = computed(() => allCharacters.value.length - characters.value.length);
 const actors = computed(() => projectStore.snapshot?.actors || []);
 const cueCountByChar = computed(() => {
   const m = new Map<string, number>();
@@ -62,19 +67,19 @@ const unassignedCharsCount = computed(
 
 const filteredCharacters = computed(() => {
   const roleWeight = (role?: string) => (role === 'Main' ? 0 : role === 'Supporting' ? 1 : 2);
-  const sorted = [...characters.value].sort((a, b) => {
+  const source = charFilter.value === 'all' ? allCharacters.value : characters.value;
+  const sorted = [...source].sort((a, b) => {
     const aCues = cueCountByChar.value.get(a.id) || 0;
     const bCues = cueCountByChar.value.get(b.id) || 0;
     if ((aCues > 0) !== (bCues > 0)) return bCues > 0 ? 1 : -1;
     if (aCues !== bCues) return bCues - aCues;
+    const byAvatar = Number(!!b.avatar_url) - Number(!!a.avatar_url);
+    if (byAvatar) return byAvatar;
     const rw = roleWeight(a.role) - roleWeight(b.role);
     if (rw !== 0) return rw;
     return a.name.localeCompare(b.name, 'ru');
   });
 
-  if (charFilter.value === 'episode') {
-    return sorted.filter((ch) => (cueCountByChar.value.get(ch.id) || 0) > 0);
-  }
   if (charFilter.value === 'unassigned') {
     return sorted.filter((ch) => !ch.actor_id);
   }
@@ -107,6 +112,22 @@ async function toggleCharMute(charId: string, muted: boolean): Promise<void> {
   });
   await projectStore.refreshProjectSnapshot();
 }
+
+watch(
+  () => ({
+    projectId: projectStore.projectId,
+    missingIds: characters.value
+      .filter((c) => !c.avatar_url)
+      .map((c) => c.id)
+      .join(','),
+  }),
+  ({ projectId, missingIds }) => {
+    if (projectId && missingIds && !catalogStore.charactersLoading) {
+      void catalogStore.enrichMissingCharacterAvatars();
+    }
+  },
+  { immediate: true }
+);
 
 async function createCharacter(): Promise<void> {
   const name = charName.value.trim();
@@ -193,7 +214,7 @@ async function pullCharacters(): Promise<void> {
     <div class="flex flex-wrap items-center justify-between gap-1.5">
       <div class="flex items-center gap-1.5">
         <span class="font-display text-xs font-bold tracking-wide text-ink uppercase">
-          Персонажи ({{ characters.length }})
+          Персонажи серии ({{ characters.length }})
         </span>
       </div>
 
@@ -233,12 +254,12 @@ async function pullCharacters(): Promise<void> {
         <button
           type="button"
           :disabled="catalogStore.charactersLoading"
-          title="Подтянуть персонажей текущего тайтла из Shikimori / AniList / TVmaze / Wikidata"
+          title="Подтянуть каст текущей серии: AniDB/ TVmaze по S/E, иначе персонажи тайтла, отфильтрованные по репликам серии"
           class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-teal/60 hover:text-teal disabled:opacity-50"
           @click="pullCharacters"
         >
           <RefreshCw class="h-3 w-3 text-teal" :class="catalogStore.charactersLoading ? 'animate-spin' : ''" />
-          <span>{{ props.compact ? 'База' : 'Подтянуть персонажей' }}</span>
+          <span>{{ props.compact ? 'База' : 'Каст серии' }}</span>
         </button>
 
         <button
@@ -273,7 +294,7 @@ async function pullCharacters(): Promise<void> {
       class="flex items-center gap-2 rounded-md border border-teal/35 bg-teal/10 px-2.5 py-2 text-[11px] text-teal"
     >
       <Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin" />
-      <span>Подтягиваем персонажей тайтла (Shikimori · AniList · TVmaze)...</span>
+      <span>Подтягиваем каст текущей серии (AniDB · Shikimori · AniList · TVmaze)...</span>
     </div>
 
     <!-- Hint banner if no actors exist yet -->
@@ -285,16 +306,8 @@ async function pullCharacters(): Promise<void> {
       <span>Добавьте хотя бы одного актёра справа, чтобы распределить роли вручную или через автоподбор.</span>
     </div>
 
-    <!-- Filter pills -->
+    <!-- Filter pills: distribution is scoped to the current episode only -->
     <div v-if="characters.length > 0" class="flex flex-wrap items-center gap-1 text-[10px]">
-      <button
-        type="button"
-        class="rounded border px-2 py-0.5 font-medium transition-colors"
-        :class="charFilter === 'all' ? 'border-amber/50 bg-amber/15 text-amber' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
-        @click="charFilter = 'all'"
-      >
-        Все ({{ characters.length }})
-      </button>
       <button
         type="button"
         class="rounded border px-2 py-0.5 font-medium transition-colors"
@@ -311,6 +324,17 @@ async function pullCharacters(): Promise<void> {
       >
         Без актёра ({{ unassignedCharsCount }})
       </button>
+      <button
+        type="button"
+        class="rounded border px-2 py-0.5 font-medium transition-colors"
+        :class="charFilter === 'all' ? 'border-amber/50 bg-amber/15 text-amber' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+        @click="charFilter = 'all'"
+      >
+        Все ({{ allCharacters.length }})
+      </button>
+      <span v-if="hiddenCount > 0" class="ml-auto text-[10px] text-ink-subtle">
+        Вне серии: {{ hiddenCount }} (не распределяются)
+      </span>
     </div>
 
     <!-- Quick create role form -->
@@ -352,9 +376,13 @@ async function pullCharacters(): Promise<void> {
         :key="ch.id"
         class="flex flex-wrap items-center gap-2 rounded-md border border-hairline bg-elevated/80 px-2.5 py-2 transition-colors hover:border-border-strong"
       >
-        <div
-          class="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded border border-hairline bg-canvas"
+        <button
+          type="button"
+          :title="`Открыть галерею портретов: ${ch.name}`"
+          :aria-label="`Открыть галерею портретов ${ch.name}`"
+          class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded border border-hairline bg-canvas transition-colors hover:border-amber"
           :style="{ borderLeftColor: ch.color_hex || '#3B82F6', borderLeftWidth: '3px' }"
+          @click="galleryChar = ch"
         >
           <img
             v-if="ch.avatar_url"
@@ -365,7 +393,7 @@ async function pullCharacters(): Promise<void> {
             class="h-full w-full object-cover"
           />
           <span v-else class="text-[10px] font-bold text-ink-muted">{{ ch.name.slice(0, 2).toUpperCase() }}</span>
-        </div>
+        </button>
 
         <div class="min-w-[120px] flex-1">
           <div class="flex items-center gap-1.5">
@@ -447,5 +475,11 @@ async function pullCharacters(): Promise<void> {
         </template>
       </div>
     </div>
+
+    <CharacterAvatarGalleryModal
+      v-if="galleryChar"
+      :character="galleryChar"
+      @close="galleryChar = null"
+    />
   </div>
 </template>

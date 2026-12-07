@@ -228,12 +228,16 @@ if [[ "$MODE" == "dev" ]]; then
 
   (
     cd "$FRONTEND_DIR"
-    run_pnpm dev --host 127.0.0.1 --port "$VITE_PORT" --strictPort --bypass-lock
+    if [[ -x "./node_modules/.bin/vite" ]]; then
+      ./node_modules/.bin/vite --host 127.0.0.1 --port "$VITE_PORT" --strictPort --bypass-lock
+    else
+      run_pnpm dev --host 127.0.0.1 --port "$VITE_PORT" --strictPort --bypass-lock
+    fi
   ) &
   VITE_PID=$!
 
   vite_ready=0
-  for _ in $(seq 1 40); do
+  for _ in $(seq 1 100); do
     if ! kill -0 "$VITE_PID" >/dev/null 2>&1; then
       echo "Ошибка: Vite dev-сервер завершился преждевременно." >&2
       exit 1
@@ -245,7 +249,7 @@ if [[ "$MODE" == "dev" ]]; then
     sleep 0.25
   done
   if [[ "$vite_ready" -ne 1 ]]; then
-    echo "Ошибка: Vite dev-сервер не открыл 127.0.0.1:$VITE_PORT за 10 секунд." >&2
+    echo "Ошибка: Vite dev-сервер не открыл 127.0.0.1:$VITE_PORT за 25 секунд." >&2
     exit 1
   fi
 

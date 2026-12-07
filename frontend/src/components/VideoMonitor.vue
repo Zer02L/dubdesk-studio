@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { proxiedMediaUrl, uploadMediaMultipart, type CueDTO } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useRoomStore } from '../stores/room';
@@ -129,11 +129,52 @@ const {
   fullscreenTimelineOpen,
   fullscreenTimelineMode,
   scrubberHoverSec,
-  toggleFullscreen,
+  requestFullscreen,
+  exitFullscreen,
   handleScrubberAreaEnter,
   handleScrubberAreaLeave,
   handleFullscreenTimelineDragChange,
 } = useFullscreenTimeline(stageContainerEl);
+
+/**
+ * «Кинорежим» и «Во весь экран» — одно действие: раскладка watch + системный fullscreen.
+ * Оба направления синхронизируются, в том числе при выходе по ESC.
+ */
+const cinemaActive = ref(false);
+let layoutBeforeCinema: EditorLayoutPreset = 'montage';
+
+function enterCinema(skipFullscreenRequest = false): void {
+  if (cinemaActive.value) return;
+  layoutBeforeCinema = props.layoutPreset === 'watch' ? 'montage' : props.layoutPreset;
+  cinemaActive.value = true;
+  emit('update:layoutPreset', 'watch');
+  if (!skipFullscreenRequest) requestFullscreen();
+}
+
+function exitCinema(skipFullscreenExit = false): void {
+  if (!skipFullscreenExit) exitFullscreen();
+  if (!cinemaActive.value) return;
+  cinemaActive.value = false;
+  emit('update:layoutPreset', layoutBeforeCinema);
+}
+
+function toggleCinema(): void {
+  if (cinemaActive.value || isFullscreen.value || props.layoutPreset === 'watch') {
+    exitCinema();
+  } else {
+    enterCinema();
+  }
+}
+
+watch(isFullscreen, (now) => {
+  if (now && !cinemaActive.value) {
+    // Fullscreen включён внешне (например, двойным кликом или браузером)
+    enterCinema(true);
+  } else if (!now && cinemaActive.value) {
+    // Выход по ESC / извне браузера — возвращаем прежнюю раскладку
+    exitCinema(true);
+  }
+});
 
 async function uploadVideoFile(file: File): Promise<void> {
   if (!projectStore.projectId || uploadBusy.value) return;
@@ -209,6 +250,7 @@ onBeforeUnmount(() => {
       :audio-streams="sourceAudioStreams"
       :selected-audio-stream="videoTransport.selectedAudioStream.value"
       @update:layout-preset="emit('update:layoutPreset', $event)"
+      @toggle-cinema="toggleCinema"
       @open-video-url="emit('open-video-url')"
       @trigger-upload-video="uploadInputEl?.click()"
       @trigger-syncplay-local="syncplayInputEl?.click()"
@@ -223,7 +265,7 @@ onBeforeUnmount(() => {
       @dragover.prevent="dragOver = true"
       @dragleave="dragOver = false"
       @drop.prevent="handleDropVideo"
-      @dblclick="toggleFullscreen"
+      @dblclick="toggleCinema"
     >
       <video
         v-show="resolvedPlaybackUrl"
@@ -342,7 +384,7 @@ onBeforeUnmount(() => {
       @update:volume="transport.setVolume($event)"
       @toggle-mute="transport.toggleMuted()"
       @toggle-loop-cue="transport.toggleLoopCue(projectStore.selectedCueId)"
-      @toggle-fullscreen="toggleFullscreen"
+      @toggle-fullscreen="toggleCinema"
     />
   </div>
 </template>

@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"fmt"
-	"math"
 	"net/http"
 	"regexp"
 	"strings"
@@ -23,7 +22,7 @@ var (
 	reRomajiTail      = regexp.MustCompile(`(?i)\bno\s+([a-z]{5,})$`)
 )
 
-// VideoDiscoveryService aggregates 6 online anime/series/movie video providers concurrently.
+// VideoDiscoveryService aggregates 9 online anime/series/movie video provider runs concurrently.
 type VideoDiscoveryService struct {
 	Client           *http.Client
 	AniLibriaBaseURL string
@@ -86,75 +85,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 		fn      func(pctx context.Context) []RankedVideoCandidate
 	}
 
-	runs := make([]providerRun, 0, 8)
-
-	// 0. AniLibria direct HLS (reference RU dub + clean HLS streams)
-	if !q.OriginalOnly && isAnime && (q.AniLibriaID > 0 || titleRu != "" || titleEn != "") {
-		runs = append(runs, providerRun{
-			name:    "anilibria",
-			timeout: 6 * time.Second,
-			fn: func(pctx context.Context) []RankedVideoCandidate {
-				var rel *AniLibriaRelease
-				if q.AniLibriaID > 0 {
-					rel, _ = GetAniLibriaReleaseByID(pctx, v.Client, v.AniLibriaBaseURL, q.AniLibriaID)
-				} else {
-					rel = FindMatchingAniLibriaRelease(pctx, v.Client, v.AniLibriaBaseURL, titleEn, titleRu, 0, season, isMovie)
-				}
-				if rel == nil {
-					return nil
-				}
-				var out []RankedVideoCandidate
-				for _, ep := range rel.Episodes {
-					epNum := int(math.Round(ep.Ordinal))
-					if epNum != episode {
-						continue
-					}
-					streamURL := ep.HLS1080
-					qual := "1080p"
-					if streamURL == "" {
-						streamURL = ep.HLS720
-						qual = "720p"
-					}
-					if streamURL == "" {
-						streamURL = ep.HLS480
-						qual = "480p"
-					}
-					if streamURL == "" {
-						continue
-					}
-					epTitle := strings.TrimSpace(ep.Name)
-					if epTitle == "" {
-						epTitle = fmt.Sprintf("Серия %d", epNum)
-					}
-					out = append(out, RankedVideoCandidate{
-						Rank: 180,
-						Source: catalog.OnlineVideoSource{
-							ID:              fmt.Sprintf("anilibria-%d-e%d", rel.ID, epNum),
-							Title:           fmt.Sprintf("Озвучка RU (AniLibria %s HLS) · %s · %s", qual, rel.Name.Main, epTitle),
-							Provider:        "anilibria",
-							SourceSite:      "anilibria.top",
-							SourceLabel:     "anilibria.top (AniLibria · RU озвучка)",
-							StreamURL:       streamURL,
-							StreamType:      "hls",
-							Quality:         qual,
-							AudioType:       "dub",
-							AudioLabel:      "AniLibria RU",
-							Language:        "ru",
-							SubtitleMode:    "none",
-							Codec:           "HLS",
-							ExactMatch:      true,
-							IsOriginalAudio: false,
-							HasRussianDub:   true,
-							HasSubtitles:    false,
-							ProxyRequired:   false,
-							DurationSec:     int(math.Round(ep.Duration)),
-						},
-					})
-				}
-				return out
-			},
-		})
-	}
+	runs := make([]providerRun, 0, 7)
 
 	// 1. AniSub.tv — Clean RAW H.264 / HLS + synced VTT
 	if isAnime {
@@ -334,6 +265,48 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 							HasSubtitles:    rt.SubtitleMode != "none",
 							ProxyRequired:   true,
 							DurationSec:     rt.DurationSec,
+						},
+					})
+				}
+				return out
+			},
+		})
+	}
+
+	// 8. Jutsu TV (Kodik HLS behind jutsu.tv player)
+	if isAnime && (titleRu != "" || titleEn != "" || titleRomaji != "") {
+		runs = append(runs, providerRun{
+			name:    "jutsu_tv",
+			timeout: 9 * time.Second,
+			fn: func(pctx context.Context) []RankedVideoCandidate {
+				list := SearchJutsuTVEpisodes(pctx, v.Client, titleEn, titleRomaji, titleRu, season, episode, isAnime, isMovie)
+				out := make([]RankedVideoCandidate, 0, len(list))
+				for _, item := range list {
+					if !item.Original {
+						continue
+					}
+					out = append(out, RankedVideoCandidate{
+						Rank: item.TierRank,
+						Source: catalog.OnlineVideoSource{
+							ID:              item.ID,
+							Title:           fmt.Sprintf("Оригинал JP (%s HLS) · jutsu.tv · %s", item.Quality, item.Label),
+							Provider:        "jutsu_tv",
+							SourceSite:      "jutsu.tv",
+							SourceLabel:     "jutsu.tv (Kodik · " + item.Label + ")",
+							StreamURL:       item.URL,
+							StreamType:      "hls",
+							Quality:         item.Quality,
+							AudioType:       "original",
+							AudioLabel:      "Оригинал JP",
+							Language:        "jp",
+							SubtitleMode:    item.SubtitleMode,
+							Referer:         jutsuTVOrigin + "/",
+							Codec:           "HLS",
+							ExactMatch:      true,
+							IsOriginalAudio: true,
+							HasSubtitles:    item.SubtitleMode != "none",
+							HasRussianDub:   false,
+							ProxyRequired:   true,
 						},
 					})
 				}

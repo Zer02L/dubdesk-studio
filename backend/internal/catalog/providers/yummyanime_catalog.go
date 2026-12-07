@@ -45,14 +45,16 @@ type yaniAnimeItem struct {
 	} `json:"remote_ids"`
 }
 
+func (y *YummyAnimeCatalog) CanSearch(q catalog.SearchQuery) bool {
+	return (q.Type == "" || q.Type == "all" || q.Type == "anime" || q.Type == "movie") &&
+		len([]rune(strings.TrimSpace(q.Query))) >= 2
+}
+
 func (y *YummyAnimeCatalog) Search(ctx context.Context, q catalog.SearchQuery) ([]catalog.CatalogItem, error) {
-	if q.Type != "" && q.Type != "all" && q.Type != "anime" && q.Type != "movie" {
+	if !y.CanSearch(q) {
 		return nil, nil
 	}
 	clean := strings.TrimSpace(q.Query)
-	if len([]rune(clean)) < 2 {
-		return nil, nil
-	}
 	limit := q.Limit
 	if limit <= 0 || limit > 15 {
 		limit = 10
@@ -84,8 +86,10 @@ func (y *YummyAnimeCatalog) Search(ctx context.Context, q catalog.SearchQuery) (
 			poster = catalog.SanitizeHTTPSURL(a.Poster.Medium)
 		}
 		score := ""
+		var scoreSources []catalog.CatalogScoreSource
 		if a.Rating.Average > 0 {
 			score = fmt.Sprintf("%.1f", a.Rating.Average)
+			scoreSources = []catalog.CatalogScoreSource{{Source: "yummyanime", Label: "YummyAnime", Score: score}}
 		}
 		known := catalog.KnownMALToIMDb[malID]
 		titleEn := known.TitleEn
@@ -94,17 +98,18 @@ func (y *YummyAnimeCatalog) Search(ctx context.Context, q catalog.SearchQuery) (
 		}
 		itemID := fmt.Sprintf("yummyanime:%d", a.AnimeID)
 		items = append(items, catalog.CatalogItem{
-			ID:       itemID,
-			Provider: y.Name(),
-			MALID:    malID,
-			IMDbID:   known.IMDbID,
-			TitleEn:  titleEn,
-			TitleRu:  titleRu,
-			Type:     mediaType,
-			Year:     a.Year,
-			Poster:   poster,
-			Score:    score,
-			Synopsis: a.Description,
+			ID:           itemID,
+			Provider:     y.Name(),
+			MALID:        malID,
+			IMDbID:       known.IMDbID,
+			TitleEn:      titleEn,
+			TitleRu:      titleRu,
+			Type:         mediaType,
+			Year:         a.Year,
+			Poster:       poster,
+			Score:        score,
+			ScoreSources: scoreSources,
+			Synopsis:     a.Description,
 		})
 	}
 	return items, nil
@@ -143,18 +148,26 @@ func (y *YummyAnimeCatalog) Details(ctx context.Context, externalID string) (*ca
 	if strings.Contains(strings.ToLower(a.Type.Shortname), "фильм") {
 		mediaType = "movie"
 	}
+	score := ""
+	var scoreSources []catalog.CatalogScoreSource
+	if a.Rating.Average > 0 {
+		score = fmt.Sprintf("%.1f", a.Rating.Average)
+		scoreSources = []catalog.CatalogScoreSource{{Source: "yummyanime", Label: "YummyAnime", Score: score}}
+	}
 	return &catalog.CatalogDetails{
 		Item: catalog.CatalogItem{
-			ID:       externalID,
-			Provider: y.Name(),
-			MALID:    malID,
-			IMDbID:   known.IMDbID,
-			TitleEn:  titleEn,
-			TitleRu:  titleRu,
-			Type:     mediaType,
-			Year:     a.Year,
-			Poster:   poster,
-			Synopsis: a.Description,
+			ID:           externalID,
+			Provider:     y.Name(),
+			MALID:        malID,
+			IMDbID:       known.IMDbID,
+			TitleEn:      titleEn,
+			TitleRu:      titleRu,
+			Type:         mediaType,
+			Year:         a.Year,
+			Poster:       poster,
+			Score:        score,
+			ScoreSources: scoreSources,
+			Synopsis:     a.Description,
 		},
 		Characters: []catalog.CatalogCharacter{},
 		Episodes:   []catalog.CatalogEpisode{},

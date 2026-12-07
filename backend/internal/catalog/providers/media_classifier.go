@@ -21,11 +21,11 @@ var (
 	reRawMarker    = regexp.MustCompile(`(?i)\b(?:raw|raws|ohys[-\s]?raws|leopard[-\s]?raws|nc[-\s]?raws|varyg|no\s*subs?|without\s*subs?|clean\s*video|bdrip|blu-?ray)\b|без\s*субтитр`)
 	reSoftsubGroup = regexp.MustCompile(`(?i)\b(?:subsplease|erai[-\s]?raws|toonshub|judas|asw|ember|horriblesubs|varyg|msubs|multi[-\s]?sub|dual[-\s]?audio|web-?dl|bdrip|cr\b)\b`)
 
-	reRusSub          = regexp.MustCompile(`(?i)\b(?:rus\s*sub|ru\s*sub|sub\s*rus?|russian\s*sub)\b|rus\s*суб|рус\.?\s*суб|русские\s*субтитр|субтитры\s*рус|с\s*русскими\s*субтитр|суб\s*рус`)
-	reEngSub          = regexp.MustCompile(`(?i)\b(?:eng\s*sub|en\s*sub|english\s*sub|sub\s*eng|subbed|subsplease|erai[-\s]?raws|horriblesubs|crunchyroll|fansub|subtitles?)\b|(?:[\[(_\-\s]sub[\])_\-\s.]|\bsub$)`)
-	reOtherLangSub    = regexp.MustCompile(`(?i)\b(?:viet\s*sub|vietsub|sub\s*indo|subindo|legendado|sub\s*esp|sub\s*español|sub\s*espanol|sub\s*fr|vostfr|ger\s*sub|sub\s*ita|arab\s*sub|türkçe|turkish|bölüm|tập|tap\s*\d+)\b`)
+	reRusSub           = regexp.MustCompile(`(?i)\b(?:rus\s*sub|ru\s*sub|sub\s*rus?|russian\s*sub)\b|rus\s*суб|рус\.?\s*суб|русские\s*субтитр|субтитры\s*рус|с\s*русскими\s*субтитр|суб\s*рус`)
+	reEngSub           = regexp.MustCompile(`(?i)\b(?:eng\s*sub|en\s*sub|english\s*sub|sub\s*eng|subbed|subsplease|erai[-\s]?raws|horriblesubs|crunchyroll|fansub|subtitles?)\b|(?:[\[(_\-\s]sub[\])_\-\s.]|\bsub$)`)
+	reOtherLangSub     = regexp.MustCompile(`(?i)\b(?:viet\s*sub|vietsub|sub\s*indo|subindo|legendado|sub\s*esp|sub\s*español|sub\s*espanol|sub\s*fr|vostfr|ger\s*sub|sub\s*ita|arab\s*sub|türkçe|turkish|bölüm|tập|tap\s*\d+)\b`)
 	reForeignDubMarker = regexp.MustCompile(`(?i)(?:[.\-_ \[(](?:cast|lat|latino|castellano|spa|esp|por|ptbr|pt-br|dublado|dubbed|dub|vf|vff|fr|ger|deu|ita|hin|hindi|tamil|telugu|bengali|rus|ru|anilibria|anidub|shiza|studioband|eng\s*dub|english\s*dub|español|espanol|portugues|português|gratis|completa|subtitulada|lostfilm|novafilm|alexfilm|jaskier)[.\-_ \])]|(?:^|\b)(?:dublado|dubbed|latino|castellano|español|hindi\s*dub|tamil\s*dub|english\s*dub|rus\s*dub|anilibria|anidub|online\s*gratis|lostfilm|novafilm|alexfilm|jaskier)(?:\b|$)|кубик\s*в\s*кубе|озвучк|дубляж|анилибри|анимаунт)`)
-	reDualAudio       = regexp.MustCompile(`(?i)\bdual[-\s]?audio\b`)
+	reDualAudio        = regexp.MustCompile(`(?i)\bdual[-\s]?audio\b`)
 
 	reWrongSeasonS1A = regexp.MustCompile(`(?i)\b(?:s|t|season|temporada|sezon|phan|phần|part)\s*0?[2-9]\b`)
 	reWrongSeasonS1B = regexp.MustCompile(`(?i)\b(?:2nd|3rd|4th|5th)\s*season\b|\bs0?[2-9]e\d+|\b2x\d+|\b[2-9]\s*сезон\b`)
@@ -390,6 +390,16 @@ type RankedVideoCandidate struct {
 	Rank   int
 }
 
+func isRussianDubVideoSource(src catalog.OnlineVideoSource) bool {
+	if src.HasRussianDub {
+		return true
+	}
+	if !src.IsOriginalAudio && (strings.EqualFold(src.Language, "ru") || strings.EqualFold(src.AudioType, "dub")) {
+		return true
+	}
+	return false
+}
+
 func videoSourcePriority(src catalog.OnlineVideoSource) int {
 	if src.IsOriginalAudio {
 		switch strings.ToLower(src.SubtitleMode) {
@@ -406,10 +416,7 @@ func videoSourcePriority(src catalog.OnlineVideoSource) int {
 			return 2
 		}
 	}
-	if src.HasRussianDub {
-		return 3
-	}
-	return 4
+	return 3
 }
 
 func videoProviderPriority(provider string) int {
@@ -425,8 +432,57 @@ func videoProviderPriority(provider string) int {
 	}
 }
 
-// DedupeAndSortVideoSources deduplicates by StreamURL and orders original+no-subtitles first,
-// prioritizing yummyanime.tv -> old.yummyani.me -> anisub.tv -> others within each tier.
+// videoSourceKey identifies the actual site behind a stream so the ranked list
+// can be spread across different sources instead of being dominated by one host.
+func videoSourceKey(src catalog.OnlineVideoSource) string {
+	key := strings.ToLower(strings.TrimSpace(src.SourceSite))
+	if key == "" {
+		key = strings.ToLower(strings.TrimSpace(src.Provider))
+	}
+	if key == "" {
+		key = "unknown"
+	}
+	return key
+}
+
+// interleaveBySource round-robins an already-ranked tier by source site. Bucket
+// order follows each site's first (best-ranked) appearance, so the best sources
+// still lead while the top of the list shows videos from different sites.
+func interleaveBySource(ranked []catalog.OnlineVideoSource) []catalog.OnlineVideoSource {
+	if len(ranked) <= 1 {
+		return ranked
+	}
+	buckets := make(map[string][]catalog.OnlineVideoSource, len(ranked))
+	order := make([]string, 0, len(ranked))
+	for _, src := range ranked {
+		key := videoSourceKey(src)
+		if _, ok := buckets[key]; !ok {
+			order = append(order, key)
+		}
+		buckets[key] = append(buckets[key], src)
+	}
+	out := make([]catalog.OnlineVideoSource, 0, len(ranked))
+	for len(out) < len(ranked) {
+		added := false
+		for _, key := range order {
+			if len(buckets[key]) == 0 {
+				continue
+			}
+			out = append(out, buckets[key][0])
+			buckets[key] = buckets[key][1:]
+			added = true
+		}
+		if !added {
+			break
+		}
+	}
+	return out
+}
+
+// DedupeAndSortVideoSources deduplicates by StreamURL, orders original+no-subtitles
+// first (yummyanime.tv -> old.yummyani.me -> anisub.tv -> others within each tier),
+// then interleaves each tier by source site so clean streams from different hosts
+// are shown first instead of a long block from a single provider.
 func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVideoSource {
 	sort.SliceStable(items, func(i, j int) bool {
 		pi := videoSourcePriority(items[i].Source)
@@ -444,10 +500,10 @@ func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVid
 		}
 		return items[i].Source.Score > items[j].Source.Score
 	})
-	out := make([]catalog.OnlineVideoSource, 0, len(items))
+	ranked := make([]catalog.OnlineVideoSource, 0, len(items))
 	seen := make(map[string]struct{}, len(items))
 	for _, item := range items {
-		if item.Source.StreamType == "youtube" || item.Source.StreamURL == "" {
+		if item.Source.StreamType == "youtube" || item.Source.StreamURL == "" || isRussianDubVideoSource(item.Source) {
 			continue
 		}
 		if _, ok := seen[item.Source.StreamURL]; ok {
@@ -458,7 +514,22 @@ func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVid
 		if src.Score == 0 {
 			src.Score = max(1, 300-item.Rank)
 		}
-		out = append(out, src)
+		ranked = append(ranked, src)
+	}
+
+	tiers := make(map[int][]catalog.OnlineVideoSource, 5)
+	var tierOrder []int
+	for _, src := range ranked {
+		tier := videoSourcePriority(src)
+		if _, ok := tiers[tier]; !ok {
+			tierOrder = append(tierOrder, tier)
+		}
+		tiers[tier] = append(tiers[tier], src)
+	}
+	sort.Ints(tierOrder)
+	out := make([]catalog.OnlineVideoSource, 0, len(ranked))
+	for _, tier := range tierOrder {
+		out = append(out, interleaveBySource(tiers[tier])...)
 	}
 	return out
 }

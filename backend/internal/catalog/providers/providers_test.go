@@ -1114,3 +1114,314 @@ func TestPhoneticCharKeyAndTransliteration(t *testing.T) {
 		t.Fatalf("expected transliteration 'kval', got %q", tr)
 	}
 }
+
+func TestVideoQualityHelpersAndRutube(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want int
+	}{
+		{"1080p", 1080},
+		{"720p", 720},
+		{"480p", 480},
+		{"360p", 360},
+		{"1920x1080", 1080},
+		{"1920x804", 1080},
+		{"1280x720", 720},
+		{"848x476", 480},
+		{"640x480", 480},
+		{"640x360", 360},
+		{"4K UHD", 2160},
+		{"HD", 0},
+		{"MP4", 0},
+		{"Anime (2023)", 0},
+		{"Mobile Suit Gundam 0079", 0},
+	}
+	for _, tc := range cases {
+		if got := providers.ParseVideoQualityHeight(tc.raw); got != tc.want {
+			t.Fatalf("ParseVideoQualityHeight(%q) = %d, want %d", tc.raw, got, tc.want)
+		}
+	}
+
+	if got := providers.EffectiveResolutionHeight(640, 480); got != 480 {
+		t.Fatalf("expected 4:3 640x480 effective height 480, got %d", got)
+	}
+	if got := providers.EffectiveResolutionHeight(1920, 804); got != 1080 {
+		t.Fatalf("expected 2.39:1 1920x804 effective height 1080, got %d", got)
+	}
+	if got := providers.EffectiveResolutionHeight(1280, 536); got != 720 {
+		t.Fatalf("expected 2.39:1 1280x536 effective height 720, got %d", got)
+	}
+
+	filteredHD := providers.FilterPlayerJSQualities([]providers.PlayerJSQuality{
+		{Quality: "360p", URL: "https://ex/360.mp4"},
+		{Quality: "480p", URL: "https://ex/480.mp4"},
+		{Quality: "720p", URL: "https://ex/720.mp4"},
+		{Quality: "1080p", URL: "https://ex/1080.mp4"},
+	})
+	if len(filteredHD) != 2 || filteredHD[0].Quality != "1080p" || filteredHD[1].Quality != "720p" {
+		t.Fatalf("expected only 1080p and 720p when HD exists, got %+v", filteredHD)
+	}
+
+	filteredOld := providers.FilterPlayerJSQualities([]providers.PlayerJSQuality{
+		{Quality: "360p", URL: "https://ex/360.mp4"},
+		{Quality: "480p", URL: "https://ex/480.mp4"},
+	})
+	if len(filteredOld) != 1 || filteredOld[0].Quality != "480p" {
+		t.Fatalf("expected 480p fallback when no >=720p exists, got %+v", filteredOld)
+	}
+
+	filteredLow := providers.FilterPlayerJSQualities([]providers.PlayerJSQuality{
+		{Quality: "360p", URL: "https://ex/360.mp4"},
+		{Quality: "240p", URL: "https://ex/240.mp4"},
+	})
+	if len(filteredLow) != 0 {
+		t.Fatalf("expected <480p-only streams to be dropped, got %+v", filteredLow)
+	}
+
+	rtHD := "https://bl.rutube.ru/route/abc.m3u8?guids=a_1920x1080_x,b_1280x720_x,c_848x476_x"
+	if got := providers.ExtractMaxQualityFromRutubeURL(rtHD); got != "1080p" {
+		t.Fatalf("expected Rutube max quality 1080p, got %q", got)
+	}
+	rtOld := "https://bl.rutube.ru/route/abc.m3u8?guids=a_640x480_x,b_640x360_x"
+	if got := providers.ExtractMaxQualityFromRutubeURL(rtOld); got != "480p" {
+		t.Fatalf("expected Rutube fallback quality 480p, got %q", got)
+	}
+}
+
+func TestVideoQualitySortingAnd480pFallback(t *testing.T) {
+	// 1. When >=720p exists, drop 360p and 480p and sort 1080p before 720p at equal provider priority.
+	hdList := providers.DedupeAndSortVideoSources([]providers.RankedVideoCandidate{
+		{Rank: 1, Source: catalog.OnlineVideoSource{ID: "s360", Provider: "ru_yummyanime", SourceSite: "ru.yummyani.me", StreamURL: "https://ex/360.m3u8", StreamType: "hls", Quality: "360p", IsOriginalAudio: true, SubtitleMode: "ru"}},
+		{Rank: 2, Source: catalog.OnlineVideoSource{ID: "s480", Provider: "ru_yummyanime", SourceSite: "ru.yummyani.me", StreamURL: "https://ex/480.m3u8", StreamType: "hls", Quality: "480p", IsOriginalAudio: true, SubtitleMode: "ru"}},
+		{Rank: 3, Source: catalog.OnlineVideoSource{ID: "s720-oldyummy", Provider: "kodik_yummy", SourceSite: "old.yummyani.me", StreamURL: "https://ex/720-old.m3u8", StreamType: "hls", Quality: "720p", IsOriginalAudio: true, SubtitleMode: "ru"}},
+		{Rank: 4, Source: catalog.OnlineVideoSource{ID: "s720-ru", Provider: "ru_yummyanime", SourceSite: "ru.yummyani.me", StreamURL: "https://ex/720-ru.m3u8", StreamType: "hls", Quality: "720p", IsOriginalAudio: true, SubtitleMode: "ru"}},
+		{Rank: 5, Source: catalog.OnlineVideoSource{ID: "s1080-ru", Provider: "ru_yummyanime", SourceSite: "ru.yummyani.me", StreamURL: "https://ex/1080-ru.mpd", StreamType: "hls", Quality: "1080p", IsOriginalAudio: true, SubtitleMode: "ru"}},
+	})
+	wantHD := []string{"s1080-ru", "s720-oldyummy", "s720-ru"}
+	if len(hdList) != len(wantHD) {
+		t.Fatalf("expected %d HD sources (360p/480p dropped), got %d: %+v", len(wantHD), len(hdList), hdList)
+	}
+	for i, w := range wantHD {
+		if hdList[i].ID != w {
+			t.Fatalf("HD order mismatch at %d: want %s, got %s (full: %+v)", i, w, hdList[i].ID, hdList)
+		}
+	}
+
+	// 2. Old anime with only 480p + 360p keeps 480p and drops 360p.
+	oldList := providers.DedupeAndSortVideoSources([]providers.RankedVideoCandidate{
+		{Rank: 1, Source: catalog.OnlineVideoSource{ID: "s360", Provider: "ru_yummyanime", SourceSite: "ru.yummyani.me", StreamURL: "https://ex/360.m3u8", StreamType: "hls", Quality: "360p", IsOriginalAudio: true, SubtitleMode: "ru"}},
+		{Rank: 2, Source: catalog.OnlineVideoSource{ID: "s480", Provider: "ru_yummyanime", SourceSite: "ru.yummyani.me", StreamURL: "https://ex/480.m3u8", StreamType: "hls", Quality: "480p", IsOriginalAudio: true, SubtitleMode: "ru"}},
+	})
+	if len(oldList) != 1 || oldList[0].ID != "s480" {
+		t.Fatalf("expected 480p fallback preserved when no >=720p exists, got %+v", oldList)
+	}
+
+	// 3. Only <480p -> empty.
+	lowOnly := providers.DedupeAndSortVideoSources([]providers.RankedVideoCandidate{
+		{Rank: 1, Source: catalog.OnlineVideoSource{ID: "s360", Provider: "ru_yummyanime", SourceSite: "ru.yummyani.me", StreamURL: "https://ex/360.m3u8", StreamType: "hls", Quality: "360p", IsOriginalAudio: true, SubtitleMode: "ru"}},
+	})
+	if len(lowOnly) != 0 {
+		t.Fatalf("expected empty list when only 360p exists, got %+v", lowOnly)
+	}
+}
+
+func TestResolveKodikDirectHLSQualityPolicy(t *testing.T) {
+	enc := func(raw string) string { return base64.StdEncoding.EncodeToString([]byte(raw)) }
+	makeClient := func(ftorBody string) *http.Client {
+		return &http.Client{
+			Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+				body := ""
+				switch r.URL.Path {
+				case "/seria/1/hash/720p":
+					body = `urlParams = '{"d":"kodikplayer.com","d_sign":"ds","pd":"ru.yummyani.me","pd_sign":"ps","ref":"https://ru.yummyani.me/","ref_sign":"rs"}'; vInfo.type = 'seria'; vInfo.id = '1'; vInfo.hash = 'hash';`
+				case "/ftor":
+					body = ftorBody
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: r}, nil
+			}),
+		}
+	}
+
+	// Prefers 1080p/720p over 480p/360p.
+	resHD := providers.ResolveKodikDirectHLS(
+		context.Background(),
+		makeClient(`{"links":{"360":[{"src":"`+enc("//kodik-cdn.com/360.m3u8")+`"}],"480":[{"src":"`+enc("//kodik-cdn.com/480.m3u8")+`"}],"720":[{"src":"`+enc("//kodik-cdn.com/720.m3u8")+`"}],"1080":[{"src":"`+enc("//kodik-cdn.com/1080.m3u8")+`"}]}}`),
+		"https://kodikplayer.com/seria/1/hash/720p",
+		"https://ru.yummyani.me/",
+	)
+	if resHD == nil || resHD.Quality != "1080p" {
+		t.Fatalf("expected 1080p Kodik stream, got %+v", resHD)
+	}
+
+	// Falls back to 480p when no >=720p exists.
+	res480 := providers.ResolveKodikDirectHLS(
+		context.Background(),
+		makeClient(`{"links":{"360":[{"src":"`+enc("//kodik-cdn.com/360.m3u8")+`"}],"480":[{"src":"`+enc("//kodik-cdn.com/480.m3u8")+`"}]}}`),
+		"https://kodikplayer.com/seria/1/hash/720p",
+		"https://ru.yummyani.me/",
+	)
+	if res480 == nil || res480.Quality != "480p" {
+		t.Fatalf("expected 480p fallback Kodik stream, got %+v", res480)
+	}
+
+	// Rejects 360p-only streams.
+	res360 := providers.ResolveKodikDirectHLS(
+		context.Background(),
+		makeClient(`{"links":{"360":[{"src":"`+enc("//kodik-cdn.com/360.m3u8")+`"}]}}`),
+		"https://kodikplayer.com/seria/1/hash/720p",
+		"https://ru.yummyani.me/",
+	)
+	if res360 != nil {
+		t.Fatalf("expected nil when only 360p exists, got %+v", res360)
+	}
+}
+
+func TestRuYummyAnimeCatalogAndVideoDiscovery(t *testing.T) {
+	defaultCat := providers.NewYummyAnimeCatalog("", nil)
+	if defaultCat.BaseURL != "https://ru.yummyani.me/api" {
+		t.Fatalf("expected default YummyAnimeCatalog BaseURL https://ru.yummyani.me/api, got %q", defaultCat.BaseURL)
+	}
+
+	enc := func(raw string) string { return base64.StdEncoding.EncodeToString([]byte(raw)) }
+	var mu sync.Mutex
+	aksorQualityMode := "hd"
+
+	client := &http.Client{
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mu.Lock()
+			mode := aksorQualityMode
+			mu.Unlock()
+			var body string
+			switch {
+			case r.URL.Host == "ru.yummyani.me" && r.URL.Path == "/api/search":
+				body = `{"response":[{"anime_id":10661,"title":"Провожающая в последний путь Фрирен","year":2023,"type":{"shortname":"ТВ"},"poster":{"big":"//static.yani.tv/posters/big/1.webp"},"rating":{"average":9.0},"other_titles":["Frieren: Beyond Journey's End","Sousou no Frieren","葬送のフリーレン"],"episodes":{"count":28},"remote_ids":{"myanimelist_id":52991}}]}`
+			case r.URL.Host == "ru.yummyani.me" && r.URL.Path == "/api/anime/10661":
+				body = `{"response":{"anime_id":10661,"title":"Провожающая в последний путь Фрирен","year":2023,"type":{"shortname":"ТВ"},"poster":{"fullsize":"//static.yani.tv/posters/full/1.jpg"},"rating":{"average":9.0},"other_titles":["Frieren: Beyond Journey's End","Sousou no Frieren","葬送のフリーレン"],"episodes":{"count":28},"remote_ids":{"myanimelist_id":52991}}}`
+			case r.URL.Host == "ru.yummyani.me" && r.URL.Path == "/api/anime/10661/videos":
+				body = `{"response":[
+					{"number":"1","iframe_url":"https://player.aksor.tv/video/dubvideo1234","data":{"player":"Плеер Aksor","dubbing":"Озвучка AniLibria"}},
+					{"number":"1","iframe_url":"https://player.aksor.tv/video/subvideo1234","data":{"player":"Плеер Aksor","dubbing":"Субтитры"}},
+					{"number":"1","iframe_url":"//kodikplayer.com/season/94759/crhash/720p?episode=1","data":{"player":"Плеер Kodik","dubbing":"Субтитры Crunchyroll"}},
+					{"number":"1","iframe_url":"//kodikplayer.com/season/94766/sdhash/720p?episode=1","data":{"player":"Плеер Kodik","dubbing":"Субтитры AniRise"}}
+				]}`
+			case r.URL.Host == "player.aksor.tv" && r.URL.Path == "/api/video/subvideo1234":
+				if mode == "old480" {
+					body = `{"studio_name":"subtitles","is_subtitle":true,"qualities":{"q480":"https://old.tut-video.net/static13/video/a10661/subtitles/01/480.mpd","q360":"https://old.tut-video.net/static13/video/a10661/subtitles/01/360.mpd"}}`
+				} else {
+					body = `{"studio_name":"subtitles","is_subtitle":true,"qualities":{"q1080":"https://old.tut-video.net/static13/video/a10661/subtitles/01/1080.mpd","q480":"https://old.tut-video.net/static13/video/a10661/subtitles/01/480.mpd"}}`
+				}
+			case r.URL.Host == "kodikplayer.com" && strings.Contains(r.URL.Path, "/crhash/"):
+				body = `urlParams = '{"d":"kodikplayer.com","d_sign":"ds","pd":"ru.yummyani.me","pd_sign":"ps","ref":"https://ru.yummyani.me/","ref_sign":"rs"}'; vInfo.type = 'seria'; vInfo.id = '94759'; vInfo.hash = 'crhash';`
+			case r.URL.Host == "kodikplayer.com" && strings.Contains(r.URL.Path, "/sdhash/"):
+				body = `urlParams = '{"d":"kodikplayer.com","d_sign":"ds","pd":"ru.yummyani.me","pd_sign":"ps","ref":"https://ru.yummyani.me/","ref_sign":"rs"}'; vInfo.type = 'seria'; vInfo.id = '94766'; vInfo.hash = 'sdhash';`
+			case r.URL.Host == "kodikplayer.com" && r.URL.Path == "/ftor":
+				_ = r.ParseForm()
+				if r.FormValue("id") == "94759" && mode != "old480" {
+					body = `{"links":{"720":[{"src":"` + enc("//kodik-cdn.com/cr/720.m3u8") + `"}],"480":[{"src":"` + enc("//kodik-cdn.com/cr/480.m3u8") + `"}]}}`
+				} else {
+					body = `{"links":{"480":[{"src":"` + enc("//kodik-cdn.com/sd/480.m3u8") + `"}],"360":[{"src":"` + enc("//kodik-cdn.com/sd/360.m3u8") + `"}]}}`
+				}
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: r}, nil
+		}),
+	}
+
+	cat := providers.NewYummyAnimeCatalog("", client)
+	items, err := cat.Search(context.Background(), catalog.SearchQuery{Query: "Frieren", Type: "anime", Limit: 5})
+	if err != nil || len(items) != 1 {
+		t.Fatalf("expected 1 YummyAnimeCatalog search item, err=%v items=%+v", err, items)
+	}
+	if items[0].EpisodesCount != 28 || items[0].TitleRomaji != "Sousou no Frieren" || items[0].TitleJa != "葬送のフリーレン" {
+		t.Fatalf("unexpected YummyAnimeCatalog item enrichment: %+v", items[0])
+	}
+	det, err := cat.Details(context.Background(), "yummyanime:10661")
+	if err != nil || det.Item.EpisodesCount != 28 || det.Item.Poster != "https://static.yani.tv/posters/full/1.jpg" {
+		t.Fatalf("unexpected YummyAnimeCatalog details: err=%v det=%+v", err, det)
+	}
+
+	// HD mode: expects Aksor 1080p DASH->HLS + Kodik Crunchyroll 720p HLS; 480p Kodik & voice dubs dropped.
+	resHD := providers.SearchRuYummyAnimeEpisodes(context.Background(), client, "Frieren", "Sousou no Frieren", "Фрирен", 52991, 1, 1, true, false)
+	if len(resHD) != 2 {
+		t.Fatalf("expected 2 HD ru.yummyani.me streams (Aksor 1080p + Kodik 720p, 480p dropped), got %d: %+v", len(resHD), resHD)
+	}
+	if resHD[0].PlayerTag != "Aksor" || resHD[0].Quality != "1080p" || resHD[0].Codec != "DASH→HLS" || resHD[0].StreamType != "hls" {
+		t.Fatalf("unexpected Aksor result: %+v", resHD[0])
+	}
+	if resHD[1].PlayerTag != "Kodik" || resHD[1].Quality != "720p" || resHD[1].DubLabel != "Субтитры Crunchyroll" {
+		t.Fatalf("unexpected Kodik result: %+v", resHD[1])
+	}
+
+	// Old anime mode (480p only): expects 480p streams to be preserved as fallback.
+	mu.Lock()
+	aksorQualityMode = "old480"
+	mu.Unlock()
+	resOld := providers.SearchRuYummyAnimeEpisodes(context.Background(), client, "Frieren", "Sousou no Frieren", "Фрирен", 52991, 1, 1, true, false)
+	if len(resOld) == 0 || resOld[0].Quality != "480p" {
+		t.Fatalf("expected 480p fallback preserved when no >=720p exists, got %+v", resOld)
+	}
+}
+
+func TestNyaaQualityFloorAndFallback(t *testing.T) {
+	if _, ok := providers.ScoreNyaaRawItem(providers.NyaaItem{
+		Title: "[SubsPlease] Frieren - 03 (360p).mkv", InfoHash: strings.Repeat("a", 40), Seeders: 50,
+	}, []string{"Frieren"}, "", 1, 3, false, false); ok {
+		t.Fatal("expected 360p Nyaa release to be rejected")
+	}
+	sc1080, ok1080 := providers.ScoreNyaaRawItem(providers.NyaaItem{
+		Title: "[SubsPlease] Frieren - 03 (1080p).mkv", InfoHash: strings.Repeat("b", 40), Seeders: 20,
+	}, []string{"Frieren"}, "", 1, 3, false, false)
+	sc720, ok720 := providers.ScoreNyaaRawItem(providers.NyaaItem{
+		Title: "[SubsPlease] Frieren - 03 (720p).mkv", InfoHash: strings.Repeat("c", 40), Seeders: 20,
+	}, []string{"Frieren"}, "", 1, 3, false, false)
+	sc480, ok480 := providers.ScoreNyaaRawItem(providers.NyaaItem{
+		Title: "[SubsPlease] Frieren - 03 (480p).mkv", InfoHash: strings.Repeat("d", 40), Seeders: 20,
+	}, []string{"Frieren"}, "", 1, 3, false, false)
+	if !ok1080 || !ok720 || !ok480 || sc1080 <= sc720 || sc720 <= sc480 {
+		t.Fatalf("unexpected Nyaa quality scores: 1080=(%v,%d) 720=(%v,%d) 480=(%v,%d)", ok1080, sc1080, ok720, sc720, ok480, sc480)
+	}
+
+	rssMode := "hd"
+	nyaaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		if rssMode == "old" {
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><rss xmlns:nyaa="https://nyaa.si/xmlns/nyaa" version="2.0"><channel>
+				<item><title>[Raw] Old Anime - 01 (480p).mkv</title><nyaa:infoHash>` + strings.Repeat("1", 40) + `</nyaa:infoHash><nyaa:seeders>10</nyaa:seeders><nyaa:categoryId>1_4</nyaa:categoryId></item>
+				<item><title>[Raw] Old Anime - 01 (360p).mkv</title><nyaa:infoHash>` + strings.Repeat("2", 40) + `</nyaa:infoHash><nyaa:seeders>99</nyaa:seeders><nyaa:categoryId>1_4</nyaa:categoryId></item>
+			</channel></rss>`))
+			return
+		}
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><rss xmlns:nyaa="https://nyaa.si/xmlns/nyaa" version="2.0"><channel>
+			<item><title>[Raw] New Anime - 01 (1080p).mkv</title><nyaa:infoHash>` + strings.Repeat("3", 40) + `</nyaa:infoHash><nyaa:seeders>25</nyaa:seeders><nyaa:categoryId>1_4</nyaa:categoryId></item>
+			<item><title>[Raw] New Anime - 01 (720p).mkv</title><nyaa:infoHash>` + strings.Repeat("4", 40) + `</nyaa:infoHash><nyaa:seeders>15</nyaa:seeders><nyaa:categoryId>1_4</nyaa:categoryId></item>
+			<item><title>[Raw] New Anime - 01 (480p).mkv</title><nyaa:infoHash>` + strings.Repeat("5", 40) + `</nyaa:infoHash><nyaa:seeders>90</nyaa:seeders><nyaa:categoryId>1_4</nyaa:categoryId></item>
+			<item><title>[Raw] New Anime - 01 (360p).mkv</title><nyaa:infoHash>` + strings.Repeat("6", 40) + `</nyaa:infoHash><nyaa:seeders>99</nyaa:seeders><nyaa:categoryId>1_4</nyaa:categoryId></item>
+		</channel></rss>`))
+	}))
+	defer nyaaSrv.Close()
+
+	prevNyaa := providers.NyaaBaseURLOverride
+	prevKnaben := providers.KnabenBaseURLOverride
+	prevTCSV := providers.TorrentsCSVBaseURLOverride
+	prevTT := providers.TokyoToshokanBaseURLOverride
+	providers.NyaaBaseURLOverride = nyaaSrv.URL
+	providers.KnabenBaseURLOverride = "http://127.0.0.1:1"
+	providers.TorrentsCSVBaseURLOverride = "http://127.0.0.1:1"
+	providers.TokyoToshokanBaseURLOverride = "http://127.0.0.1:1"
+	defer func() {
+		providers.NyaaBaseURLOverride = prevNyaa
+		providers.KnabenBaseURLOverride = prevKnaben
+		providers.TorrentsCSVBaseURLOverride = prevTCSV
+		providers.TokyoToshokanBaseURLOverride = prevTT
+	}()
+
+	hdItems, err := providers.SearchNyaaTorrentsInteractive(context.Background(), &http.Client{Timeout: 5 * time.Second}, "New Anime", "raw", false)
+	if err != nil || len(hdItems) != 2 || hdItems[0].Quality != "1080p" || hdItems[1].Quality != "720p" {
+		t.Fatalf("expected only 1080p & 720p in interactive search, err=%v items=%+v", err, hdItems)
+	}
+
+	rssMode = "old"
+	oldItems, err := providers.SearchNyaaTorrentsInteractive(context.Background(), &http.Client{Timeout: 5 * time.Second}, "Old Anime", "raw", false)
+	if err != nil || len(oldItems) != 1 || oldItems[0].Quality != "480p" {
+		t.Fatalf("expected 480p fallback (360p dropped) in interactive search, err=%v items=%+v", err, oldItems)
+	}
+}

@@ -210,6 +210,7 @@ export function formatDurationShort(sec: number): string {
 
 export const VIDEO_PROVIDER_SITE_MAP: Record<string, string> = {
   nyaa_torrserve: 'nyaa.si',
+  ru_yummyanime: 'ru.yummyani.me',
   yummyanime_tv: 'yummyanime.tv',
   kodik_yummy: 'old.yummyani.me',
   anisubtv: 'anisub.tv',
@@ -221,7 +222,7 @@ export const VIDEO_PROVIDER_SITE_MAP: Record<string, string> = {
   jutsu_tv: 'jutsu.tv',
 };
 
-export const PRIORITY_VIDEO_PROVIDERS = new Set(['nyaa_torrserve', 'yummyanime_tv', 'kodik_yummy', 'anisubtv']);
+export const PRIORITY_VIDEO_PROVIDERS = new Set(['nyaa_torrserve', 'ru_yummyanime', 'yummyanime_tv', 'kodik_yummy', 'anisubtv']);
 
 export function formatVideoSourceSite(provider?: string, sourceSite?: string, fallbackUrl?: string): string {
   const explicit = (sourceSite || '').trim();
@@ -242,7 +243,7 @@ export function formatVideoSourceSite(provider?: string, sourceSite?: string, fa
 export function isPriorityVideoSource(provider?: string, sourceSite?: string): boolean {
   if (provider && PRIORITY_VIDEO_PROVIDERS.has(provider)) return true;
   const site = (sourceSite || '').toLowerCase();
-  return site === 'nyaa.si' || site === 'yummyanime.tv' || site === 'old.yummyani.me' || site === 'anisub.tv';
+  return site === 'nyaa.si' || site === 'ru.yummyani.me' || site === 'yummyanime.tv' || site === 'old.yummyani.me' || site === 'anisub.tv';
 }
 
 export function resolveStreamKind(streamType?: string): 'hls' | 'mp4' | 'mkv' {

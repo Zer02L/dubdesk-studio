@@ -32,7 +32,6 @@ var (
 	reTokyoMagnetBTIH = regexp.MustCompile(`(?i)magnet:\?[^"'\s]*xt=urn:btih:([a-f0-9]{40}|[a-z2-7]{32})`)
 	reTokyoSize       = regexp.MustCompile(`(?i)Size:\s*([^<\r\n]+)`)
 
-	reNyaaQuality       = regexp.MustCompile(`(?i)\b(2160p|1080p|720p|576p|480p)\b`)
 	reNyaaBatchMarker   = regexp.MustCompile(`(?i)\b(?:batch|complete|season\s*\d+|s\d{1,2}|bdrip|blu-?ray)\b|\b\d{1,2}\s*[-–~]\s*\d{1,3}\b`)
 	reNyaaCleanWebGroup = regexp.MustCompile(`(?i)\b(?:subsplease|erai[-\s]?raws|varyg|ember|toonshub|judas|asw|horriblesubs|ohys[-\s]?raws|leopard[-\s]?raws|nc[-\s]?raws|ai[-\s]?raws|reinforce|vcb[-\s]?studio|beatrice[-\s]?raws|moozzi2|snow[-\s]?raws|mtbb|bdrip)\b`)
 	reNyaaExtraSkip     = regexp.MustCompile(`(?i)\b(?:ncop|nced|creditless|textless|preview|promo|pv\s*\d*|cm\s*\d*|menu|trailer|specials?|ova|ona)\b`)
@@ -220,6 +219,10 @@ func ScoreNyaaRawItem(item NyaaItem, coreTerms []string, titleJa string, season,
 	if requireCleanGroup && !reNyaaCleanWebGroup.MatchString(item.Title) {
 		return 0, false
 	}
+	qH := ParseVideoQualityHeight(item.Title)
+	if qH > 0 && qH < 460 {
+		return 0, false
+	}
 
 	epScore := 0
 	if !isMovie && episode > 0 {
@@ -239,8 +242,13 @@ func ScoreNyaaRawItem(item NyaaItem, coreTerms []string, titleJa string, season,
 	if !requireCleanGroup {
 		score += 50 // prefer pure c=1_4 raw over c=1_2 softsubbed clean WEB-DL
 	}
-	if strings.Contains(strings.ToLower(item.Title), "1080p") {
-		score += 20
+	switch {
+	case qH >= 1000:
+		score += 25
+	case qH >= 700:
+		score += 15
+	case qH > 0:
+		score -= 40
 	}
 	if strings.Contains(strings.ToLower(item.Title), ".mp4") || strings.Contains(strings.ToLower(item.Title), "mp4") {
 		score += 10
@@ -388,6 +396,10 @@ func PickTorrServeEpisodeFile(files []TorrServeFileStat, episode int, isMovie bo
 		if !isMovie && reNyaaExtraSkip.MatchString(base) {
 			continue
 		}
+		qH := ParseVideoQualityHeight(base)
+		if qH > 0 && qH < 460 {
+			continue
+		}
 		allVideos = append(allVideos, f)
 		sc := 0
 		if !isMovie && episode > 0 {
@@ -401,8 +413,13 @@ func PickTorrServeEpisodeFile(files []TorrServeFileStat, episode int, isMovie bo
 		if kind == "mp4" {
 			sc += 15
 		}
-		if strings.Contains(strings.ToLower(base), "1080p") {
+		switch {
+		case qH >= 1000:
+			sc += 15
+		case qH >= 700:
 			sc += 10
+		case qH > 0:
+			sc -= 20
 		}
 		candidates = append(candidates, scoredFile{file: f, score: sc})
 	}
@@ -424,8 +441,8 @@ func PickTorrServeEpisodeFile(files []TorrServeFileStat, episode int, isMovie bo
 }
 
 func extractQualityLabel(title string) string {
-	if m := reNyaaQuality.FindStringSubmatch(title); len(m) > 1 {
-		return strings.ToLower(m[1])
+	if h := ParseVideoQualityHeight(title); h > 0 {
+		return NormalizeHeightToQualityLabel(h)
 	}
 	return "HD"
 }
@@ -1153,6 +1170,9 @@ func SearchNyaaTorrentsInteractive(ctx context.Context, client *http.Client, que
 		if it.InfoHash == "" || it.Seeders <= 0 || reNSFWBlock.MatchString(it.Title) {
 			continue
 		}
+		if qH := ParseVideoQualityHeight(it.Title); qH > 0 && qH < 460 {
+			continue
+		}
 		if trustedOnly && !it.Trusted {
 			continue
 		}
@@ -1209,7 +1229,31 @@ func SearchNyaaTorrentsInteractive(ctx context.Context, client *http.Client, que
 	if len(out) == 0 && firstErr != nil {
 		return nil, firstErr
 	}
+	has720Plus := false
+	for _, it := range out {
+		if ParseVideoQualityHeight(it.Quality) >= 700 {
+			has720Plus = true
+			break
+		}
+	}
+	if has720Plus {
+		filtered := make([]NyaaTorrentSearchItem, 0, len(out))
+		for _, it := range out {
+			if h := ParseVideoQualityHeight(it.Quality); h > 0 && h < 700 {
+				continue
+			}
+			filtered = append(filtered, it)
+		}
+		out = filtered
+	}
 	sort.SliceStable(out, func(i, j int) bool {
+		hi := ParseVideoQualityHeight(out[i].Quality)
+		hj := ParseVideoQualityHeight(out[j].Quality)
+		sub720i := hi > 0 && hi < 700
+		sub720j := hj > 0 && hj < 700
+		if sub720i != sub720j {
+			return !sub720i
+		}
 		ci := reCrunchyroll.MatchString(out[i].Title)
 		cj := reCrunchyroll.MatchString(out[j].Title)
 		if ci != cj {

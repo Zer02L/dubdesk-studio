@@ -262,16 +262,17 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 	}
 
 	pushQualityMP4s := func(qualities []PlayerJSQuality, idPrefix, playerTitle string, baseRank1080, baseRank720 int) {
-		sort.Slice(qualities, func(i, j int) bool {
-			return parseQualityNum(qualities[i].Quality) > parseQualityNum(qualities[j].Quality)
-		})
+		qualities = FilterPlayerJSQualities(qualities)
 		for i := 0; i < len(qualities) && i < 2; i++ {
 			q := qualities[i]
 			if _, dup := seenURLs[q.URL]; dup {
 				continue
 			}
 			seenURLs[q.URL] = struct{}{}
-			qNum := parseQualityNum(q.Quality)
+			qNum := ParseVideoQualityHeight(q.Quality)
+			if qNum == 0 {
+				qNum = ParseVideoQualityHeight(q.URL)
+			}
 			if qNum == 0 {
 				qNum = 720
 			}

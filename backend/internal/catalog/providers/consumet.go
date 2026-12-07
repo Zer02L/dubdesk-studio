@@ -153,8 +153,16 @@ func SearchConsumetEpisodes(
 		}
 	}
 
-	var out []RankedVideoCandidate
-	for idx, src := range watch.Sources {
+	type consumetSrc struct {
+		url        string
+		streamType string
+		codec      string
+		quality    string
+		height     int
+	}
+	var filtered []consumetSrc
+	has720OrAuto := false
+	for _, src := range watch.Sources {
 		streamURL := strings.TrimSpace(src.URL)
 		if streamURL == "" {
 			continue
@@ -166,9 +174,41 @@ func SearchConsumetEpisodes(
 			codec = "HLS"
 		}
 		quality := strings.TrimSpace(src.Quality)
-		if quality == "" || strings.EqualFold(quality, "default") || strings.EqualFold(quality, "auto") {
-			quality = "1080p"
+		h := ParseVideoQualityHeight(quality)
+		if h == 0 {
+			h = ParseVideoQualityHeight(streamURL)
 		}
+		if h > 0 && h < 460 {
+			continue
+		}
+		isAuto := quality == "" || strings.EqualFold(quality, "default") || strings.EqualFold(quality, "auto")
+		if isAuto {
+			quality = "1080p"
+			has720OrAuto = true
+		} else if h >= 700 {
+			has720OrAuto = true
+		}
+		filtered = append(filtered, consumetSrc{
+			url:        streamURL,
+			streamType: streamType,
+			codec:      codec,
+			quality:    quality,
+			height:     h,
+		})
+	}
+	if has720OrAuto {
+		onlyHD := make([]consumetSrc, 0, len(filtered))
+		for _, s := range filtered {
+			if s.height > 0 && s.height < 700 {
+				continue
+			}
+			onlyHD = append(onlyHD, s)
+		}
+		filtered = onlyHD
+	}
+
+	var out []RankedVideoCandidate
+	for idx, src := range filtered {
 		epSuffix := ""
 		if epTitle != "" {
 			epSuffix = " · " + epTitle
@@ -181,20 +221,20 @@ func SearchConsumetEpisodes(
 			Rank: 7 + idx,
 			Source: catalog.OnlineVideoSource{
 				ID:              "consumet-" + strconv.Itoa(targetEp) + "-" + strconv.Itoa(idx),
-				Title:           fmt.Sprintf("Без субтитров (Consumet HLS) · Оригинал JP (%s %s) · %s%s", quality, codec, title, epSuffix),
+				Title:           fmt.Sprintf("Без субтитров (Consumet HLS) · Оригинал JP (%s %s) · %s%s", src.quality, src.codec, title, epSuffix),
 				Provider:        "consumet",
 				SourceSite:      "consumet",
 				SourceLabel:     "Consumet (Оригинал JP, софтсаб)",
-				StreamURL:       streamURL,
-				StreamType:      streamType,
-				Quality:         quality,
+				StreamURL:       src.url,
+				StreamType:      src.streamType,
+				Quality:         src.quality,
 				AudioType:       "original",
 				AudioLabel:      "Оригинал JP",
 				Language:        "jp",
 				SubtitleMode:    "none",
 				SubtitleURL:     subURL,
 				Referer:         watch.Headers.Referer,
-				Codec:           codec,
+				Codec:           src.codec,
 				ExactMatch:      bestSim >= 0.75,
 				IsOriginalAudio: true,
 				HasSubtitles:    false,

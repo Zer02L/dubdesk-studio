@@ -15,6 +15,7 @@ type RutubeEpisodeResult struct {
 	ID           string
 	M3U8URL      string
 	Title        string
+	Quality      string
 	DurationSec  int
 	SubtitleMode string // "none" | "ru" | "en"
 	TierRank     int
@@ -148,6 +149,14 @@ func SearchRutubeOriginalSubbedEpisodes(ctx context.Context, client *http.Client
 			if !strings.HasPrefix(m3u8, "https://") {
 				return
 			}
+			qHeight := ParseVideoQualityHeight(m3u8)
+			if qHeight > 0 && qHeight < 460 {
+				return
+			}
+			quality := NormalizeHeightToQualityLabel(qHeight)
+			if quality == "" {
+				quality = "HD"
+			}
 			hasSub := hasSubWordWithoutBez(item.title)
 			isRaw := (HasRawNoSubMarker(item.title) || reOriginalWord.MatchString(item.title)) && !reRusSub.MatchString(item.title) && !hasSub
 			isEn := reEngSub.MatchString(item.title) && !hasSub
@@ -168,6 +177,7 @@ func SearchRutubeOriginalSubbedEpisodes(ctx context.Context, client *http.Client
 				ID:           item.id,
 				M3U8URL:      m3u8,
 				Title:        item.title,
+				Quality:      quality,
 				DurationSec:  int(math.Round(item.duration)),
 				SubtitleMode: mode,
 				TierRank:     tier,
@@ -184,6 +194,11 @@ func SearchRutubeOriginalSubbedEpisodes(ctx context.Context, client *http.Client
 		}
 	}
 	return out
+}
+
+// ExtractMaxQualityFromRutubeURL extracts the highest resolution label from a Rutube balancer URL.
+func ExtractMaxQualityFromRutubeURL(m3u8URL string) string {
+	return NormalizeHeightToQualityLabel(ParseVideoQualityHeight(m3u8URL))
 }
 
 func computeSim(a, b string) float64 {

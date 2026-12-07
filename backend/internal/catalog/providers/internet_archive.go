@@ -33,6 +33,17 @@ type iaFile struct {
 	Format string `json:"format"`
 	Length string `json:"length"`
 	Size   string `json:"size"`
+	Width  string `json:"width"`
+	Height string `json:"height"`
+}
+
+func iaFileQualityHeight(f iaFile) int {
+	w, _ := strconv.Atoi(strings.TrimSpace(f.Width))
+	h, _ := strconv.Atoi(strings.TrimSpace(f.Height))
+	if eff := EffectiveResolutionHeight(w, h); eff > 0 {
+		return eff
+	}
+	return ParseVideoQualityHeight(f.Name)
 }
 
 func flattenDocLang(v any) string {
@@ -254,6 +265,9 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 			if sz > 0 && sz < 3_000_000 {
 				continue
 			}
+			if qH := iaFileQualityHeight(f); qH > 0 && qH < 460 {
+				continue
+			}
 			if reNSFWBlock.MatchString(lower) || reNonEpClip.MatchString(lower) || HasWrongSeasonMarker(f.Name, season) {
 				continue
 			}
@@ -316,14 +330,26 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 			if reIAHevc.MatchString(lower) {
 				containerBonus = -40
 			}
-			qScore := effScore + containerBonus
-			if best == nil || subCheck.TierRank < bestTier || (subCheck.TierRank == bestTier && qScore > bestQual) {
+			qH := iaFileQualityHeight(f)
+			resBonus := 0
+			effTier := subCheck.TierRank
+			switch {
+			case qH >= 1000:
+				resBonus = 30
+			case qH >= 700:
+				resBonus = 20
+			case qH > 0:
+				resBonus = -25
+				effTier += 150
+			}
+			qScore := effScore + containerBonus + resBonus
+			if best == nil || effTier < bestTier || (effTier == bestTier && qScore > bestQual) {
 				segs := strings.Split(f.Name, "/")
 				for si, seg := range segs {
 					segs[si] = url.PathEscape(seg)
 				}
 				streamURL := fmt.Sprintf("https://archive.org/download/%s/%s", url.PathEscape(mf.doc.Identifier), strings.Join(segs, "/"))
-				bestTier = subCheck.TierRank
+				bestTier = effTier
 				bestQual = qScore
 				best = &fileCand{
 					doc:           mf.doc,
@@ -331,7 +357,7 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 					url:           streamURL,
 					isMkv:         isMkv,
 					isCleanDeriv:  isCleanDeriv,
-					preTierRank:   subCheck.TierRank,
+					preTierRank:   effTier,
 					fileQualScore: qScore,
 				}
 			}
@@ -375,6 +401,20 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 		}
 		if c.isMkv && (probe == nil || !probe.IsBrowserH264 || !probe.IsBrowserAudio) {
 			continue
+		}
+		finalH := 0
+		if probe != nil {
+			finalH = EffectiveResolutionHeight(probe.Width, probe.Height)
+		}
+		if finalH == 0 {
+			finalH = iaFileQualityHeight(c.file)
+		}
+		if finalH > 0 && finalH < 460 {
+			continue
+		}
+		qualityLabel := NormalizeHeightToQualityLabel(finalH)
+		if qualityLabel == "" {
+			qualityLabel = "MP4"
 		}
 		subVerdict := ClassifyVideoSubtitles(probe, c.file.Name, c.doc.Title, c.isMkv, c.isCleanDeriv)
 		if !subVerdict.Allowed {
@@ -429,7 +469,7 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 				SourceLabel:     sourceLabel,
 				StreamURL:       c.url,
 				StreamType:      "mp4",
-				Quality:         DetectQualityLabel(c.file.Name),
+				Quality:         qualityLabel,
 				AudioType:       audioLang,
 				AudioLabel:      audioBadge,
 				Language:        audioLang,

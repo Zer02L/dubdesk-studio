@@ -138,7 +138,7 @@ func ResolveKodikDirectHLS(ctx context.Context, client *http.Client, rawIframeUR
 		return nil
 	}
 	if referer == "" {
-		referer = "https://yummyani.me/"
+		referer = "https://ru.yummyani.me/"
 	}
 	parsed, err := url.Parse(fullURL)
 	if err != nil {
@@ -215,7 +215,7 @@ func ResolveKodikDirectHLS(ctx context.Context, client *http.Client, rawIframeUR
 		return nil
 	}
 
-	for _, q := range []string{"1080", "720", "480", "360"} {
+	for _, q := range []string{"2160", "1440", "1080", "720", "480"} {
 		entries := ftorResp.Links[q]
 		if len(entries) == 0 || entries[0].Src == "" {
 			continue

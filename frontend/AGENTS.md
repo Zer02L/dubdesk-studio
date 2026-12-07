@@ -25,7 +25,7 @@ Vue 3 + TypeScript + Vite 8 + Tailwind CSS v4 frontend package, OpenAPI type gen
 ## Verification
 
 - `cd frontend && pnpm run typecheck` (`vue-tsc --noEmit`)
-- `cd frontend && pnpm run test` (`vitest run`, `happy-dom`, 8 suites / 45 tests)
+- `cd frontend && pnpm run test` (`vitest run`, `happy-dom`, 8 suites / 51 tests)
 - `cd frontend && pnpm run build`
 
 ## Child DOX Index

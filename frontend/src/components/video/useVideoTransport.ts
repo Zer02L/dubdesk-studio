@@ -128,6 +128,11 @@ export function useVideoTransport(opts: UseVideoTransportOptions) {
     if (v) {
       v.playbackRate = transport.rate;
       v.preservesPitch = true;
+      const pendingSec = transport.currentTimeSec;
+      if (pendingSec > 0.1 && Math.abs(v.currentTime - pendingSec) > 0.25 && !roomStore.connected) {
+        const maxDur = getPlayableDuration(v);
+        v.currentTime = maxDur > 0 ? Math.min(pendingSec, maxDur) : pendingSec;
+      }
     }
     handleTimeUpdate();
     sync.runDriftLoop();

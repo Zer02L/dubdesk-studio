@@ -65,9 +65,7 @@ const charColorMap = computed(() => {
 
 const safeDuration = computed(() => Math.max(0.1, props.durationSec || 60));
 
-const progressRatio = computed(() =>
-  Math.max(0, Math.min(1, props.currentTimeSec / safeDuration.value))
-);
+const progressRatio = computed(() => Math.max(0, Math.min(1, props.currentTimeSec / safeDuration.value)));
 
 const knobTranslatePx = computed(() => progressRatio.value * trackWidth.value);
 
@@ -80,9 +78,7 @@ const hoverTranslatePx = computed(() => {
 const sortedCues = computed(() => [...props.cues].sort((a, b) => a.start_ms - b.start_ms));
 const prefixMaxEnd = computed(() => buildPrefixMaxEnd(sortedCues.value));
 
-const loopCue = computed(() =>
-  props.loopCueId ? props.cues.find((c) => c.id === props.loopCueId) || null : null
-);
+const loopCue = computed(() => (props.loopCueId ? props.cues.find((c) => c.id === props.loopCueId) || null : null));
 
 function findCueAtSec(sec: number): CueDTO | null {
   const timeMs = sec * 1000;
@@ -96,8 +92,7 @@ function findCueAtSec(sec: number): CueDTO | null {
   let best: CueDTO = near[0];
   let bestDist = Infinity;
   for (const cue of near) {
-    const dist =
-      timeMs < cue.start_ms ? cue.start_ms - timeMs : timeMs > cue.end_ms ? timeMs - cue.end_ms : 0;
+    const dist = timeMs < cue.start_ms ? cue.start_ms - timeMs : timeMs > cue.end_ms ? timeMs - cue.end_ms : 0;
     if (dist < bestDist) {
       bestDist = dist;
       best = cue;
@@ -174,12 +169,9 @@ function scheduleDrawMarkers(): void {
   });
 }
 
-watch(
-  [() => props.cues, () => props.characters, () => props.selectedCueId, safeDuration, trackWidth],
-  () => {
-    scheduleDrawMarkers();
-  }
-);
+watch([() => props.cues, () => props.characters, () => props.selectedCueId, safeDuration, trackWidth], () => {
+  scheduleDrawMarkers();
+});
 
 onMounted(() => {
   refreshTrackRect();
@@ -260,10 +252,15 @@ function onPointerUp(e: PointerEvent): void {
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
-      @pointerleave="hoverSec = null; emit('hover-change', null)"
+      @pointerleave="
+        hoverSec = null;
+        emit('hover-change', null);
+      "
     >
       <!-- Base rail -->
-      <div class="relative h-2 w-full origin-center overflow-hidden rounded-full bg-hairline transition-transform group-hover:scale-y-125">
+      <div
+        class="relative h-2 w-full origin-center overflow-hidden rounded-full bg-hairline transition-transform group-hover:scale-y-125"
+      >
         <!-- Loop region -->
         <div
           v-if="loopCue"
@@ -275,11 +272,7 @@ function onPointerUp(e: PointerEvent): void {
         />
 
         <!-- Cue markers along scrubber rendered to a static cached canvas -->
-        <canvas
-          ref="markersCanvasRef"
-          class="pointer-events-none absolute inset-0 h-full w-full"
-          aria-hidden="true"
-        />
+        <canvas ref="markersCanvasRef" class="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" />
 
         <!-- Playback progress overlay (compositor-only transform) -->
         <div
@@ -304,7 +297,9 @@ function onPointerUp(e: PointerEvent): void {
         class="pointer-events-none absolute bottom-full left-0 z-30 mb-1 will-change-transform"
         :style="{ transform: `translate3d(${hoverTranslatePx}px, 0, 0)` }"
       >
-        <div class="max-w-64 -translate-x-1/2 truncate rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono-tabular text-[10px] text-ink shadow">
+        <div
+          class="max-w-64 -translate-x-1/2 truncate rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono-tabular text-[10px] text-ink shadow"
+        >
           {{ formatFullTimecode(hoverSec * 1000) }}<template v-if="hoverCue"> · {{ hoverCue.text }}</template>
         </div>
       </div>

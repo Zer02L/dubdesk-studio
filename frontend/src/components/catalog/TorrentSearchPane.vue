@@ -46,7 +46,10 @@ const filterTabs: Array<{ id: 'raw' | 'clean_web' | 'all'; label: string }> = [
             type="button"
             aria-label="Очистить поиск торрентов"
             class="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-ink-subtle hover:text-ink"
-            @click="emit('update:query', ''); emit('search')"
+            @click="
+              emit('update:query', '');
+              emit('search');
+            "
           >
             <X class="h-3.5 w-3.5" />
           </button>
@@ -71,7 +74,10 @@ const filterTabs: Array<{ id: 'raw' | 'clean_web' | 'all'; label: string }> = [
               ? 'border-amber bg-amber/20 font-semibold text-amber'
               : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
           "
-          @click="emit('update:filter', tab.id); emit('search')"
+          @click="
+            emit('update:filter', tab.id);
+            emit('search');
+          "
         >
           {{ tab.label }}
         </button>
@@ -81,9 +87,7 @@ const filterTabs: Array<{ id: 'raw' | 'clean_web' | 'all'; label: string }> = [
         <span
           class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-medium"
           :class="
-            props.torrserveAvailable
-              ? 'border-teal/40 bg-teal/15 text-teal'
-              : 'border-amber/40 bg-amber/10 text-amber'
+            props.torrserveAvailable ? 'border-teal/40 bg-teal/15 text-teal' : 'border-amber/40 bg-amber/10 text-amber'
           "
         >
           <HardDrive class="h-3 w-3" />
@@ -94,7 +98,10 @@ const filterTabs: Array<{ id: 'raw' | 'clean_web' | 'all'; label: string }> = [
             type="checkbox"
             :checked="props.trustedOnly"
             class="accent-teal"
-            @change="emit('update:trustedOnly', ($event.target as HTMLInputElement).checked); emit('search')"
+            @change="
+              emit('update:trustedOnly', ($event.target as HTMLInputElement).checked);
+              emit('search');
+            "
           />
           <ShieldCheck class="h-3 w-3 text-teal" />
           <span>Только Trusted</span>
@@ -112,7 +119,8 @@ const filterTabs: Array<{ id: 'raw' | 'clean_web' | 'all'; label: string }> = [
         <Sparkles class="mx-auto mb-2 h-6 w-6 text-amber/70" />
         <div class="font-medium text-ink">Введите название аниме (EN или Romaji)</div>
         <div class="mt-1 text-[11px] text-ink-subtle">
-          Вкладка «Только Raw» ищет чистые исходники без субтитров. «Чистые WEB-DL» добавляет релизы без хардсаба (SubsPlease, Erai-raws, VARYG).
+          Вкладка «Только Raw» ищет чистые исходники без субтитров. «Чистые WEB-DL» добавляет релизы без хардсаба
+          (SubsPlease, Erai-raws, VARYG).
         </div>
       </div>
 
@@ -137,10 +145,7 @@ const filterTabs: Array<{ id: 'raw' | 'clean_web' | 'all'; label: string }> = [
             <ShieldCheck class="h-2.5 w-2.5" />
             Trusted
           </span>
-          <span
-            v-if="item.category === 'raw'"
-            class="rounded bg-teal/15 px-1.5 py-0.5 font-semibold text-teal"
-          >
+          <span v-if="item.category === 'raw'" class="rounded bg-teal/15 px-1.5 py-0.5 font-semibold text-teal">
             RAW · без субт.
           </span>
           <span
@@ -152,13 +157,8 @@ const filterTabs: Array<{ id: 'raw' | 'clean_web' | 'all'; label: string }> = [
           <span class="rounded bg-surface px-1.5 py-0.5 font-mono text-ink-muted">
             {{ item.quality }}
           </span>
-          <span class="rounded bg-surface px-1.5 py-0.5 text-amber font-semibold">
-            ▲ {{ item.seeders }} сид.
-          </span>
-          <span
-            v-if="item.source_tracker"
-            class="rounded bg-surface px-1.5 py-0.5 text-ink-subtle"
-          >
+          <span class="rounded bg-surface px-1.5 py-0.5 text-amber font-semibold"> ▲ {{ item.seeders }} сид. </span>
+          <span v-if="item.source_tracker" class="rounded bg-surface px-1.5 py-0.5 text-ink-subtle">
             {{ item.source_tracker }}
           </span>
           <span class="ml-auto text-ink-subtle">{{ item.size }}</span>

@@ -64,14 +64,6 @@ func main() {
 		}
 	})
 
-	listenAddr := *addr
-	if *lanMode && !addrExplicit {
-		listenAddr = "0.0.0.0:8080"
-	}
-
-	rootCtx, cancelRoot := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancelRoot()
-
 	// Fast path for dumping OpenAPI 3.1 schema without initializing persistent user data if requested.
 	if *dumpOpenAPI != "" {
 		if err := dumpSchema(*dumpOpenAPI); err != nil {
@@ -80,19 +72,61 @@ func main() {
 		return
 	}
 
+	listenAddr := *addr
+	if *lanMode && !addrExplicit {
+		listenAddr = "0.0.0.0:8080"
+	}
+
 	absDataDir, err := filepath.Abs(*dataDir)
 	if err != nil {
 		log.Fatalf("resolve data-dir: %v", err)
 	}
-	db, err := store.Open(rootCtx, filepath.Join(absDataDir, "dubdesk.sqlite"))
+
+	if err := runMain(mainConfig{
+		listenAddr:      listenAddr,
+		addrExplicit:    addrExplicit,
+		absDataDir:      absDataDir,
+		devProxy:        *devProxy,
+		tlsCert:         *tlsCert,
+		tlsKey:          *tlsKey,
+		selfSignedHTTPS: *selfSignedHTTPS,
+		aiWorkerURL:     *aiWorkerURL,
+		ffmpegPath:      *ffmpegPath,
+		ffprobePath:     *ffprobePath,
+		mpvPath:         *mpvPath,
+		openUI:          *openUI,
+	}); err != nil {
+		log.Fatal(err)
+	}
+}
+
+type mainConfig struct {
+	listenAddr      string
+	addrExplicit    bool
+	absDataDir      string
+	devProxy        string
+	tlsCert         string
+	tlsKey          string
+	selfSignedHTTPS bool
+	aiWorkerURL     string
+	ffmpegPath      string
+	ffprobePath     string
+	mpvPath         string
+	openUI          bool
+}
+
+func runMain(cfg mainConfig) error {
+	rootCtx, cancelRoot := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancelRoot()
+	db, err := store.Open(rootCtx, filepath.Join(cfg.absDataDir, "dubdesk.sqlite"))
 	if err != nil {
-		log.Fatalf("open sqlite: %v", err)
+		return fmt.Errorf("open sqlite: %w", err)
 	}
 	defer func() { _ = db.Close() }()
 
-	pfs, err := store.NewProjectFS(absDataDir)
+	pfs, err := store.NewProjectFS(cfg.absDataDir)
 	if err != nil {
-		log.Fatalf("init project fs: %v", err)
+		return fmt.Errorf("init project fs: %w", err)
 	}
 
 	sup := proc.NewSupervisor()
@@ -102,8 +136,8 @@ func main() {
 		_ = sup.Shutdown(sctx)
 	}()
 
-	mediaDetector := media.NewDetector(*ffmpegPath, *ffprobePath)
-	mediaDetector.SetDataDir(absDataDir)
+	mediaDetector := media.NewDetector(cfg.ffmpegPath, cfg.ffprobePath)
+	mediaDetector.SetDataDir(cfg.absDataDir)
 	resolvedFFmpeg, resolvedFFprobe := mediaDetector.ResolvePaths()
 	mediaEnv := media.EnvStatus{
 		FFmpegPath:  resolvedFFmpeg,
@@ -116,7 +150,7 @@ func main() {
 	hub := room.NewHub(rootCtx)
 
 	reaperWatcher, err := store.NewReaperWatcher(400*time.Millisecond, func(ev store.ReaperEvent) {
-		handleReaperMasterDetected(rootCtx, db, pfs, mediaDetector.FFmpegPath(), hub, ev)
+		handleReaperMasterDetected(rootCtx, db, pfs, mediaDetector.Detect(rootCtx).FFmpegPath, hub, ev)
 	})
 	if err == nil {
 		if existingProjects, perr := db.ReadQ.ListProjects(rootCtx); perr == nil {
@@ -160,22 +194,22 @@ func main() {
 	catSvc.SetBestSubtitlesFetcher(subDisc)
 	catSvc.SetSubtitleExtraSearcher(subDisc)
 
-	if extProvs, perr := providers.LoadManifestProviders(filepath.Join(absDataDir, "providers"), httpClient); perr == nil {
+	if extProvs, perr := providers.LoadManifestProviders(filepath.Join(cfg.absDataDir, "providers"), httpClient); perr == nil {
 		for _, p := range extProvs {
 			catSvc.RegisterProvider(p)
 		}
 	}
 
-	frontendHandler, err := buildFrontendHandler(*devProxy)
+	frontendHandler, err := buildFrontendHandler(cfg.devProxy)
 	if err != nil {
-		log.Fatalf("init frontend handler: %v", err)
+		return fmt.Errorf("init frontend handler: %w", err)
 	}
 
-	certFile, keyFile := *tlsCert, *tlsKey
-	if *selfSignedHTTPS && (certFile == "" || keyFile == "") {
-		certFile, keyFile, err = ensureSelfSignedCert(filepath.Join(absDataDir, "certs"))
+	certFile, keyFile := cfg.tlsCert, cfg.tlsKey
+	if cfg.selfSignedHTTPS && (certFile == "" || keyFile == "") {
+		certFile, keyFile, err = ensureSelfSignedCert(filepath.Join(cfg.absDataDir, "certs"))
 		if err != nil {
-			log.Fatalf("generate self-signed cert: %v", err)
+			return fmt.Errorf("generate self-signed cert: %w", err)
 		}
 	}
 	tlsEnabled := certFile != "" && keyFile != ""
@@ -184,9 +218,9 @@ func main() {
 		scheme = "https"
 	}
 
-	ln, actualAddr, err := listenWithFallback(listenAddr, !addrExplicit)
+	ln, actualAddr, err := listenWithFallback(rootCtx, cfg.listenAddr, !cfg.addrExplicit)
 	if err != nil {
-		log.Fatalf("listen %s: %v", listenAddr, err)
+		return fmt.Errorf("listen %s: %w", cfg.listenAddr, err)
 	}
 	defer func() { _ = ln.Close() }()
 
@@ -204,11 +238,11 @@ func main() {
 
 	srv := api.NewServer(api.Dependencies{
 		Version:       version,
-		DataDir:       absDataDir,
+		DataDir:       cfg.absDataDir,
 		ListenAddr:    actualAddr,
 		LANURLs:       lanURLs,
 		TLSEnabled:    tlsEnabled,
-		MPVPath:       *mpvPath,
+		MPVPath:       cfg.mpvPath,
 		TorrServeURL:  torrServeURL,
 		DB:            db,
 		ProjectFS:     pfs,
@@ -219,7 +253,7 @@ func main() {
 		RenderQueue:   renderQ,
 		Chunks:        chunkStore,
 		Catalog:       catSvc,
-		AI:            ai.NewClient(*aiWorkerURL),
+		AI:            ai.NewClient(cfg.aiWorkerURL),
 		RoomHub:       hub,
 		Frontend:      frontendHandler,
 	})
@@ -231,7 +265,7 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	printStartupBanner(localURL, lanURLs, actualAddr, absDataDir, mediaEnv)
+	printStartupBanner(localURL, lanURLs, actualAddr, cfg.absDataDir, mediaEnv)
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -242,10 +276,10 @@ func main() {
 		}
 	}()
 
-	if *openUI {
+	if cfg.openUI {
 		go func() {
 			time.Sleep(150 * time.Millisecond)
-			if berr := openBrowser(localURL); berr != nil {
+			if berr := openBrowser(rootCtx, localURL); berr != nil {
 				log.Printf("open browser skipped: %v", berr)
 			}
 		}()
@@ -259,13 +293,15 @@ func main() {
 		_ = httpServer.Shutdown(shutCtx)
 	case serveErr := <-errCh:
 		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			log.Fatalf("server error: %v", serveErr)
+			return fmt.Errorf("server error: %w", serveErr)
 		}
 	}
+	return nil
 }
 
-func listenWithFallback(addr string, allowFallback bool) (net.Listener, string, error) {
-	ln, err := net.Listen("tcp", addr)
+func listenWithFallback(ctx context.Context, addr string, allowFallback bool) (net.Listener, string, error) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", addr)
 	if err == nil || !allowFallback {
 		if err != nil {
 			return nil, "", err
@@ -279,7 +315,7 @@ func listenWithFallback(addr string, allowFallback bool) (net.Listener, string, 
 	}
 	for port := 8081; port <= 8090; port++ {
 		candidate := net.JoinHostPort(host, strconv.Itoa(port))
-		if ln2, err2 := net.Listen("tcp", candidate); err2 == nil {
+		if ln2, err2 := lc.Listen(ctx, "tcp", candidate); err2 == nil {
 			log.Printf("port %s busy, switched to %s", addr, ln2.Addr().String())
 			return ln2, ln2.Addr().String(), nil
 		}
@@ -354,15 +390,15 @@ func printStartupBanner(localURL string, lanURLs []string, actualAddr, dataDir s
 	log.Printf("  Data dir  : %s", dataDir)
 }
 
-func openBrowser(rawURL string) error {
+func openBrowser(ctx context.Context, rawURL string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", rawURL)
+		cmd = exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", rawURL)
 	case "darwin":
-		cmd = exec.Command("open", rawURL)
+		cmd = exec.CommandContext(ctx, "open", rawURL)
 	default:
-		cmd = exec.Command("xdg-open", rawURL)
+		cmd = exec.CommandContext(ctx, "xdg-open", rawURL)
 	}
 	if err := cmd.Start(); err != nil {
 		return err

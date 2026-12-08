@@ -58,9 +58,7 @@ export function useRoleAssignment() {
   const inEpisodeCount = computed(
     () => characters.value.filter((ch) => (cueCountByChar.value.get(ch.id) || 0) > 0).length
   );
-  const unassignedCharsCount = computed(
-    () => characters.value.filter((ch) => !ch.actor_id).length
-  );
+  const unassignedCharsCount = computed(() => characters.value.filter((ch) => !ch.actor_id).length);
 
   function isMainRole(role?: string): boolean {
     return (role || '').trim().toLowerCase() === 'main';
@@ -81,12 +79,18 @@ export function useRoleAssignment() {
 
   const filteredCharacters = computed(() => {
     const roleWeight = (ch: { id: string; role?: string }) =>
-      isMainRole(ch.role) ? 0 : isHighDialogueInEpisode(ch.id) ? 1 : (ch.role || '').trim().toLowerCase() === 'supporting' ? 2 : 3;
+      isMainRole(ch.role)
+        ? 0
+        : isHighDialogueInEpisode(ch.id)
+          ? 1
+          : (ch.role || '').trim().toLowerCase() === 'supporting'
+            ? 2
+            : 3;
     const source = charFilter.value === 'all' ? allCharacters.value : characters.value;
     const sorted = [...source].sort((a, b) => {
       const aCues = cueCountByChar.value.get(a.id) || 0;
       const bCues = cueCountByChar.value.get(b.id) || 0;
-      if ((aCues > 0) !== (bCues > 0)) return bCues > 0 ? 1 : -1;
+      if (aCues > 0 !== bCues > 0) return bCues > 0 ? 1 : -1;
       if (aCues !== bCues) return bCues - aCues;
       const byAvatar = Number(!!b.avatar_url) - Number(!!a.avatar_url);
       if (byAvatar) return byAvatar;
@@ -183,9 +187,7 @@ export function useRoleAssignment() {
     classifying.value = true;
     try {
       const res = await projectStore.classifyGenders(false);
-      toastStore.success(
-        `Пол определён: М ${res.male_count} · Ж ${res.female_count} · Уни ${res.neutral_count}`
-      );
+      toastStore.success(`Пол определён: М ${res.male_count} · Ж ${res.female_count} · Уни ${res.neutral_count}`);
     } catch (err) {
       toastStore.error(err instanceof Error ? err.message : 'Ошибка классификации пола');
     } finally {

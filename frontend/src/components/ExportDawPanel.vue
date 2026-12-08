@@ -195,11 +195,20 @@ async function dispatchAI(kind: 'demucs' | 'whisperx' | 'denoise'): Promise<void
           >
             <Upload class="h-3.5 w-3.5 shrink-0 text-amber" />
             <span>Импорт WAV/OGG</span>
-            <input type="file" multiple accept="audio/*" :disabled="importBusy" class="sr-only" @change="handleImportExternalAudio" />
+            <input
+              type="file"
+              multiple
+              accept="audio/*"
+              :disabled="importBusy"
+              class="sr-only"
+              @change="handleImportExternalAudio"
+            />
           </label>
         </div>
         <p class="text-[11px] text-ink-muted">
-          Откройте `.RPP` в REAPER и сделайте рендер в папку <code class="font-mono-tabular text-ink">reaper_watch/</code> — хаб автоматически подхватит мастер-дорожку в проект.
+          Откройте `.RPP` в REAPER и сделайте рендер в папку
+          <code class="font-mono-tabular text-ink">reaper_watch/</code> — хаб автоматически подхватит мастер-дорожку в
+          проект.
         </p>
         <p v-if="importNote" class="text-teal">{{ importNote }}</p>
       </div>
@@ -267,12 +276,16 @@ async function dispatchAI(kind: 'demucs' | 'whisperx' | 'denoise'): Promise<void
 
       <div class="space-y-1.5">
         <div class="font-semibold text-ink">Очередь рендера</div>
-        <div v-if="projectStore.loading && !projectStore.snapshot" class="text-ink-muted">Загрузка задач рендера...</div>
+        <div v-if="projectStore.loading && !projectStore.snapshot" class="text-ink-muted">
+          Загрузка задач рендера...
+        </div>
         <div v-else-if="projectStore.error" class="text-record">
           {{ projectStore.error }}
           <button type="button" class="ml-2 underline" @click="projectStore.ensureInitialProject()">Повторить</button>
         </div>
-        <div v-else-if="!projectStore.snapshot?.render_jobs.length" class="text-ink-subtle">Задач рендера пока нет.</div>
+        <div v-else-if="!projectStore.snapshot?.render_jobs.length" class="text-ink-subtle">
+          Задач рендера пока нет.
+        </div>
         <div
           v-for="job in projectStore.snapshot?.render_jobs || []"
           :key="job.id"
@@ -317,12 +330,17 @@ async function dispatchAI(kind: 'demucs' | 'whisperx' | 'denoise'): Promise<void
             class="font-mono-tabular rounded px-2 py-0.5 text-[11px]"
             :class="systemStore.health?.ai_worker.available ? 'bg-ready/20 text-ready' : 'bg-canvas text-ink-muted'"
           >
-            {{ systemStore.health?.ai_worker.available ? `Онлайн (${systemStore.health.ai_worker.device})` : 'Не запущен' }}
+            {{
+              systemStore.health?.ai_worker.available ? `Онлайн (${systemStore.health.ai_worker.device})` : 'Не запущен'
+            }}
           </span>
         </div>
 
         <p v-if="!systemStore.health?.ai_worker.available" class="text-[11px] text-ink-muted">
-          Для выделения чистой M&amp;E-минусовки (Demucs), WhisperX и DeepFilterNet запустите <code class="font-mono-tabular text-ink">cd ai-worker &amp;&amp; uv sync --extra all &amp;&amp; uv run uvicorn app:app</code>.
+          Для выделения чистой M&amp;E-минусовки (Demucs), WhisperX и DeepFilterNet запустите
+          <code class="font-mono-tabular text-ink"
+            >cd ai-worker &amp;&amp; uv sync --extra all &amp;&amp; uv run uvicorn app:app</code
+          >.
         </p>
 
         <div v-else class="flex flex-wrap gap-2">

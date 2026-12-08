@@ -267,7 +267,10 @@ func TestEndToEndAPIWorkflow(t *testing.T) {
 
 	// 8. WebSocket room handshake
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws/rooms/" + pid + "?name=Director&role=host"
-	conn, _, err := websocket.Dial(context.Background(), wsURL, nil)
+	conn, wsResp, err := websocket.Dial(context.Background(), wsURL, nil)
+	if wsResp != nil && wsResp.Body != nil {
+		_ = wsResp.Body.Close()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -35,7 +35,10 @@ const emit = defineEmits<{
       </button>
     </div>
 
-    <div v-if="episodes.length === 0" class="rounded-lg border border-dashed border-hairline p-6 text-center text-ink-muted">
+    <div
+      v-if="episodes.length === 0"
+      class="rounded-lg border border-dashed border-hairline p-6 text-center text-ink-muted"
+    >
       В этом сезоне список серий не найден. Укажите номер серии вверху и нажмите «Распределить роли».
     </div>
 
@@ -50,11 +53,7 @@ const emit = defineEmits<{
             : 'border-hairline bg-surface hover:border-border-strong'
         "
       >
-        <button
-          type="button"
-          class="min-w-0 flex-1 text-left"
-          @click="emit('start-casting', ep.number)"
-        >
+        <button type="button" class="min-w-0 flex-1 text-left" @click="emit('start-casting', ep.number)">
           <div class="flex items-center gap-1.5">
             <span class="font-mono-tabular font-bold text-amber">E{{ String(ep.number).padStart(2, '0') }}</span>
             <span class="truncate font-medium text-ink">{{ ep.title || `Серия ${ep.number}` }}</span>

@@ -1,0 +1,14 @@
+id: ts-no-raw-api-schema
+language: typescript
+severity: error
+message: "Import API types and apiClient from src/api/client.ts instead of instantiating createClient or importing src/api/schema.d.ts directly."
+files:
+  - "frontend/src/**/*.ts"
+ignores:
+  - "frontend/src/api/client.ts"
+  - "frontend/src/api/schema.d.ts"
+rule:
+  any:
+    - pattern: createClient($$$)
+    - kind: import_statement
+      regex: '["''](\./|\.\./)+api/schema["'']|["'']\./schema["'']'

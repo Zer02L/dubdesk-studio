@@ -150,7 +150,9 @@ async function autoDetectFFmpeg(): Promise<void> {
     <div v-if="tab === 'network'" class="space-y-4">
       <div class="space-y-1.5">
         <div class="font-semibold text-ink">Локальная ссылка на комнату</div>
-        <div class="flex flex-wrap items-center gap-2 rounded border border-hairline bg-elevated px-3 py-2 sm:flex-nowrap">
+        <div
+          class="flex flex-wrap items-center gap-2 rounded border border-hairline bg-elevated px-3 py-2 sm:flex-nowrap"
+        >
           <Globe class="h-4 w-4 shrink-0 text-amber" />
           <code class="font-mono-tabular min-w-0 flex-1 truncate text-ink">{{ localInviteUrl }}</code>
           <button
@@ -190,10 +192,12 @@ async function autoDetectFFmpeg(): Promise<void> {
           <p>
             Сейчас сервер слушает только локальный интерфейс
             <code class="font-mono-tabular text-ink">{{ systemStore.health?.listen_addr || '127.0.0.1:8080' }}</code>.
-            Чтобы друзья в локальной сети (или через VPN/Radmin/ZeroTier) могли подключиться по ссылке, запустите хаб с флагом
-            <code class="font-mono-tabular text-amber">--lan</code>:
+            Чтобы друзья в локальной сети (или через VPN/Radmin/ZeroTier) могли подключиться по ссылке, запустите хаб с
+            флагом <code class="font-mono-tabular text-amber">--lan</code>:
           </p>
-          <div class="flex flex-wrap items-center justify-between gap-2 rounded border border-border-strong bg-canvas px-3 py-2">
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 rounded border border-border-strong bg-canvas px-3 py-2"
+          >
             <code class="font-mono-tabular truncate text-ink">./start.sh --lan --https</code>
             <button
               type="button"
@@ -220,10 +224,17 @@ async function autoDetectFFmpeg(): Promise<void> {
         <ShieldAlert v-else class="mt-0.5 h-4 w-4 shrink-0 text-amber" />
         <div>
           <div class="font-semibold text-ink">
-            {{ systemStore.health?.tls_enabled ? 'HTTPS активен (WebRTC / AudioWorklet по LAN разрешён)' : 'Работа по HTTP (без TLS)' }}
+            {{
+              systemStore.health?.tls_enabled
+                ? 'HTTPS активен (WebRTC / AudioWorklet по LAN разрешён)'
+                : 'Работа по HTTP (без TLS)'
+            }}
           </div>
           <p v-if="!systemStore.health?.tls_enabled" class="mt-0.5 text-[11px] text-ink-muted">
-            Браузеры разрешают микрофон на <code class="font-mono-tabular text-ink">127.0.0.1</code> и <code class="font-mono-tabular text-ink">localhost</code> по HTTP, но для других устройств в LAN требуется запуск с <code class="font-mono-tabular text-ink">--https</code> / <code class="font-mono-tabular text-ink">--self-signed-https</code>.
+            Браузеры разрешают микрофон на <code class="font-mono-tabular text-ink">127.0.0.1</code> и
+            <code class="font-mono-tabular text-ink">localhost</code> по HTTP, но для других устройств в LAN требуется
+            запуск с <code class="font-mono-tabular text-ink">--https</code> /
+            <code class="font-mono-tabular text-ink">--self-signed-https</code>.
           </p>
         </div>
       </div>
@@ -234,12 +245,18 @@ async function autoDetectFFmpeg(): Promise<void> {
       <div class="rounded border border-hairline bg-elevated p-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <Terminal class="h-4 w-4 shrink-0" :class="systemStore.health?.ffmpeg.available ? 'text-ready' : 'text-amber'" />
+            <Terminal
+              class="h-4 w-4 shrink-0"
+              :class="systemStore.health?.ffmpeg.available ? 'text-ready' : 'text-amber'"
+            />
             <span class="font-semibold text-ink">
               {{ systemStore.health?.ffmpeg.available ? 'FFmpeg готов к работе' : 'FFmpeg не найден' }}
             </span>
           </div>
-          <div v-if="systemStore.health?.ffmpeg.available" class="font-mono-tabular flex items-center gap-2 text-[11px]">
+          <div
+            v-if="systemStore.health?.ffmpeg.available"
+            class="font-mono-tabular flex items-center gap-2 text-[11px]"
+          >
             <span class="rounded bg-canvas px-2 py-0.5 text-ready">{{ systemStore.health.ffmpeg.hw_encoder }}</span>
             <span v-if="systemStore.health.ffmpeg.source" class="rounded bg-canvas px-2 py-0.5 text-ink-muted">
               {{ systemStore.health.ffmpeg.source }}
@@ -250,7 +267,10 @@ async function autoDetectFFmpeg(): Promise<void> {
         <p v-if="systemStore.health?.ffmpeg.version" class="font-mono-tabular mt-1.5 text-[11px] text-ink-muted">
           {{ systemStore.health.ffmpeg.version }}
         </p>
-        <p v-if="systemStore.health?.ffmpeg.install_hint && !systemStore.health.ffmpeg.available" class="mt-1.5 text-amber">
+        <p
+          v-if="systemStore.health?.ffmpeg.install_hint && !systemStore.health.ffmpeg.available"
+          class="mt-1.5 text-amber"
+        >
           {{ systemStore.health.ffmpeg.install_hint }}
         </p>
       </div>
@@ -258,7 +278,8 @@ async function autoDetectFFmpeg(): Promise<void> {
       <form class="space-y-3" @submit.prevent="applyFFmpegPaths">
         <div>
           <label for="cfg-ffmpeg-path" class="mb-1 block font-medium text-ink-muted">
-            Путь к бинарю <code class="font-mono-tabular text-ink">ffmpeg</code> или папке <code class="font-mono-tabular text-ink">bin/</code>
+            Путь к бинарю <code class="font-mono-tabular text-ink">ffmpeg</code> или папке
+            <code class="font-mono-tabular text-ink">bin/</code>
           </label>
           <input
             id="cfg-ffmpeg-path"
@@ -316,7 +337,11 @@ async function autoDetectFFmpeg(): Promise<void> {
           <div class="text-ink-subtle">Версия хаба · AI Worker</div>
           <div class="font-mono-tabular text-ink">
             {{ systemStore.health?.version || 'dev' }} ·
-            {{ systemStore.health?.ai_worker.available ? `AI онлайн (${systemStore.health.ai_worker.device})` : 'AI выкл.' }}
+            {{
+              systemStore.health?.ai_worker.available
+                ? `AI онлайн (${systemStore.health.ai_worker.device})`
+                : 'AI выкл.'
+            }}
           </div>
         </div>
       </div>

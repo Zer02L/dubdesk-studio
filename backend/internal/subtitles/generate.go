@@ -58,11 +58,12 @@ func ExportASS(title string, cues []Cue, style SubtitleStyle) string {
 		alignment = 3
 	}
 	bottomPct := style.BottomOffset
-	if bottomPct <= 0 {
+	switch {
+	case bottomPct <= 0:
 		bottomPct = 8
-	} else if bottomPct > 40 {
+	case bottomPct > 40:
 		bottomPct = math.Min(35, math.Max(2, math.Round(bottomPct*0.25)))
-	} else if bottomPct < 2 {
+	case bottomPct < 2:
 		bottomPct = 2
 	}
 	marginV := int(math.Round((bottomPct / 100.0) * 1080.0))

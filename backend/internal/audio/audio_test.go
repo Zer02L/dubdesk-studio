@@ -7,7 +7,9 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store"
@@ -394,5 +396,97 @@ func BenchmarkFinalizeSession(b *testing.B) {
 		if err != nil || len(stems) != 1 {
 			b.Fatalf("FinalizeSession failed: stems=%d err=%v", len(stems), err)
 		}
+	}
+}
+
+func requireTestFFmpeg(t *testing.T) string {
+	t.Helper()
+	if envPath := strings.TrimSpace(os.Getenv("DUBDESK_FFMPEG_PATH")); envPath != "" {
+		if info, err := os.Stat(envPath); err == nil {
+			if info.IsDir() {
+				cand := filepath.Join(envPath, "ffmpeg")
+				if _, err := os.Stat(cand); err == nil {
+					return cand
+				}
+			} else {
+				return envPath
+			}
+		}
+	}
+	if p, err := exec.LookPath("ffmpeg"); err == nil {
+		return p
+	}
+	if matches, _ := filepath.Glob("/nix/store/*-ffmpeg*-bin/bin/ffmpeg"); len(matches) > 0 {
+		for _, m := range matches {
+			if !strings.Contains(m, "-headless-") {
+				return m
+			}
+		}
+		return matches[0]
+	}
+	if os.Getenv("DUBDESK_REQUIRE_FFMPEG") == "1" {
+		t.Fatalf("DUBDESK_REQUIRE_FFMPEG=1 but ffmpeg binary not found")
+	}
+	t.Skip("ffmpeg not found; skipping Opus finalization integration test")
+	return ""
+}
+
+func TestFinalizeSessionWithFFmpegOpusAndPeaks(t *testing.T) {
+	ffmpegPath := requireTestFFmpeg(t)
+	ctx := context.Background()
+
+	pfs, err := store.NewProjectFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pfs.EnsureLayout("demo_opus"); err != nil {
+		t.Fatal(err)
+	}
+	cs := NewDiskChunkStore(pfs, ffmpegPath)
+
+	const totalSamples = 48000 // 1s @ 48 kHz mono
+	pcm := make([]byte, totalSamples*4)
+	for i := range totalSamples {
+		v := float32(0.4 * math.Sin(float64(i)*0.05))
+		binary.LittleEndian.PutUint32(pcm[i*4:i*4+4], math.Float32bits(v))
+	}
+
+	key := ChunkKey{ProjectFolder: "demo_opus", SessionID: "s_opus", ActorID: "actor-1", SeqNo: 0}
+	meta := ChunkMeta{SampleRate: 48000, Channels: 1, ExactSampleOffset: 0, MediaPositionAtChunkMs: 250}
+	if err := cs.PutChunk(ctx, key, meta, bytes.NewReader(pcm)); err != nil {
+		t.Fatal(err)
+	}
+
+	stems, err := cs.FinalizeSession(ctx, "demo_opus", "s_opus")
+	if err != nil || len(stems) != 1 {
+		t.Fatalf("FinalizeSession failed: stems=%d err=%v", len(stems), err)
+	}
+	st := stems[0]
+	if st.WAVRelPath == "" || st.OpusRelPath == "" || st.PeaksRelPath == "" {
+		t.Fatalf("expected wav, opus, and peaks paths to be populated, got %+v", st)
+	}
+
+	for _, rel := range []string{st.WAVRelPath, st.OpusRelPath, st.PeaksRelPath} {
+		full, err := pfs.Resolve("demo_opus", rel)
+		if err != nil {
+			t.Fatalf("Resolve %s failed: %v", rel, err)
+		}
+		info, err := os.Stat(full)
+		if err != nil || info.Size() == 0 {
+			t.Fatalf("expected non-empty output file %s: err=%v info=%v", full, err, info)
+		}
+	}
+
+	peaksFull, err := pfs.Resolve("demo_opus", st.PeaksRelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peaksBytes, err := os.ReadFile(peaksFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodePeaks(peaksBytes)
+	if err != nil || decoded.TotalSamples != totalSamples {
+		t.Fatalf("invalid peaks for finalized opus stem: err=%v decoded=%+v", err, decoded)
 	}
 }

@@ -51,9 +51,7 @@ export function useProjectMutations(deps: {
     if (!snapshot.value) return;
     snapshot.value = {
       ...snapshot.value,
-      subtitle_styles: snapshot.value.subtitle_styles.map((s) =>
-        s.id === updated.id ? updated : s
-      ),
+      subtitle_styles: snapshot.value.subtitle_styles.map((s) => (s.id === updated.id ? updated : s)),
     };
   }
 
@@ -334,13 +332,10 @@ export function useProjectMutations(deps: {
     video_filename?: string;
   }) {
     if (!projectId.value) throw new Error('Нет активного проекта');
-    const { data, error: apiErr } = await apiClient.POST(
-      '/api/projects/{id}/catalog/import-best-subtitles',
-      {
-        params: { path: { id: projectId.value } },
-        body: query,
-      }
-    );
+    const { data, error: apiErr } = await apiClient.POST('/api/projects/{id}/catalog/import-best-subtitles', {
+      params: { path: { id: projectId.value } },
+      body: query,
+    });
     if (apiErr || !data) {
       throw new Error('Подходящие RU/EN субтитры не найдены');
     }

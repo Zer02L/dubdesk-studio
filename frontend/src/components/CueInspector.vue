@@ -1,14 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import {
-  Check,
-  Mic,
-  Play,
-  Plus,
-  Square,
-  Trash2,
-  Upload,
-} from '@lucide/vue';
+import { Check, Mic, Play, Plus, Square, Trash2, Upload } from '@lucide/vue';
 import { audioStreamUrl, type CueTakeDTO } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
@@ -251,7 +243,10 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="!selectedCue" class="rounded-lg border border-dashed border-hairline bg-elevated/40 p-5 text-center text-ink-muted">
+    <div
+      v-if="!selectedCue"
+      class="rounded-lg border border-dashed border-hairline bg-elevated/40 p-5 text-center text-ink-muted"
+    >
       Выберите реплику в сценарии слева или на таймлайне, чтобы редактировать текст, тайминги и дубли.
     </div>
 
@@ -263,11 +258,7 @@ onBeforeUnmount(() => {
           class="w-full rounded border border-hairline bg-elevated px-2.5 py-1.5 text-xs text-ink"
         >
           <option value="">— Без персонажа —</option>
-          <option
-            v-for="ch in projectStore.snapshot?.characters || []"
-            :key="ch.id"
-            :value="ch.id"
-          >
+          <option v-for="ch in projectStore.snapshot?.characters || []" :key="ch.id" :value="ch.id">
             {{ ch.name }}
           </option>
         </select>
@@ -398,7 +389,10 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-if="selectedCue.takes.length === 0" class="rounded bg-elevated/40 p-2 text-center text-[11px] text-ink-subtle">
+        <div
+          v-if="selectedCue.takes.length === 0"
+          class="rounded bg-elevated/40 p-2 text-center text-[11px] text-ink-subtle"
+        >
           Дубли не записаны — используйте микрофон или комнату Double-Ender.
         </div>
 
@@ -407,11 +401,7 @@ onBeforeUnmount(() => {
             v-for="(tk, idx) in selectedCue.takes"
             :key="tk.id"
             class="flex items-center justify-between gap-2 rounded border px-2 py-1.5"
-            :class="
-              selectedCue.active_take_id === tk.id
-                ? 'border-teal/60 bg-teal/10'
-                : 'border-hairline bg-elevated'
-            "
+            :class="selectedCue.active_take_id === tk.id ? 'border-teal/60 bg-teal/10' : 'border-hairline bg-elevated'"
           >
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-1.5">

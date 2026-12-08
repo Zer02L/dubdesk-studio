@@ -111,7 +111,10 @@ const pid = computed(() => projectStore.projectId);
         <button
           type="button"
           class="flex w-full items-center justify-center gap-2 rounded bg-amber px-3 py-2 font-bold text-canvas hover:bg-amber/90"
-          @click="emit('open-daw'); emit('close')"
+          @click="
+            emit('open-daw');
+            emit('close');
+          "
         >
           <Sparkles class="h-4 w-4 shrink-0" />
           <span>Перейти в студию рендера FFmpeg (MKV/MP4 + нейросеть)</span>

@@ -135,9 +135,10 @@ func (s *Server) registerRenderRoutes() {
 			hwEnc = s.deps.MediaEnv.Detect(ctx).HWEncoder
 		}
 
+		bgCtx := context.WithoutCancel(ctx)
 		go func() {
 			s.deps.RenderQueue.ExecuteJob(
-				context.Background(),
+				bgCtx,
 				jobID,
 				snap.Project.ID,
 				workDir,
@@ -152,7 +153,7 @@ func (s *Server) registerRenderRoutes() {
 				outFull,
 				outRel,
 				func(ev media.RenderProgressEvent) {
-					_, _ = s.deps.DB.WriteQ.UpdateRenderJob(context.Background(), sqlc.UpdateRenderJobParams{
+					_, _ = s.deps.DB.WriteQ.UpdateRenderJob(bgCtx, sqlc.UpdateRenderJobParams{
 						Status:        ev.Status,
 						Progress:      ev.Progress,
 						OutputRelPath: outRel,
@@ -191,7 +192,9 @@ func (s *Server) registerRenderRoutes() {
 		Path:        "/api/projects/{id}/render-jobs",
 		Summary:     "List render jobs for a project",
 		Tags:        []string{"Render"},
-	}, func(ctx context.Context, in *struct{ ID string `path:"id"` }) (*ListJobsOut, error) {
+	}, func(ctx context.Context, in *struct {
+		ID string `path:"id"`
+	}) (*ListJobsOut, error) {
 		rows, err := s.deps.DB.ReadQ.ListRenderJobsByProject(ctx, in.ID)
 		if err != nil {
 			return nil, humaInternal(err)
@@ -220,7 +223,9 @@ func (s *Server) registerRenderRoutes() {
 		Path:        "/api/render-jobs/{jobId}/cancel",
 		Summary:     "Cancel an active render job",
 		Tags:        []string{"Render"},
-	}, func(ctx context.Context, in *struct{ JobID string `path:"jobId"` }) (*struct{ Body map[string]bool }, error) {
+	}, func(ctx context.Context, in *struct {
+		JobID string `path:"jobId"`
+	}) (*struct{ Body map[string]bool }, error) {
 		cancelled := s.deps.RenderQueue.Cancel(in.JobID)
 		return &struct{ Body map[string]bool }{Body: map[string]bool{"cancelled": cancelled}}, nil
 	})

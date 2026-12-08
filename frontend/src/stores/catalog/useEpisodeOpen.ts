@@ -17,12 +17,7 @@ import {
   type OpenInStudioOptions,
   type SortedCatalogEpisode,
 } from './catalogHelpers';
-import {
-  buildVideoLabel,
-  classifyVideoStatus,
-  isCleanOriginalVideo,
-  isDifferentProjectTitle,
-} from './mediaHelpers';
+import { buildVideoLabel, classifyVideoStatus, isCleanOriginalVideo, isDifferentProjectTitle } from './mediaHelpers';
 import type { SyncCharacterInput } from './useCharacterEnrichment';
 
 type ProjectStore = ReturnType<typeof useProjectStore>;
@@ -162,7 +157,10 @@ export function useEpisodeOpen(deps: {
     if (opts?.preferredVideo) {
       const v = opts.preferredVideo;
       const list = opts.knownSources?.length ? opts.knownSources : [v];
-      const activeIdx = Math.max(0, list.findIndex((s) => s.stream_url === v.stream_url));
+      const activeIdx = Math.max(
+        0,
+        list.findIndex((s) => s.stream_url === v.stream_url)
+      );
       const attached = attachCatalogVideo(list, activeIdx, epTag);
       videoAttached = true;
       activeSrc = attached.src;
@@ -199,13 +197,9 @@ export function useEpisodeOpen(deps: {
       }
 
       const canReuseDetails = Boolean(
-        opts?.existingDetails &&
-          opts.existingDetails.item.id === item.id &&
-          opts.existingDetails.characters.length > 0
+        opts?.existingDetails && opts.existingDetails.item.id === item.id && opts.existingDetails.characters.length > 0
       );
-      const detailsPromise = canReuseDetails
-        ? Promise.resolve(opts!.existingDetails!)
-        : fetchDetailsFor(item);
+      const detailsPromise = canReuseDetails ? Promise.resolve(opts!.existingDetails!) : fetchDetailsFor(item);
 
       const initialVideosPromise = videoAttached
         ? Promise.resolve<OnlineVideoSource[]>([])
@@ -227,7 +221,9 @@ export function useEpisodeOpen(deps: {
       const resolvedSeason = resolvedIsMovie ? 0 : Math.max(1, season);
       const resolvedEpNum = resolvedIsMovie
         ? 0
-        : (requestedEp && requestedEp > 0 ? requestedEp : resolvedDetails.episodes[0]?.number ?? 1);
+        : requestedEp && requestedEp > 0
+          ? requestedEp
+          : (resolvedDetails.episodes[0]?.number ?? 1);
       const resolvedEpTag = resolvedIsMovie ? 'Фильм' : `E${String(resolvedEpNum).padStart(2, '0')}`;
       const epObj = resolvedIsMovie
         ? undefined
@@ -345,7 +341,8 @@ export function useEpisodeOpen(deps: {
         if (isStale()) return;
         if (episodePrep.value) {
           episodePrep.value.subtitlesCount = subRes.count;
-          episodePrep.value.charactersCount = projectStore.snapshot?.characters.length || episodePrep.value.charactersCount;
+          episodePrep.value.charactersCount =
+            projectStore.snapshot?.characters.length || episodePrep.value.charactersCount;
         }
       } catch {
         // Optional if no external subs found for rare episodes

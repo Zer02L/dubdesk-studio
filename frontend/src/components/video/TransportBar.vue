@@ -1,14 +1,5 @@
 <script setup lang="ts">
-import {
-  Maximize2,
-  Pause,
-  Play,
-  Repeat,
-  RotateCcw,
-  RotateCw,
-  SkipBack,
-  SkipForward,
-} from '@lucide/vue';
+import { Maximize2, Pause, Play, Repeat, RotateCcw, RotateCw, SkipBack, SkipForward } from '@lucide/vue';
 import { formatFullTimecode } from '../../utils/studioConstants';
 import VerticalVolumeControl from './VerticalVolumeControl.vue';
 import HotkeysPopover from './HotkeysPopover.vue';
@@ -40,7 +31,9 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
 </script>
 
 <template>
-  <div class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-hairline bg-panel px-2.5 py-1.5 text-xs sm:gap-2 sm:px-3">
+  <div
+    class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-hairline bg-panel px-2.5 py-1.5 text-xs sm:gap-2 sm:px-3"
+  >
     <!-- Left transport group -->
     <div class="flex flex-wrap items-center gap-1 sm:gap-1.5">
       <button

@@ -120,10 +120,7 @@ watch(
     <!-- Top 3-column Studio Desk -->
     <div class="relative flex min-h-0 flex-1 overflow-hidden">
       <!-- Left: Cue Script Panel -->
-      <aside
-        v-if="layoutPreset === 'montage'"
-        class="hidden min-h-0 w-[290px] shrink-0 flex-col md:flex xl:w-[316px]"
-      >
+      <aside v-if="layoutPreset === 'montage'" class="hidden min-h-0 w-[290px] shrink-0 flex-col md:flex xl:w-[316px]">
         <CueScriptPanel />
       </aside>
 
@@ -198,9 +195,7 @@ watch(
             type="button"
             class="border-b-2 py-2 text-xs font-semibold transition-colors"
             :class="
-              inspectorTab === tb.id
-                ? 'border-amber text-amber'
-                : 'border-transparent text-ink-muted hover:text-ink'
+              inspectorTab === tb.id ? 'border-amber text-amber' : 'border-transparent text-ink-muted hover:text-ink'
             "
             @click="inspectorTab = tb.id"
           >
@@ -320,15 +315,8 @@ watch(
     </div>
 
     <!-- Bottom Multi-Track Timeline -->
-    <div
-      v-if="showTimeline"
-      class="shrink-0"
-      :style="{ height: `${effectiveTimelineHeight}px` }"
-    >
-      <CanvasTimeline
-        @seek="transport.requestSeek($event)"
-        @open-online-audio="emit('open-online-audio')"
-      />
+    <div v-if="showTimeline" class="shrink-0" :style="{ height: `${effectiveTimelineHeight}px` }">
+      <CanvasTimeline @seek="transport.requestSeek($event)" @open-online-audio="emit('open-online-audio')" />
     </div>
   </div>
 </template>

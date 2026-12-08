@@ -46,7 +46,11 @@ function handleSelectEpisode(season: number, episodeNum: number): void {
     <button
       type="button"
       :disabled="!prevEpisodeTarget || projectStore.catalogLoading"
-      :title="prevEpisodeTarget ? `Предыдущая серия: S${String(prevEpisodeTarget.season).padStart(2, '0')}E${String(prevEpisodeTarget.number).padStart(2, '0')}` : 'Нет предыдущей серии'"
+      :title="
+        prevEpisodeTarget
+          ? `Предыдущая серия: S${String(prevEpisodeTarget.season).padStart(2, '0')}E${String(prevEpisodeTarget.number).padStart(2, '0')}`
+          : 'Нет предыдущей серии'
+      "
       aria-label="Предыдущая серия"
       class="flex items-center justify-center rounded-l px-1.5 py-0.5 text-ink-muted transition-colors hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
       @click="handleStepEpisode(-1)"
@@ -78,7 +82,11 @@ function handleSelectEpisode(season: number, episodeNum: number): void {
     <button
       type="button"
       :disabled="!nextEpisodeTarget || projectStore.catalogLoading"
-      :title="nextEpisodeTarget ? `Следующая серия: S${String(nextEpisodeTarget.season).padStart(2, '0')}E${String(nextEpisodeTarget.number).padStart(2, '0')}` : 'Нет следующей серии'"
+      :title="
+        nextEpisodeTarget
+          ? `Следующая серия: S${String(nextEpisodeTarget.season).padStart(2, '0')}E${String(nextEpisodeTarget.number).padStart(2, '0')}`
+          : 'Нет следующей серии'
+      "
       aria-label="Следующая серия"
       class="flex items-center justify-center rounded-r px-1.5 py-0.5 text-ink-muted transition-colors hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
       @click="handleStepEpisode(1)"

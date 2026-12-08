@@ -36,6 +36,8 @@ func (s *Server) handleSubtitleImport(w http.ResponseWriter, r *http.Request) {
 	var raw []byte
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
 	if strings.HasPrefix(ct, "multipart/form-data") {
+		r.Body = http.MaxBytesReader(w, r.Body, 20<<20)
+		// #nosec G120 -- request body size bounded by http.MaxBytesReader above
 		if err := r.ParseMultipartForm(16 << 20); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

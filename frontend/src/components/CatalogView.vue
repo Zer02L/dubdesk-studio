@@ -17,9 +17,7 @@ const browseMode = ref<'catalog' | 'torrents'>('catalog');
 const torrentPane = ref<'list' | 'details'>('list');
 const launchingFileId = ref<number | null>(null);
 
-const isCatalogDetailsView = computed(
-  () => browseMode.value === 'catalog' && catalogStore.catalogPane === 'details'
-);
+const isCatalogDetailsView = computed(() => browseMode.value === 'catalog' && catalogStore.catalogPane === 'details');
 
 function inspectItem(item: CatalogItem): void {
   catalogStore.catalogPane = 'details';

@@ -5,9 +5,27 @@ import (
 	"context"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 func TestSupervisorStartAndGracefulShutdown(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -18,7 +36,7 @@ func TestSupervisorStartAndGracefulShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	var stdout bytes.Buffer
+	var stdout syncBuffer
 	gc, err := sup.Start(ctx, "sh", []string{"-c", "echo ready; sleep 10"}, Options{
 		Stdout:    &stdout,
 		PipeStdin: true,

@@ -46,14 +46,7 @@ function applyUrl(): void {
   const kind = raw.toLowerCase().includes('.m3u8') ? 'hls' : 'mp4';
   const site = formatVideoSourceSite(undefined, undefined, raw);
   const label = site ? `${site} · ${kind.toUpperCase()}` : kind === 'hls' ? 'HLS по URL' : 'MP4 по URL';
-  void projectStore.persistOnlineVideoSource(
-    raw,
-    kind,
-    label,
-    useProxy.value,
-    undefined,
-    site
-  );
+  void projectStore.persistOnlineVideoSource(raw, kind, label, useProxy.value, undefined, site);
   toastStore.success(`Видеопоток подключён (${site || 'URL'})`);
   emit('close');
 }
@@ -114,7 +107,9 @@ async function handleFile(e: Event): Promise<void> {
         </div>
       </div>
 
-      <label class="flex cursor-pointer items-center justify-between gap-2 rounded border border-hairline bg-elevated/70 px-3 py-2 text-[11px] text-ink-muted">
+      <label
+        class="flex cursor-pointer items-center justify-between gap-2 rounded border border-hairline bg-elevated/70 px-3 py-2 text-[11px] text-ink-muted"
+      >
         <span class="flex items-center gap-1.5">
           <Globe class="h-3.5 w-3.5 shrink-0 text-teal" />
           Проксировать через сервер (если блокирует CORS)

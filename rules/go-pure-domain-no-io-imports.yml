@@ -1,0 +1,16 @@
+id: go-pure-domain-no-io-imports
+language: go
+severity: error
+message: "Pure domain packages (subtitles, casting, export) must not import net/http, database/sql, or os/exec."
+files:
+  - "backend/internal/subtitles/**/*.go"
+  - "backend/internal/casting/**/*.go"
+  - "backend/internal/export/**/*.go"
+ignores:
+  - "**/*_test.go"
+rule:
+  kind: import_spec
+  any:
+    - regex: '^"net/http"$'
+    - regex: '^"database/sql"$'
+    - regex: '^"os/exec"$'

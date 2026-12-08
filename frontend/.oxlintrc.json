@@ -1,0 +1,41 @@
+{
+  "plugins": ["typescript", "unicorn", "oxc", "vue", "vitest", "promise", "import"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "perf": "warn"
+  },
+  "rules": {
+    "unicorn/no-array-sort": "off"
+  },
+  "ignorePatterns": [
+    "dist/**",
+    "node_modules/**",
+    "coverage/**",
+    "playwright-report/**",
+    "test-results/**",
+    "src/api/schema.d.ts"
+  ],
+  "overrides": [
+    {
+      "files": ["public/worklets/**/*.js"],
+      "globals": {
+        "AudioWorkletProcessor": "readonly",
+        "registerProcessor": "readonly",
+        "sampleRate": "readonly",
+        "currentFrame": "readonly",
+        "currentTime": "readonly"
+      },
+      "rules": {
+        "unicorn/require-post-message-target-origin": "off",
+        "unicorn/prefer-add-event-listener": "off"
+      }
+    },
+    {
+      "files": ["src/__tests__/**/*.ts", "e2e/**/*.ts"],
+      "rules": {
+        "eslint/no-await-in-loop": "off"
+      }
+    }
+  ]
+}

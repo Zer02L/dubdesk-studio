@@ -21,7 +21,7 @@ const ExportModal = defineAsyncComponent(() => import('./components/ExportModal.
 const SystemModal = defineAsyncComponent(() => import('./components/SystemModal.vue'));
 const HotkeysModal = defineAsyncComponent(() => import('./components/HotkeysModal.vue'));
 
-const validTabs: StudioTab[] = ['catalog', 'casting', 'studio', 'room', 'export'];
+const validTabs = new Set<StudioTab>(['catalog', 'casting', 'studio', 'room', 'export']);
 
 const activeTab = ref<StudioTab>('catalog');
 const videoUrlModalOpen = ref(false);
@@ -44,13 +44,7 @@ function openSystemModal(tab: 'network' | 'ffmpeg'): void {
 
 useGlobalHotkeys({
   activeTab,
-  modalOpenRefs: [
-    systemModalOpen,
-    hotkeysModalOpen,
-    videoUrlModalOpen,
-    onlineAudioModalOpen,
-    exportModalOpen,
-  ],
+  modalOpenRefs: [systemModalOpen, hotkeysModalOpen, videoUrlModalOpen, onlineAudioModalOpen, exportModalOpen],
   onOpenHotkeys: () => {
     hotkeysModalOpen.value = true;
   },
@@ -84,7 +78,7 @@ onMounted(async () => {
   const params = new URLSearchParams(window.location.search);
   const requestedProject = params.get('project');
   const requestedTab = params.get('tab') as StudioTab | null;
-  if (requestedTab && validTabs.includes(requestedTab)) {
+  if (requestedTab && validTabs.has(requestedTab)) {
     activeTab.value = requestedTab;
   }
 
@@ -122,7 +116,8 @@ onBeforeUnmount(() => {
       <div class="flex items-center gap-2 text-amber">
         <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
         <span>
-          FFmpeg не найден: перекодировка аудио, нарезка HLS и рендер видео отключены. Работает прямой онлайн-просмотр и запись дублей.
+          FFmpeg не найден: перекодировка аудио, нарезка HLS и рендер видео отключены. Работает прямой онлайн-просмотр и
+          запись дублей.
         </span>
       </div>
       <div class="flex items-center gap-2">
@@ -146,7 +141,10 @@ onBeforeUnmount(() => {
 
     <!-- Main Full-Viewport Workspace -->
     <main class="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div v-if="projectStore.loading && !projectStore.snapshot" class="flex flex-1 items-center justify-center p-6 text-xs text-ink-muted sm:p-8">
+      <div
+        v-if="projectStore.loading && !projectStore.snapshot"
+        class="flex flex-1 items-center justify-center p-6 text-xs text-ink-muted sm:p-8"
+      >
         Загрузка студии и проектов...
       </div>
 
@@ -170,7 +168,8 @@ onBeforeUnmount(() => {
       >
         <h1 class="font-display text-lg font-bold text-ink">Добро пожаловать в DubDesk Studio</h1>
         <p class="max-w-md text-xs text-ink-muted">
-          Создайте новый проект или откройте демонстрационный эпизод «Ковбой Бибоп» с предзагруженными ролями и субтитрами.
+          Создайте новый проект или откройте демонстрационный эпизод «Ковбой Бибоп» с предзагруженными ролями и
+          субтитрами.
         </p>
         <button
           type="button"
@@ -221,8 +220,18 @@ onBeforeUnmount(() => {
 
     <VideoUrlModal v-if="videoUrlModalOpen" :open="videoUrlModalOpen" @close="videoUrlModalOpen = false" />
     <OnlineAudioModal v-if="onlineAudioModalOpen" :open="onlineAudioModalOpen" @close="onlineAudioModalOpen = false" />
-    <ExportModal v-if="exportModalOpen" :open="exportModalOpen" @close="exportModalOpen = false" @open-daw="activeTab = 'export'" />
-    <SystemModal v-if="systemModalOpen" :open="systemModalOpen" :initial-tab="systemModalTab" @close="systemModalOpen = false" />
+    <ExportModal
+      v-if="exportModalOpen"
+      :open="exportModalOpen"
+      @close="exportModalOpen = false"
+      @open-daw="activeTab = 'export'"
+    />
+    <SystemModal
+      v-if="systemModalOpen"
+      :open="systemModalOpen"
+      :initial-tab="systemModalTab"
+      @close="systemModalOpen = false"
+    />
     <HotkeysModal v-if="hotkeysModalOpen" :open="hotkeysModalOpen" @close="hotkeysModalOpen = false" />
     <ToastHost />
   </div>

@@ -24,6 +24,10 @@
             nodejs
             pnpm
             ffmpeg
+            sqlite
+            jq
+            shellcheck
+            shfmt
             sqlc
             golangci-lint
           ];

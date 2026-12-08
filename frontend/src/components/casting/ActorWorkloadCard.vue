@@ -2,12 +2,7 @@
 import { nextTick, ref, watch } from 'vue';
 import { Check, ChevronDown, Palette, Pencil, Trash2 } from '@lucide/vue';
 import type { ActorDTO, WorkloadReport } from '../../api/client';
-import {
-  ACTOR_VOICE_TYPES,
-  formatDurationShort,
-  GENDER_META,
-  STUDIO_PALETTE,
-} from '../../utils/studioConstants';
+import { ACTOR_VOICE_TYPES, formatDurationShort, GENDER_META, STUDIO_PALETTE } from '../../utils/studioConstants';
 
 type ActorWorkload = WorkloadReport['workloads'][number];
 
@@ -23,7 +18,11 @@ const emit = defineEmits<{
   (e: 'toggle-color', actorId: string): void;
   (e: 'toggle-voice', actorId: string): void;
   (e: 'close-popovers'): void;
-  (e: 'patch-actor', actorId: string, body: { name?: string; gender?: string; color_hex?: string; voice_type?: string; device_latency_ms?: number }): void;
+  (
+    e: 'patch-actor',
+    actorId: string,
+    body: { name?: string; gender?: string; color_hex?: string; voice_type?: string; device_latency_ms?: number }
+  ): void;
   (e: 'delete', actorId: string): void;
 }>();
 
@@ -78,7 +77,9 @@ function selectVoice(voiceType: string): void {
 </script>
 
 <template>
-  <div class="relative rounded-lg border border-hairline bg-elevated/80 p-3 transition-colors hover:border-border-strong">
+  <div
+    class="relative rounded-lg border border-hairline bg-elevated/80 p-3 transition-colors hover:border-border-strong"
+  >
     <div class="flex items-start justify-between gap-2">
       <div class="flex min-w-0 flex-1 items-start gap-2.5">
         <!-- Color picker trigger & popover -->
@@ -106,7 +107,11 @@ function selectVoice(voiceType: string): void {
                 :key="hex"
                 type="button"
                 class="flex h-6 w-full items-center justify-center rounded border transition-transform hover:scale-105"
-                :class="(actor.color_hex || '').toLowerCase() === hex.toLowerCase() ? 'border-white ring-1 ring-amber' : 'border-white/15'"
+                :class="
+                  (actor.color_hex || '').toLowerCase() === hex.toLowerCase()
+                    ? 'border-white ring-1 ring-amber'
+                    : 'border-white/15'
+                "
                 :style="{ backgroundColor: hex }"
                 :title="hex"
                 @click="selectColor(hex)"
@@ -117,7 +122,9 @@ function selectVoice(voiceType: string): void {
                 />
               </button>
             </div>
-            <label class="mt-2 flex cursor-pointer items-center justify-between rounded border border-hairline bg-canvas px-2 py-1 text-[10px] text-ink-muted hover:border-amber/60 hover:text-ink">
+            <label
+              class="mt-2 flex cursor-pointer items-center justify-between rounded border border-hairline bg-canvas px-2 py-1 text-[10px] text-ink-muted hover:border-amber/60 hover:text-ink"
+            >
               <span class="flex items-center gap-1">
                 <Palette class="h-3 w-3 text-amber" />
                 Свой цвет
@@ -201,7 +208,11 @@ function selectVoice(voiceType: string): void {
                   :key="vt"
                   type="button"
                   class="flex w-full items-center justify-between rounded px-2 py-1 text-left text-[11px] transition-colors"
-                  :class="actor.voice_type === vt ? 'bg-amber/15 font-semibold text-amber' : 'text-ink-muted hover:bg-canvas hover:text-ink'"
+                  :class="
+                    actor.voice_type === vt
+                      ? 'bg-amber/15 font-semibold text-amber'
+                      : 'text-ink-muted hover:bg-canvas hover:text-ink'
+                  "
                   @click="selectVoice(vt)"
                 >
                   <span class="truncate">{{ vt }}</span>
@@ -244,9 +255,9 @@ function selectVoice(voiceType: string): void {
     <div v-if="workload" class="mt-2.5 space-y-1.5">
       <div class="flex items-center justify-between text-[11px]">
         <span class="text-ink-muted">
-          Ролей: <strong class="text-ink">{{ workload.character_count }}</strong> ·
-          Реплик: <strong class="text-ink">{{ workload.cue_count }}</strong> ·
-          Записано: <strong class="text-ink">{{ workload.recorded_count }}</strong>
+          Ролей: <strong class="text-ink">{{ workload.character_count }}</strong> · Реплик:
+          <strong class="text-ink">{{ workload.cue_count }}</strong> · Записано:
+          <strong class="text-ink">{{ workload.recorded_count }}</strong>
         </span>
         <span class="font-mono-tabular text-amber">
           {{ formatDurationShort(workload.total_duration_ms / 1000) }}
@@ -282,7 +293,11 @@ function selectVoice(voiceType: string): void {
           step="5"
           :value="actor.device_latency_ms"
           class="w-16 rounded border border-hairline bg-canvas px-1.5 py-0.5 text-right font-mono-tabular text-ink"
-          @change="emit('patch-actor', actor.id, { device_latency_ms: Math.round(Number(($event.target as HTMLInputElement).value)) })"
+          @change="
+            emit('patch-actor', actor.id, {
+              device_latency_ms: Math.round(Number(($event.target as HTMLInputElement).value)),
+            })
+          "
         />
         <span>мс</span>
       </label>

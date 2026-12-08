@@ -55,7 +55,10 @@ function filteredFiles(): TorrentVideoFile[] {
 
 <template>
   <section class="flex h-full min-h-0 flex-col bg-canvas text-xs">
-    <div v-if="showBackButton" class="flex shrink-0 items-center border-b border-hairline bg-surface px-3 py-2 lg:hidden">
+    <div
+      v-if="showBackButton"
+      class="flex shrink-0 items-center border-b border-hairline bg-surface px-3 py-2 lg:hidden"
+    >
       <button
         type="button"
         class="inline-flex items-center gap-1.5 rounded border border-hairline bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-amber/60"
@@ -87,11 +90,15 @@ function filteredFiles(): TorrentVideoFile[] {
       </form>
     </div>
 
-    <div v-if="!props.torrent && props.files.length === 0 && !props.loading" class="flex flex-1 flex-col items-center justify-center p-6 text-center text-ink-muted">
+    <div
+      v-if="!props.torrent && props.files.length === 0 && !props.loading"
+      class="flex flex-1 flex-col items-center justify-center p-6 text-center text-ink-muted"
+    >
       <Film class="mb-2 h-8 w-8 text-ink-subtle" />
       <div class="text-sm font-semibold text-ink">Выберите раздачу слева или вставьте magnet-ссылку</div>
       <div class="mt-1 max-w-md text-[11px] text-ink-subtle">
-        TorrServe открывает даже полные сезонники (batch) без скачивания на диск: выберите нужную серию, и .mkv автоматически перепакуется в HLS без субтитров.
+        TorrServe открывает даже полные сезонники (batch) без скачивания на диск: выберите нужную серию, и .mkv
+        автоматически перепакуется в HLS без субтитров.
       </div>
     </div>
 
@@ -104,7 +111,9 @@ function filteredFiles(): TorrentVideoFile[] {
               <span class="font-semibold text-amber">▲ {{ props.torrent.seeders }} сидов</span>
               <span>• {{ props.torrent.size }}</span>
               <span>• {{ props.torrent.quality }}</span>
-              <span class="font-mono text-[10px] text-ink-subtle">Hash: {{ props.torrent.info_hash.slice(0, 12) }}…</span>
+              <span class="font-mono text-[10px] text-ink-subtle"
+                >Hash: {{ props.torrent.info_hash.slice(0, 12) }}…</span
+              >
             </div>
           </div>
           <div class="flex shrink-0 items-center gap-2">
@@ -143,7 +152,8 @@ function filteredFiles(): TorrentVideoFile[] {
         <HardDrive class="mx-auto mb-2 h-7 w-7 text-amber" />
         <div class="text-sm font-semibold text-ink">TorrServe не обнаружен на http://127.0.0.1:8090</div>
         <div class="mt-1 text-[11px] text-ink-muted">
-          Запустите TorrServe (или задайте <code class="rounded bg-elevated px-1 py-0.5">DUBDESK_TORRSERVE_URL</code>), чтобы смотреть серии прямо из раздачи в плеере без скачивания на диск.
+          Запустите TorrServe (или задайте <code class="rounded bg-elevated px-1 py-0.5">DUBDESK_TORRSERVE_URL</code>),
+          чтобы смотреть серии прямо из раздачи в плеере без скачивания на диск.
         </div>
       </div>
 

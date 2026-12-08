@@ -51,7 +51,10 @@ export const useToastStore = defineStore('toast', () => {
     return id;
   }
 
-  function success(message: string, opts?: { durationMs?: number; actionLabel?: string; onAction?: () => void }): string {
+  function success(
+    message: string,
+    opts?: { durationMs?: number; actionLabel?: string; onAction?: () => void }
+  ): string {
     return show(message, 'success', opts);
   }
 

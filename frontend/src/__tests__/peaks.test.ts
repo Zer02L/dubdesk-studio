@@ -109,7 +109,15 @@ describe('DDPK binary peaks parser', () => {
   });
 
   it('throws on truncated DDPK payload', () => {
-    const buf = buildMultiLevelDDPK([{ spb: 256, pairs: [[-10, 10], [-20, 20]] }]);
+    const buf = buildMultiLevelDDPK([
+      {
+        spb: 256,
+        pairs: [
+          [-10, 10],
+          [-20, 20],
+        ],
+      },
+    ]);
     const truncated = buf.slice(0, buf.byteLength - 2);
     expect(() => decodePeaksBinary(truncated)).toThrow('Truncated DDPK payload');
   });

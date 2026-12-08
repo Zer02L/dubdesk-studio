@@ -37,13 +37,13 @@ const shortcuts = [
       <Keyboard class="h-4 w-4 shrink-0 text-amber" />
     </template>
 
-    <div v-if="!shortcuts.length" class="empty-state py-4 text-xs text-ink-muted">
-      Список горячих клавиш пуст.
-    </div>
+    <div v-if="!shortcuts.length" class="empty-state py-4 text-xs text-ink-muted">Список горячих клавиш пуст.</div>
     <div v-else class="divide-y divide-hairline text-xs">
       <div v-for="item in shortcuts" :key="item.keys" class="flex items-center justify-between gap-3 py-2.5">
         <span class="text-ink-muted">{{ item.desc }}</span>
-        <kbd class="font-mono-tabular shrink-0 rounded border border-border-strong bg-elevated px-2 py-0.5 text-[11px] font-semibold text-amber">
+        <kbd
+          class="font-mono-tabular shrink-0 rounded border border-border-strong bg-elevated px-2 py-0.5 text-[11px] font-semibold text-amber"
+        >
           {{ item.keys }}
         </kbd>
       </div>

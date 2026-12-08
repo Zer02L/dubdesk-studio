@@ -68,6 +68,7 @@ func ensureSelfSignedCert(certsDir string) (certPath, keyPath string, err error)
 		return "", "", err
 	}
 
+	// #nosec G302 -- public self-signed TLS certificate is intentionally world-readable (private key below uses 0600)
 	certOut, err := os.OpenFile(certPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return "", "", err

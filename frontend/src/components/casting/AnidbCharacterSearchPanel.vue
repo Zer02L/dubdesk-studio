@@ -1,12 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import {
-  Check,
-  Download,
-  Loader2,
-  Search,
-  UserPlus,
-} from '@lucide/vue';
+import { Check, Download, Loader2, Search, UserPlus } from '@lucide/vue';
 import {
   apiClient,
   normalizeCharacterSearchResponse,
@@ -164,7 +158,13 @@ async function importSelected(): Promise<void> {
           Каст текущей серии<template v-if="episodeBadge"> · {{ episodeBadge }}</template>
         </button>
         <button
-          v-if="currentEpisode?.mal_id || currentEpisode?.anidb_id || currentEpisode?.imdb_id || projectStore.snapshot?.project.title_en || projectStore.snapshot?.project.title_ru"
+          v-if="
+            currentEpisode?.mal_id ||
+            currentEpisode?.anidb_id ||
+            currentEpisode?.imdb_id ||
+            projectStore.snapshot?.project.title_en ||
+            projectStore.snapshot?.project.title_ru
+          "
           type="button"
           :disabled="loading"
           class="rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] font-medium text-ink-muted hover:text-ink"

@@ -54,5 +54,11 @@ export default defineConfig({
   test: {
     environment: 'happy-dom',
     include: ['src/__tests__/**/*.test.ts'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html', 'json-summary'],
+      include: ['src/**/*.{ts,vue}'],
+      exclude: ['src/__tests__/**', 'src/api/schema.d.ts', 'src/main.ts'],
+    },
   },
 });

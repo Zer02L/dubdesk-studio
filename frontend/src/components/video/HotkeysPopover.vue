@@ -39,7 +39,9 @@ const items = [
       <div class="mb-1.5 font-display font-semibold text-ink">Клавиши управления</div>
       <div class="space-y-1">
         <div v-for="item in items" :key="item.key" class="flex items-center justify-between gap-2">
-          <kbd class="rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono-tabular text-[10px] text-amber">
+          <kbd
+            class="rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono-tabular text-[10px] text-amber"
+          >
             {{ item.key }}
           </kbd>
           <span class="text-ink-muted">{{ item.desc }}</span>

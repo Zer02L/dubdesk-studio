@@ -29,6 +29,8 @@ Houses all internal Go backend packages and enforces unidirectional layering bet
 
 - `cd backend && CGO_ENABLED=0 go test -count=1 ./internal/...`
 - `cd backend && CGO_ENABLED=0 go test -count=1 ./internal/ai`
+- `cd backend && go-arch-lint check` (`mise run lint:arch`)
+- `ast-grep scan --error` (`mise run lint:ast`)
 
 ## Child DOX Index
 

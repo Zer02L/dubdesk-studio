@@ -45,9 +45,7 @@ const rawSources = computed(() =>
 );
 const displayedSources = computed(() => {
   if (!withoutSubsOnly.value) return rawSources.value;
-  return rawSources.value.filter(
-    (src) => !src.has_subtitles && (!src.subtitle_mode || src.subtitle_mode === 'none')
-  );
+  return rawSources.value.filter((src) => !src.has_subtitles && (!src.subtitle_mode || src.subtitle_mode === 'none'));
 });
 
 watch(
@@ -79,8 +77,7 @@ async function fetchOnlineVideos(): Promise<void> {
   loadingOnline.value = true;
   try {
     const ep = snap.episode;
-    const mediaType =
-      ep?.media_type || (ep?.mal_id || ep?.anilibria_id ? 'anime' : ep?.imdb_id ? 'series' : 'anime');
+    const mediaType = ep?.media_type || (ep?.mal_id || ep?.anilibria_id ? 'anime' : ep?.imdb_id ? 'series' : 'anime');
     const season = mediaType === 'movie' ? 0 : ep?.season || 1;
     const episode = mediaType === 'movie' ? 0 : ep?.episode_num || 1;
     const { data } = await apiClient.GET('/api/catalog/videos', {
@@ -177,7 +174,9 @@ function chooseOnlineSource(src: OnlineVideoSource): void {
       >
         <div class="flex flex-wrap items-center justify-between gap-1.5">
           <div class="flex min-w-0 items-center gap-1">
-            <span class="shrink-0 rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-amber">
+            <span
+              class="shrink-0 rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-amber"
+            >
               Источник: {{ formatVideoSourceSite(src.provider, src.source_site, src.stream_url) }}
             </span>
             <span

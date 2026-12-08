@@ -67,20 +67,20 @@ describe('Responsive timeline, modal, catalog master-detail & cue CRUD regressio
     expect(getTimelineLabelWidth(640)).toBe(132);
     expect(getTimelineLabelWidth(1280)).toBe(176);
 
-    const fillRect = vi.fn();
+    const fillRect = vi.fn<(x: number, y: number, w: number, h: number) => void>();
     const fakeCtx = {
-      setTransform: vi.fn(),
+      setTransform: vi.fn<() => void>(),
       fillRect,
-      beginPath: vi.fn(),
-      moveTo: vi.fn(),
-      lineTo: vi.fn(),
-      stroke: vi.fn(),
-      fillText: vi.fn(),
-      save: vi.fn(),
-      rect: vi.fn(),
-      clip: vi.fn(),
-      restore: vi.fn(),
-      strokeRect: vi.fn(),
+      beginPath: vi.fn<() => void>(),
+      moveTo: vi.fn<(x: number, y: number) => void>(),
+      lineTo: vi.fn<(x: number, y: number) => void>(),
+      stroke: vi.fn<() => void>(),
+      fillText: vi.fn<(text: string, x: number, y: number) => void>(),
+      save: vi.fn<() => void>(),
+      rect: vi.fn<(x: number, y: number, w: number, h: number) => void>(),
+      clip: vi.fn<() => void>(),
+      restore: vi.fn<() => void>(),
+      strokeRect: vi.fn<(x: number, y: number, w: number, h: number) => void>(),
       fillStyle: '',
       strokeStyle: '',
       font: '',
@@ -148,7 +148,10 @@ describe('Responsive timeline, modal, catalog master-detail & cue CRUD regressio
     let cuesState: CueDTO[] = [initialCue];
     let createdCounter = 1;
 
-    vi.spyOn(apiClient, 'POST').mockImplementation((async (_path: string, opts?: { body?: Record<string, unknown> }) => {
+    vi.spyOn(apiClient, 'POST').mockImplementation((async (
+      _path: string,
+      opts?: { body?: Record<string, unknown> }
+    ) => {
       createdCounter += 1;
       const body = opts?.body || {};
       const newCue: CueDTO = {
@@ -204,7 +207,7 @@ describe('Responsive timeline, modal, catalog master-detail & cue CRUD regressio
   });
 
   it('renders BaseModal with dialog semantics and closes on Escape and backdrop click', async () => {
-    const onClose = vi.fn();
+    const onClose = vi.fn<() => void>();
     const mountEl = document.createElement('div');
     document.body.appendChild(mountEl);
 
@@ -255,7 +258,9 @@ describe('Responsive timeline, modal, catalog master-detail & cue CRUD regressio
     app.mount(mountEl);
     await nextTick();
 
-    const itemBtn = mountEl.querySelector('button[title="Открыть серии, потоки и персонажей"]') as HTMLButtonElement | null;
+    const itemBtn = mountEl.querySelector(
+      'button[title="Открыть серии, потоки и персонажей"]'
+    ) as HTMLButtonElement | null;
     expect(itemBtn).not.toBeNull();
 
     const listPane = itemBtn?.closest('.lg\\:col-span-4');

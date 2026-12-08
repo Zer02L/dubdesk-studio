@@ -47,59 +47,65 @@ function makeSnapshot(): ProjectSnapshotDTO {
 }
 
 interface MockVideoController {
-  setState: (patch: { currentTime?: number; duration?: number; paused?: boolean; ended?: boolean; readyState?: number }) => void;
+  setState: (patch: {
+    currentTime?: number;
+    duration?: number;
+    paused?: boolean;
+    ended?: boolean;
+    readyState?: number;
+  }) => void;
   playSpy: ReturnType<typeof vi.fn>;
   pauseSpy: ReturnType<typeof vi.fn>;
   setPlayBehavior: (fn: () => Promise<void>) => void;
 }
 
 function installMockVideo(video: HTMLVideoElement, initialDuration = 4.958): MockVideoController {
-  let _currentTime = 0;
-  let _duration = initialDuration;
-  let _paused = true;
-  let _ended = false;
-  let _readyState = 4;
+  let curTime = 0;
+  let curDuration = initialDuration;
+  let isPaused = true;
+  let isEnded = false;
+  let curReadyState = 4;
 
   let playBehavior = async (): Promise<void> => {
-    _paused = false;
-    _ended = false;
+    isPaused = false;
+    isEnded = false;
     video.dispatchEvent(new Event('play'));
     video.dispatchEvent(new Event('playing'));
   };
 
-  const playSpy = vi.fn(() => playBehavior());
-  const pauseSpy = vi.fn(() => {
-    if (!_paused) {
-      _paused = true;
+  const playSpy = vi.fn<() => Promise<void>>(() => playBehavior());
+  const pauseSpy = vi.fn<() => void>(() => {
+    if (!isPaused) {
+      isPaused = true;
       video.dispatchEvent(new Event('pause'));
     }
   });
 
   Object.defineProperty(video, 'currentTime', {
     configurable: true,
-    get: () => _currentTime,
+    get: () => curTime,
     set: (val: number) => {
-      _currentTime = Math.max(0, Number.isFinite(_duration) && _duration > 0 ? Math.min(val, _duration) : val);
-      if (_currentTime < _duration) {
-        _ended = false;
+      curTime = Math.max(0, Number.isFinite(curDuration) && curDuration > 0 ? Math.min(val, curDuration) : val);
+      if (curTime < curDuration) {
+        isEnded = false;
       }
     },
   });
   Object.defineProperty(video, 'duration', {
     configurable: true,
-    get: () => _duration,
+    get: () => curDuration,
   });
   Object.defineProperty(video, 'paused', {
     configurable: true,
-    get: () => _paused,
+    get: () => isPaused,
   });
   Object.defineProperty(video, 'ended', {
     configurable: true,
-    get: () => _ended,
+    get: () => isEnded,
   });
   Object.defineProperty(video, 'readyState', {
     configurable: true,
-    get: () => _readyState,
+    get: () => curReadyState,
   });
   Object.defineProperty(video, 'play', {
     configurable: true,
@@ -111,16 +117,16 @@ function installMockVideo(video: HTMLVideoElement, initialDuration = 4.958): Moc
   });
   Object.defineProperty(video, 'load', {
     configurable: true,
-    value: vi.fn(),
+    value: vi.fn<() => void>(),
   });
 
   return {
     setState(patch) {
-      if (patch.currentTime !== undefined) _currentTime = patch.currentTime;
-      if (patch.duration !== undefined) _duration = patch.duration;
-      if (patch.paused !== undefined) _paused = patch.paused;
-      if (patch.ended !== undefined) _ended = patch.ended;
-      if (patch.readyState !== undefined) _readyState = patch.readyState;
+      if (patch.currentTime !== undefined) curTime = patch.currentTime;
+      if (patch.duration !== undefined) curDuration = patch.duration;
+      if (patch.paused !== undefined) isPaused = patch.paused;
+      if (patch.ended !== undefined) isEnded = patch.ended;
+      if (patch.readyState !== undefined) curReadyState = patch.readyState;
     },
     playSpy,
     pauseSpy,

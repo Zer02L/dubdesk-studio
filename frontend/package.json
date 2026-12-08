@@ -9,6 +9,13 @@
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:e2e": "playwright test",
+    "lint": "oxlint -c .oxlintrc.json src public/worklets e2e",
+    "fmt:check": "oxfmt --check -c .oxfmtrc.json src public/worklets vite.config.ts playwright.config.ts scripts e2e",
+    "fmt": "oxfmt --write -c .oxfmtrc.json src public/worklets vite.config.ts playwright.config.ts scripts e2e",
+    "knip": "knip",
+    "check:bundle": "node scripts/check-bundle.mjs",
     "gen:api": "openapi-typescript openapi.json -o src/api/schema.d.ts"
   },
   "dependencies": {
@@ -20,9 +27,12 @@
     "vue": "^3.5.46"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-vue": "^6.1.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "happy-dom": "^20.8.9",
+    "knip": "^6.53.0",
     "openapi-typescript": "^7.13.0",
     "tailwindcss": "^4.3.5",
     "typescript": "~5.8.3",

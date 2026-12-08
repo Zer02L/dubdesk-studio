@@ -1,37 +1,37 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 
 @theme {
-  --color-canvas: #0D0F13;
-  --color-canvas-deep: #0A0C10;
-  --color-surface: #14171D;
+  --color-canvas: #0d0f13;
+  --color-canvas-deep: #0a0c10;
+  --color-surface: #14171d;
   --color-panel: #111318;
-  --color-scrubber: #0F1218;
-  --color-amber-tint: #18150E;
-  --color-overlay-surface: #0D1017;
-  --color-overlay-well: #090B10;
-  --color-overlay-bar: #11141B;
-  --color-overlay-active: #1D222D;
-  --color-overlay-pill: #10131A;
-  --color-elevated: #1B1F28;
+  --color-scrubber: #0f1218;
+  --color-amber-tint: #18150e;
+  --color-overlay-surface: #0d1017;
+  --color-overlay-well: #090b10;
+  --color-overlay-bar: #11141b;
+  --color-overlay-active: #1d222d;
+  --color-overlay-pill: #10131a;
+  --color-elevated: #1b1f28;
   --color-hover: #222733;
-  --color-hairline: #252A35;
+  --color-hairline: #252a35;
   --color-border-strong: #323948;
-  --color-scrollbar-thumb: #2A303D;
-  --color-scrollbar-thumb-hover: #3B4354;
-  --color-ink: #E6EAF2;
-  --color-ink-muted: #9BA4B5;
-  --color-ink-subtle: #6C7486;
-  --color-amber: #F59E0B;
-  --color-amber-soft: #B45309;
-  --color-record: #DC2626;
-  --color-ready: #16A34A;
-  --color-teal: #14B8A6;
-  --color-cobalt: #3B82F6;
-  --color-rose: #EC4899;
+  --color-scrollbar-thumb: #2a303d;
+  --color-scrollbar-thumb-hover: #3b4354;
+  --color-ink: #e6eaf2;
+  --color-ink-muted: #9ba4b5;
+  --color-ink-subtle: #6c7486;
+  --color-amber: #f59e0b;
+  --color-amber-soft: #b45309;
+  --color-record: #dc2626;
+  --color-ready: #16a34a;
+  --color-teal: #14b8a6;
+  --color-cobalt: #3b82f6;
+  --color-rose: #ec4899;
 
-  --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
-  --font-display: "Plus Jakarta Sans", "Manrope", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: 'Manrope', system-ui, -apple-system, sans-serif;
+  --font-display: 'Plus Jakarta Sans', 'Manrope', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 }
 
 @layer base {
@@ -101,7 +101,7 @@
 }
 
 /* Precision studio range sliders */
-input[type="range"].studio-slider {
+input[type='range'].studio-slider {
   -webkit-appearance: none;
   appearance: none;
   height: 4px;
@@ -110,7 +110,7 @@ input[type="range"].studio-slider {
   outline: none;
 }
 
-input[type="range"].studio-slider::-webkit-slider-thumb {
+input[type='range'].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 12px;
@@ -122,11 +122,11 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
   transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-input[type="range"].studio-slider::-webkit-slider-thumb:hover {
+input[type='range'].studio-slider::-webkit-slider-thumb:hover {
   transform: scale(1.15);
 }
 
-input[type="range"].studio-slider::-moz-range-thumb {
+input[type='range'].studio-slider::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border-radius: 2px;
@@ -136,17 +136,17 @@ input[type="range"].studio-slider::-moz-range-thumb {
 }
 
 @media (pointer: coarse) {
-  input[type="range"].studio-slider {
+  input[type='range'].studio-slider {
     height: 6px;
   }
 
-  input[type="range"].studio-slider::-webkit-slider-thumb {
+  input[type='range'].studio-slider::-webkit-slider-thumb {
     width: 18px;
     height: 18px;
     border-radius: 4px;
   }
 
-  input[type="range"].studio-slider::-moz-range-thumb {
+  input[type='range'].studio-slider::-moz-range-thumb {
     width: 18px;
     height: 18px;
     border-radius: 4px;

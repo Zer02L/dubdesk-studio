@@ -1,6 +1,46 @@
 version: "2"
 linters:
   default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - errorlint
+    - exhaustive
+    - gocritic
+    - gosec
+    - nilerr
+    - noctx
+    - prealloc
+    - rowserrcheck
+    - sqlclosecheck
+    - unconvert
+  settings:
+    gosec:
+      excludes:
+        # Subprocesses/paths/proxies are guarded by domain contracts and ast-grep/fuzz gates:
+        # G204/G702: configured ffmpeg/ffprobe/mpv execution (long-running processes via proc.Supervisor)
+        # G301/G304/G306/G703: portable 0755/0644 project folders validated by ProjectFS.Resolve
+        # G704: SSRF host-allowlist guarded outbound HTTP requests
+        # G705: non-HTML subtitle/HLS/DAW responses with explicit Content-Type
+        # G706: local CLI startup banner logging
+        - G204
+        - G301
+        - G304
+        - G306
+        - G702
+        - G703
+        - G704
+        - G705
+        - G706
   exclusions:
     paths:
       - internal/store/sqlc
+    rules:
+      - path: _test\.go$
+        linters:
+          - gosec
+          - noctx
+      - path: ^internal/audio/
+        linters:
+          - gosec
+        text: "G115:"

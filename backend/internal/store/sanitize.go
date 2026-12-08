@@ -63,20 +63,26 @@ func SanitizeSlug(title, shortID string) string {
 		slug = "proj_" + slug
 	}
 
-	shortClean := strings.TrimFunc(shortID, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_'
-	})
-	if shortClean != "" {
+	var shortBuf strings.Builder
+	for _, r := range shortID {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
+			shortBuf.WriteRune(r)
+		}
+	}
+	if shortClean := shortBuf.String(); shortClean != "" {
 		return slug + "_" + shortClean
 	}
 	return slug
 }
 
 // ValidateRelPath verifies rel is a non-empty relative POSIX path without traversal,
-// backslashes, or Windows drive prefixes.
+// backslashes, NUL bytes, or Windows drive prefixes.
 func ValidateRelPath(rel string) (string, error) {
 	if rel == "" {
 		return "", errors.New("store: relative path must not be empty")
+	}
+	if strings.ContainsRune(rel, '\x00') {
+		return "", fmt.Errorf("store: relative path %q must not contain NUL bytes", rel)
 	}
 	if strings.ContainsRune(rel, '\\') {
 		return "", fmt.Errorf("store: relative path %q must use POSIX '/' separators", rel)

@@ -1,14 +1,5 @@
 <script setup lang="ts">
-import {
-  ArrowLeft,
-  ArrowRight,
-  Film,
-  Loader2,
-  Play,
-  Subtitles,
-  Tv,
-  Users,
-} from '@lucide/vue';
+import { ArrowLeft, ArrowRight, Film, Loader2, Play, Subtitles, Tv, Users } from '@lucide/vue';
 import { proxiedImageUrl, type CatalogDetails } from '../../api/client';
 import EpisodeCharactersTab from './EpisodeCharactersTab.vue';
 import EpisodeListTab from './EpisodeListTab.vue';
@@ -86,11 +77,15 @@ const {
       <span>Загрузка серий, персонажей (AniList · AniDB · TVmaze · Wikidata) и потоков...</span>
     </div>
 
-    <div v-else-if="!item" class="flex flex-1 flex-col items-center justify-center p-6 text-center text-ink-muted sm:p-8">
+    <div
+      v-else-if="!item"
+      class="flex flex-1 flex-col items-center justify-center p-6 text-center text-ink-muted sm:p-8"
+    >
       <Tv class="mb-2 h-8 w-8 text-ink-subtle" />
       <p class="font-display text-sm font-semibold text-ink">Шаг 1 · Выберите аниме, сериал или фильм слева</p>
       <p class="mt-1 max-w-md text-xs text-ink-muted">
-        После выбора серии автоматически подтянутся персонажи для распределения ролей, субтитры и чистый видеопоток в оригинальной озвучке без вшитых субтитров.
+        После выбора серии автоматически подтянутся персонажи для распределения ролей, субтитры и чистый видеопоток в
+        оригинальной озвучке без вшитых субтитров.
       </p>
     </div>
 
@@ -115,7 +110,9 @@ const {
                 </h3>
                 <p class="text-xs text-ink-muted">
                   {{ item.title_en }}
-                  <span v-if="item.title_romaji && item.title_romaji !== item.title_en"> · {{ item.title_romaji }}</span>
+                  <span v-if="item.title_romaji && item.title_romaji !== item.title_en">
+                    · {{ item.title_romaji }}</span
+                  >
                 </p>
               </div>
 
@@ -157,9 +154,13 @@ const {
                 ★ {{ item.score }}
               </span>
               <span v-if="item.mal_id" class="rounded bg-elevated px-1.5 py-0.5">MAL #{{ item.mal_id }}</span>
-              <span v-if="item.anidb_id" class="rounded bg-elevated px-1.5 py-0.5 text-teal">AniDB #{{ item.anidb_id }}</span>
+              <span v-if="item.anidb_id" class="rounded bg-elevated px-1.5 py-0.5 text-teal"
+                >AniDB #{{ item.anidb_id }}</span
+              >
               <span v-if="item.imdb_id" class="rounded bg-elevated px-1.5 py-0.5">IMDb {{ item.imdb_id }}</span>
-              <span v-if="item.anilibria_id" class="rounded bg-teal/15 px-1.5 py-0.5 text-teal">AniLibria #{{ item.anilibria_id }}</span>
+              <span v-if="item.anilibria_id" class="rounded bg-teal/15 px-1.5 py-0.5 text-teal"
+                >AniLibria #{{ item.anilibria_id }}</span
+              >
               <span v-if="item.year" class="rounded bg-elevated px-1.5 py-0.5">{{ item.year }}</span>
             </div>
 
@@ -219,12 +220,7 @@ const {
                 class="w-16 rounded border border-hairline bg-elevated px-1.5 py-0.5 text-center font-bold text-amber disabled:cursor-default disabled:opacity-75"
                 @change="onEpisodeChange"
               >
-                <option
-                  v-for="ep in availableEpisodes"
-                  :key="ep.number"
-                  :value="ep.number"
-                  :title="ep.title"
-                >
+                <option v-for="ep in availableEpisodes" :key="ep.number" :value="ep.number" :title="ep.title">
                   {{ ep.number }}
                 </option>
               </select>

@@ -55,11 +55,7 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
   }
 
   function getLabelWidth(providedRect?: DOMRect): number {
-    const w =
-      providedRect?.width ||
-      opts.canvasRef.value?.clientWidth ||
-      opts.containerRef.value?.clientWidth ||
-      800;
+    const w = providedRect?.width || opts.canvasRef.value?.clientWidth || opts.containerRef.value?.clientWidth || 800;
     return getTimelineLabelWidth(w);
   }
 
@@ -106,12 +102,7 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
     const hit = hitTestEvent(e, rect);
     if (hit && y >= rulerHeight) {
       opts.onSelectCue(hit.cue.id);
-      const kind =
-        hit.zone === 'left'
-          ? 'cue-resize-left'
-          : hit.zone === 'right'
-            ? 'cue-resize-right'
-            : 'cue-move';
+      const kind = hit.zone === 'left' ? 'cue-resize-left' : hit.zone === 'right' ? 'cue-resize-right' : 'cue-move';
       dragState = {
         kind,
         cueId: hit.cue.id,

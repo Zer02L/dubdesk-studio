@@ -1,15 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import {
-  Mic,
-  Radio,
-  Square,
-  Sliders,
-  AlertTriangle,
-  Wifi,
-  CheckCircle2,
-  Share2,
-} from '@lucide/vue';
+import { Mic, Radio, Square, Sliders, AlertTriangle, Wifi, CheckCircle2, Share2 } from '@lucide/vue';
 import { apiClient } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useRoomStore } from '../stores/room';
@@ -29,8 +20,8 @@ const calibrating = ref(false);
 const calibStepText = ref('');
 const measuredLatencyMs = ref(0);
 
-const activeActor = computed(() =>
-  projectStore.snapshot?.actors.find((a) => a.id === roomStore.selectedActorId) || null
+const activeActor = computed(
+  () => projectStore.snapshot?.actors.find((a) => a.id === roomStore.selectedActorId) || null
 );
 
 const upcomingCue = computed(() => {
@@ -38,13 +29,11 @@ const upcomingCue = computed(() => {
   if (!snap) return null;
   const nowMs = transport.currentTimeSec * 1000;
   const myCharIds = new Set(
-    snap.characters.filter((c) => !roomStore.selectedActorId || c.actor_id === roomStore.selectedActorId).map((c) => c.id)
+    snap.characters
+      .filter((c) => !roomStore.selectedActorId || c.actor_id === roomStore.selectedActorId)
+      .map((c) => c.id)
   );
-  return (
-    snap.cues.find((c) => myCharIds.has(c.character_id || '') && c.end_ms >= nowMs) ||
-    snap.cues[0] ||
-    null
-  );
+  return snap.cues.find((c) => myCharIds.has(c.character_id || '') && c.end_ms >= nowMs) || snap.cues[0] || null;
 });
 
 async function copyInviteLink(): Promise<void> {
@@ -202,9 +191,12 @@ async function persistLatency(ms: number): Promise<void> {
       class="flex flex-col items-center justify-center gap-4 rounded-lg border border-border-strong bg-surface p-4 text-center sm:p-8"
     >
       <Radio class="h-10 w-10 text-amber" />
-      <h2 class="font-display text-base font-bold text-ink sm:text-lg">Вход в комнату синхронной записи (Double-Ender)</h2>
+      <h2 class="font-display text-base font-bold text-ink sm:text-lg">
+        Вход в комнату синхронной записи (Double-Ender)
+      </h2>
       <p class="max-w-lg text-xs text-ink-muted">
-        Один клик разблокирует воспроизведение видео, NTP-синхронизацию часов, AudioWorklet 48 кГц PCM и локальный буфер OPFS в браузере.
+        Один клик разблокирует воспроизведение видео, NTP-синхронизацию часов, AudioWorklet 48 кГц PCM и локальный буфер
+        OPFS в браузере.
       </p>
       <div class="flex w-full max-w-xl flex-wrap items-center justify-center gap-2 text-xs">
         <input
@@ -255,7 +247,9 @@ async function persistLatency(ms: number): Promise<void> {
 
     <template v-else>
       <!-- Top Controls Strip -->
-      <div class="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-hairline bg-surface p-2.5 text-xs sm:gap-3 sm:p-3">
+      <div
+        class="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-hairline bg-surface p-2.5 text-xs sm:gap-3 sm:p-3"
+      >
         <div class="flex w-full flex-wrap items-center gap-2 lg:w-auto">
           <select
             v-model="roomStore.selectedActorId"
@@ -283,7 +277,9 @@ async function persistLatency(ms: number): Promise<void> {
             :value="roomStore.anchor.videoDeliveryMode"
             aria-label="Режим доставки видео"
             class="w-full rounded border border-border-strong bg-elevated px-2.5 py-1.5 text-ink sm:w-auto"
-            @change="setDeliveryMode(($event.target as HTMLSelectElement).value as 'hub_hls' | 'direct_cdn' | 'syncplay')"
+            @change="
+              setDeliveryMode(($event.target as HTMLSelectElement).value as 'hub_hls' | 'direct_cdn' | 'syncplay')
+            "
           >
             <option value="hub_hls">HLS с хаба хоста</option>
             <option value="direct_cdn">Прямой CDN-поток (0 Мбит/с)</option>
@@ -323,7 +319,10 @@ async function persistLatency(ms: number): Promise<void> {
         </div>
       </div>
 
-      <p v-if="roomStore.syncplayWarning" class="rounded border border-record/50 bg-elevated px-3 py-2 text-xs text-record">
+      <p
+        v-if="roomStore.syncplayWarning"
+        class="rounded border border-record/50 bg-elevated px-3 py-2 text-xs text-record"
+      >
         {{ roomStore.syncplayWarning }}
       </p>
       <p v-if="micError" class="rounded border border-record/50 bg-elevated px-3 py-2 text-xs text-record">
@@ -353,10 +352,14 @@ async function persistLatency(ms: number): Promise<void> {
             <div class="mb-2 text-xs font-semibold text-ink-muted">Персональный суфлёр</div>
             <div v-if="upcomingCue" class="space-y-1.5 rounded border border-border-strong bg-elevated p-3">
               <div class="text-xs font-bold text-amber">
-                {{ projectStore.snapshot?.characters.find((c) => c.id === upcomingCue?.character_id)?.name || 'Персонаж' }}
+                {{
+                  projectStore.snapshot?.characters.find((c) => c.id === upcomingCue?.character_id)?.name || 'Персонаж'
+                }}
               </div>
               <div class="text-base font-bold leading-snug text-ink">{{ upcomingCue.text }}</div>
-              <div v-if="upcomingCue.secondary_text" class="text-xs text-ink-muted">{{ upcomingCue.secondary_text }}</div>
+              <div v-if="upcomingCue.secondary_text" class="text-xs text-ink-muted">
+                {{ upcomingCue.secondary_text }}
+              </div>
             </div>
             <div v-else class="text-xs text-ink-subtle">Реплик пока нет.</div>
           </section>
@@ -372,7 +375,10 @@ async function persistLatency(ms: number): Promise<void> {
               <RmsMeterBar />
               <div class="font-mono-tabular flex justify-between text-[11px] text-ink-muted">
                 <span>Буфер OPFS в очереди: {{ roomStore.chunkBacklogCount }}</span>
-                <span>Задержка тракта: {{ roomStore.recorderDiag.baseLatencyMs + roomStore.recorderDiag.outputLatencyMs }} мс</span>
+                <span
+                  >Задержка тракта:
+                  {{ roomStore.recorderDiag.baseLatencyMs + roomStore.recorderDiag.outputLatencyMs }} мс</span
+                >
               </div>
             </div>
 
@@ -430,16 +436,16 @@ async function persistLatency(ms: number): Promise<void> {
               <span class="font-semibold text-ink">Участники комнаты ({{ roomStore.participants.length }})</span>
               <Wifi class="h-3.5 w-3.5 text-ready" />
             </div>
-            <div v-if="!roomStore.participants.length" class="text-ink-subtle">
-              Пока никого нет в сети.
-            </div>
+            <div v-if="!roomStore.participants.length" class="text-ink-subtle">Пока никого нет в сети.</div>
             <div v-else class="space-y-1">
               <div
                 v-for="p in roomStore.participants"
                 :key="p.clientId"
                 class="flex items-center justify-between rounded bg-elevated px-2.5 py-1.5"
               >
-                <span class="font-medium text-ink">{{ p.displayName }} <span class="text-ink-subtle">({{ p.role }})</span></span>
+                <span class="font-medium text-ink"
+                  >{{ p.displayName }} <span class="text-ink-subtle">({{ p.role }})</span></span
+                >
                 <span v-if="p.buffering" class="text-amber">Буфер...</span>
                 <span v-else-if="p.fileMismatch" class="text-record">Файл не совпал</span>
                 <CheckCircle2 v-else class="h-3.5 w-3.5 text-ready" />

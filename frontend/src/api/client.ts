@@ -119,7 +119,9 @@ export function normalizeAudioTracksResponse(raw: components['schemas']['AudioTr
   };
 }
 
-export function normalizeCharacterSearchResponse(raw: components['schemas']['CharacterSearchResponse']): CharacterSearchResponse {
+export function normalizeCharacterSearchResponse(
+  raw: components['schemas']['CharacterSearchResponse']
+): CharacterSearchResponse {
   return {
     ...raw,
     characters: (raw.characters || []).map((c) => ({ ...c, aliases: c.aliases || [], avatars: c.avatars || [] })),
@@ -154,7 +156,11 @@ export function exportDownloadUrl(projectId: string, kind: 'rpp' | 'otio' | 'ste
   return `/api/projects/${encodeURIComponent(projectId)}/export/${kind}`;
 }
 
-export function subtitleExportUrl(projectId: string, format: 'ass' | 'srt' | 'vtt' | 'csv', includeSpeaker = true): string {
+export function subtitleExportUrl(
+  projectId: string,
+  format: 'ass' | 'srt' | 'vtt' | 'csv',
+  includeSpeaker = true
+): string {
   return `/api/projects/${encodeURIComponent(projectId)}/subtitles/export?format=${format}&includeSpeaker=${includeSpeaker ? 'true' : 'false'}`;
 }
 

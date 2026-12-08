@@ -158,16 +158,16 @@ async function copyLanInvite(): Promise<void> {
 </script>
 
 <template>
-  <header class="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-canvas px-2.5 select-none sm:px-3">
+  <header
+    class="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-canvas px-2.5 select-none sm:px-3"
+  >
     <!-- Left Zone: Brand + Project Switcher + Episode Badge -->
     <div class="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2 md:flex-initial">
       <div class="flex shrink-0 items-center gap-1.5 pr-0.5 sm:pr-1">
         <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-amber text-canvas shadow">
           <Clapperboard class="h-4 w-4" />
         </div>
-        <span class="hidden font-display text-sm font-extrabold tracking-tight text-ink sm:inline">
-          DubDesk
-        </span>
+        <span class="hidden font-display text-sm font-extrabold tracking-tight text-ink sm:inline"> DubDesk </span>
       </div>
 
       <select
@@ -194,7 +194,10 @@ async function copyLanInvite(): Promise<void> {
         aria-label="Создать или удалить проект"
         title="Создать / удалить проект"
         class="shrink-0 rounded border border-hairline bg-elevated p-1.5 text-ink-muted transition-colors hover:border-amber/60 hover:text-amber"
-        @click="projectMenuOpen = !projectMenuOpen; confirmDelete = false"
+        @click="
+          projectMenuOpen = !projectMenuOpen;
+          confirmDelete = false;
+        "
       >
         <FolderPlus class="h-3.5 w-3.5" />
       </button>
@@ -203,19 +206,11 @@ async function copyLanInvite(): Promise<void> {
     <!-- Center Zone: 3-Step Workflow + Collaboration Tabs (md+) -->
     <nav class="hidden h-full items-stretch gap-1 overflow-x-auto md:flex">
       <template v-for="tab in tabs" :key="tab.id">
-        <span
-          v-if="tab.dividerBefore"
-          aria-hidden="true"
-          class="my-2.5 mx-1 w-px shrink-0 bg-hairline"
-        />
+        <span v-if="tab.dividerBefore" aria-hidden="true" class="my-2.5 mx-1 w-px shrink-0 bg-hairline" />
         <button
           type="button"
           class="relative flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-xs font-semibold transition-colors lg:px-3"
-          :class="
-            activeTab === tab.id
-              ? 'border-amber text-amber'
-              : 'border-transparent text-ink-muted hover:text-ink'
-          "
+          :class="activeTab === tab.id ? 'border-amber text-amber' : 'border-transparent text-ink-muted hover:text-ink'"
           @click="emit('update:activeTab', tab.id)"
         >
           <span
@@ -290,10 +285,7 @@ async function copyLanInvite(): Promise<void> {
         class="hidden rounded border border-hairline bg-elevated p-1.5 text-ink-muted hover:border-border-strong hover:text-ink md:block"
         @click="emit('open-system', 'network')"
       >
-        <Activity
-          class="h-3.5 w-3.5"
-          :class="systemStore.health?.ffmpeg.available ? 'text-ready' : 'text-amber'"
-        />
+        <Activity class="h-3.5 w-3.5" :class="systemStore.health?.ffmpeg.available ? 'text-ready' : 'text-amber'" />
       </button>
 
       <button
@@ -326,7 +318,10 @@ async function copyLanInvite(): Promise<void> {
           <button
             type="button"
             class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
-            @click="emit('open-video-url'); mobileToolsOpen = false"
+            @click="
+              emit('open-video-url');
+              mobileToolsOpen = false;
+            "
           >
             <Link2 class="h-3.5 w-3.5 text-amber" />
             <span>Видео по URL / файлу</span>
@@ -334,7 +329,10 @@ async function copyLanInvite(): Promise<void> {
           <button
             type="button"
             class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
-            @click="emit('open-online-audio'); mobileToolsOpen = false"
+            @click="
+              emit('open-online-audio');
+              mobileToolsOpen = false;
+            "
           >
             <AudioLines class="h-3.5 w-3.5 text-teal" />
             <span>Онлайн-аудио и сдвиг</span>
@@ -342,7 +340,10 @@ async function copyLanInvite(): Promise<void> {
           <button
             type="button"
             class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
-            @click="void copyLanInvite(); mobileToolsOpen = false"
+            @click="
+              void copyLanInvite();
+              mobileToolsOpen = false;
+            "
           >
             <Share2 class="h-3.5 w-3.5 text-teal" />
             <span>Скопировать LAN-ссылку</span>
@@ -350,18 +351,21 @@ async function copyLanInvite(): Promise<void> {
           <button
             type="button"
             class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
-            @click="emit('open-system', 'network'); mobileToolsOpen = false"
+            @click="
+              emit('open-system', 'network');
+              mobileToolsOpen = false;
+            "
           >
-            <Activity
-              class="h-3.5 w-3.5"
-              :class="systemStore.health?.ffmpeg.available ? 'text-ready' : 'text-amber'"
-            />
+            <Activity class="h-3.5 w-3.5" :class="systemStore.health?.ffmpeg.available ? 'text-ready' : 'text-amber'" />
             <span>Сеть и FFmpeg</span>
           </button>
           <button
             type="button"
             class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
-            @click="emit('open-hotkeys'); mobileToolsOpen = false"
+            @click="
+              emit('open-hotkeys');
+              mobileToolsOpen = false;
+            "
           >
             <Keyboard class="h-3.5 w-3.5 text-ink-muted" />
             <span>Горячие клавиши</span>
@@ -388,7 +392,12 @@ async function copyLanInvite(): Promise<void> {
     >
       <div class="mb-2.5 flex items-center justify-between border-b border-hairline pb-2">
         <span class="font-display font-bold text-ink">Управление проектами</span>
-        <button type="button" aria-label="Закрыть панель проектов" class="text-ink-muted hover:text-ink" @click="projectMenuOpen = false">
+        <button
+          type="button"
+          aria-label="Закрыть панель проектов"
+          class="text-ink-muted hover:text-ink"
+          @click="projectMenuOpen = false"
+        >
           <X class="h-4 w-4" />
         </button>
       </div>

@@ -873,11 +873,12 @@ func SearchYummyAnimeTVEpisodes(ctx context.Context, client *http.Client, titleE
 				if len(em) < 3 && searchArea != serialHTML {
 					em = epOptRe.FindStringSubmatch(serialHTML)
 				}
-				if len(em) >= 3 {
+				switch {
+				case len(em) >= 3:
 					targetIframe = fmt.Sprintf("%s/seria/%s/%s/720p%s", kodikOrigin, em[1], em[2], trQuery)
-				} else if episode <= 1 {
+				case episode <= 1:
 					targetIframe = serialURL
-				} else {
+				default:
 					return
 				}
 			}

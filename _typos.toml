@@ -1,0 +1,29 @@
+[files]
+extend-exclude = [
+  ".dubdesk-data/**",
+  "frontend/node_modules/**",
+  "frontend/dist/**",
+  "frontend/coverage/**",
+  "frontend/playwright-report/**",
+  "frontend/test-results/**",
+  "frontend/openapi.json",
+  "frontend/src/api/schema.d.ts",
+  "backend/dist/**",
+  "backend/tmp/**",
+  "backend/cmd/dubdesk/dist/**",
+  "ai-worker/.venv/**",
+  "docs/plans/02-backend-dotnet.md",
+]
+
+[default.extend-words]
+seeked = "seeked"
+aout = "aout"
+anull = "anull"
+strem = "strem"
+Strem = "Strem"
+portugues = "portugues"
+tha = "tha"
+nd = "nd"
+yor = "yor"
+ryou = "ryou"
+hime = "hime"

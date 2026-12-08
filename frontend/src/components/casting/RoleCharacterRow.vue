@@ -22,7 +22,9 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center gap-2 rounded-md border border-hairline bg-elevated/80 px-2.5 py-2 transition-colors hover:border-border-strong">
+  <div
+    class="flex flex-wrap items-center gap-2 rounded-md border border-hairline bg-elevated/80 px-2.5 py-2 transition-colors hover:border-border-strong"
+  >
     <button
       type="button"
       :title="`Открыть галерею портретов: ${character.name}`"
@@ -70,7 +72,10 @@ const emit = defineEmits<{
           {{ cueCount }} репл.
         </span>
       </div>
-      <p v-if="character.note || (character.aliases && character.aliases.length)" class="truncate text-[10px] text-ink-muted">
+      <p
+        v-if="character.note || (character.aliases && character.aliases.length)"
+        class="truncate text-[10px] text-ink-muted"
+      >
         {{ character.note || character.aliases?.join(' · ') }}
       </p>
     </div>

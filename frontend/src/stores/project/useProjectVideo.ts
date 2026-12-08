@@ -2,10 +2,7 @@ import { ref, type ComputedRef, type Ref } from 'vue';
 import { apiClient, type OnlineVideoSource, type ProjectSnapshotDTO } from '../../api/client';
 import { formatVideoSourceSite, resolveStreamKind } from '../../utils/studioConstants';
 
-export function useProjectVideo(deps: {
-  snapshot: Ref<ProjectSnapshotDTO | null>;
-  projectId: ComputedRef<string>;
-}) {
+export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>; projectId: ComputedRef<string> }) {
   const { snapshot, projectId } = deps;
 
   // Active video stream source (resolved from HLS proxy, online URL, or local Syncplay ObjectURL)

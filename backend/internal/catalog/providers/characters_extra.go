@@ -34,8 +34,12 @@ func SearchJikanCharacters(ctx context.Context, client *http.Client, baseURL, cl
 			NameKanji string   `json:"name_kanji"`
 			Nicknames []string `json:"nicknames"`
 			Images    struct {
-				JPG  struct{ ImageURL string `json:"image_url"` } `json:"jpg"`
-				WebP struct{ ImageURL string `json:"image_url"` } `json:"webp"`
+				JPG struct {
+					ImageURL string `json:"image_url"`
+				} `json:"jpg"`
+				WebP struct {
+					ImageURL string `json:"image_url"`
+				} `json:"webp"`
 			} `json:"images"`
 		} `json:"data"`
 	}
@@ -53,7 +57,7 @@ func SearchJikanCharacters(ctx context.Context, client *http.Client, baseURL, cl
 		if avatar == "" {
 			avatar = catalog.SanitizeHTTPSURL(row.Images.WebP.ImageURL)
 		}
-		allAliases := append(aliases, row.Nicknames...)
+		allAliases := append(append([]string(nil), aliases...), row.Nicknames...)
 		if row.NameKanji != "" {
 			allAliases = append(allAliases, row.NameKanji)
 		}
@@ -126,8 +130,12 @@ func FetchJikanAnimeCharacters(ctx context.Context, client *http.Client, baseURL
 				MalID  int64  `json:"mal_id"`
 				Name   string `json:"name"`
 				Images struct {
-					JPG  struct{ ImageURL string `json:"image_url"` } `json:"jpg"`
-					WebP struct{ ImageURL string `json:"image_url"` } `json:"webp"`
+					JPG struct {
+						ImageURL string `json:"image_url"`
+					} `json:"jpg"`
+					WebP struct {
+						ImageURL string `json:"image_url"`
+					} `json:"webp"`
 				} `json:"images"`
 			} `json:"character"`
 		} `json:"data"`

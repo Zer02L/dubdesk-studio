@@ -40,8 +40,12 @@ const emit = defineEmits<{
       </div>
     </div>
 
-    <div v-if="characters.length === 0" class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted">
-      Персонажи для этого тайтла пока не найдены в базах. Вы можете добавить роли вручную на шаге «Роли» или импортировать их из файла субтитров.
+    <div
+      v-if="characters.length === 0"
+      class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted"
+    >
+      Персонажи для этого тайтла пока не найдены в базах. Вы можете добавить роли вручную на шаге «Роли» или
+      импортировать их из файла субтитров.
     </div>
 
     <div v-else class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -70,7 +74,8 @@ const emit = defineEmits<{
             </span>
           </div>
           <p class="truncate text-[10px] text-ink-muted">
-            {{ formatCharacterRole(ch.role) }} {{ (ch.aliases || []).length ? `· ${(ch.aliases || []).slice(0, 2).join(', ')}` : '' }}
+            {{ formatCharacterRole(ch.role) }}
+            {{ (ch.aliases || []).length ? `· ${(ch.aliases || []).slice(0, 2).join(', ')}` : '' }}
           </p>
         </div>
       </div>

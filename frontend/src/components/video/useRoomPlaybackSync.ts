@@ -70,6 +70,7 @@ export function useRoomPlaybackSync(opts: UseRoomPlaybackSyncOptions) {
       void p
         .then(() => {
           roomStore.autoplayBlocked = false;
+          return undefined;
         })
         .catch((err: unknown) => {
           const errName =
@@ -129,10 +130,13 @@ export function useRoomPlaybackSync(opts: UseRoomPlaybackSyncOptions) {
           }
         }
         clearPreRollTimer();
-        preRollTimer = setTimeout(() => {
-          preRollTimer = null;
-          runDriftLoop();
-        }, Math.max(10, preRollRemainingMs + 10));
+        preRollTimer = setTimeout(
+          () => {
+            preRollTimer = null;
+            runDriftLoop();
+          },
+          Math.max(10, preRollRemainingMs + 10)
+        );
         return;
       }
       clearPreRollTimer();
@@ -182,9 +186,17 @@ export function useRoomPlaybackSync(opts: UseRoomPlaybackSyncOptions) {
       }
 
       if (v.readyState >= 1) {
-        const corr = evaluateDriftCorrection(v.currentTime, clampedExpected, anchor.rate, roomStore.rttMs, wasRateNudging);
+        const corr = evaluateDriftCorrection(
+          v.currentTime,
+          clampedExpected,
+          anchor.rate,
+          roomStore.rttMs,
+          wasRateNudging
+        );
         if (corr.action === 'seek') {
-          const seekTarget = hasDuration ? Math.min(corr.targetMediaSec, Math.max(0, v.duration - 0.05)) : corr.targetMediaSec;
+          const seekTarget = hasDuration
+            ? Math.min(corr.targetMediaSec, Math.max(0, v.duration - 0.05))
+            : corr.targetMediaSec;
           v.currentTime = seekTarget;
           v.playbackRate = anchor.rate;
           wasRateNudging = false;

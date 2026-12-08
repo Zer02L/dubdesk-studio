@@ -1,0 +1,16 @@
+[global]
+disable = [
+  "MD013", # long Russian table lines in DOX / plan docs
+  "MD026", # trailing colons in Russian headings
+  "MD033", # inline HTML (<br>, <html>) inside docs
+  "MD051", # GitHub #L12-L34 line-range fragments in plan links
+]
+
+exclude = [
+  "docs/plans/02-backend-dotnet.md",
+  "frontend/node_modules",
+  ".dubdesk-data",
+  "ai-worker/.venv",
+  "backend/dist",
+  "frontend/dist",
+]

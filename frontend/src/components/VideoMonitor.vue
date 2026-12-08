@@ -219,10 +219,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
-    ref="stageContainerEl"
-    class="flex h-full min-h-0 flex-col overflow-hidden bg-canvas-deep"
-  >
+  <div ref="stageContainerEl" class="flex h-full min-h-0 flex-col overflow-hidden bg-canvas-deep">
     <input ref="uploadInputEl" type="file" accept="video/*,.mkv" class="hidden" @change="handleLocalVideoUpload" />
     <input ref="syncplayInputEl" type="file" accept="video/*,.mkv" class="hidden" @change="handleSyncplayLocalFile" />
 
@@ -258,7 +255,9 @@ onBeforeUnmount(() => {
         class="h-full w-full cursor-pointer object-contain"
         playsinline
         preload="auto"
-        :crossorigin="resolvedPlaybackUrl.startsWith('/') || projectStore.activeVideoKind === 'hls' ? 'anonymous' : undefined"
+        :crossorigin="
+          resolvedPlaybackUrl.startsWith('/') || projectStore.activeVideoKind === 'hls' ? 'anonymous' : undefined
+        "
         @click="videoTransport.togglePlay"
         @timeupdate="videoTransport.handleTimeUpdate"
         @play="videoTransport.handlePlayState(true)"
@@ -307,11 +306,7 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <div
-      class="relative shrink-0"
-      @pointerenter="handleScrubberAreaEnter"
-      @pointerleave="handleScrubberAreaLeave"
-    >
+    <div class="relative shrink-0" @pointerenter="handleScrubberAreaEnter" @pointerleave="handleScrubberAreaLeave">
       <Transition
         :css="isFullscreen"
         enter-active-class="transition duration-150 ease-out"
@@ -333,7 +328,10 @@ onBeforeUnmount(() => {
           :loop-cue-id="transport.loopCueId"
           :external-hover-sec="scrubberHoverSec"
           @seek="videoTransport.seekTo"
-          @select-cue="projectStore.selectedCueId = $event.id; videoTransport.seekTo($event.start_ms / 1000)"
+          @select-cue="
+            projectStore.selectedCueId = $event.id;
+            videoTransport.seekTo($event.start_ms / 1000);
+          "
           @drag-change="handleFullscreenTimelineDragChange"
         />
       </Transition>
@@ -347,7 +345,10 @@ onBeforeUnmount(() => {
         :loop-cue-id="transport.loopCueId"
         :suppress-tooltip="isFullscreen && fullscreenTimelineOpen"
         @seek="videoTransport.seekTo"
-        @select-cue="projectStore.selectedCueId = $event.id; videoTransport.seekTo($event.start_ms / 1000)"
+        @select-cue="
+          projectStore.selectedCueId = $event.id;
+          videoTransport.seekTo($event.start_ms / 1000);
+        "
         @hover-change="scrubberHoverSec = $event"
       />
     </div>
@@ -360,7 +361,9 @@ onBeforeUnmount(() => {
       :volume="transport.volume"
       :muted="transport.muted"
       :has-selected-cue="Boolean(projectStore.selectedCueId)"
-      :is-looping-selected-cue="Boolean(projectStore.selectedCueId && transport.loopCueId === projectStore.selectedCueId)"
+      :is-looping-selected-cue="
+        Boolean(projectStore.selectedCueId && transport.loopCueId === projectStore.selectedCueId)
+      "
       :is-fullscreen="isFullscreen"
       @toggle-play="videoTransport.togglePlay"
       @seek-by="videoTransport.seekBy"

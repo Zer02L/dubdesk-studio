@@ -1,0 +1,21 @@
+title = "DubDesk Studio secret scanning config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore gitignored dependencies, local runtime data, build artifacts, and lockfiles"
+paths = [
+  '''^\.dubdesk-data/''',
+  '''^frontend/node_modules/''',
+  '''^frontend/dist/''',
+  '''^frontend/coverage/''',
+  '''^frontend/playwright-report/''',
+  '''^frontend/test-results/''',
+  '''^backend/dist/''',
+  '''^backend/tmp/''',
+  '''^backend/cmd/dubdesk/dist/''',
+  '''^ai-worker/\.venv/''',
+  '''^frontend/pnpm-lock\.yaml$''',
+  '''^backend/go\.sum$''',
+]

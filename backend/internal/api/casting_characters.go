@@ -118,7 +118,8 @@ func (s *Server) registerCastingCharacterRoutes() {
 		ordered := make([]BatchCharItem, 0, len(in.Body.Characters))
 		indexByKey := make(map[string]int, len(in.Body.Characters)*2)
 		keysOf := func(c BatchCharItem) []string {
-			keys := []string{catalog.NormalizeCharNameKey(c.Name)}
+			keys := make([]string, 0, 1+len(c.Aliases))
+			keys = append(keys, catalog.NormalizeCharNameKey(c.Name))
 			for _, al := range c.Aliases {
 				keys = append(keys, catalog.NormalizeCharNameKey(al))
 			}

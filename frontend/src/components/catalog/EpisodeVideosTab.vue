@@ -39,7 +39,9 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
   <div class="space-y-3">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-wrap items-center gap-2">
-        <label class="flex cursor-pointer items-center gap-1.5 rounded border border-hairline bg-surface px-2.5 py-1 text-ink">
+        <label
+          class="flex cursor-pointer items-center gap-1.5 rounded border border-hairline bg-surface px-2.5 py-1 text-ink"
+        >
           <input
             type="checkbox"
             :checked="onlyNoSubtitles"
@@ -85,7 +87,10 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
       <Loader2 class="h-4 w-4 animate-spin text-amber" />
       <span>Поиск на nyaa.si, anisub.tv, ru.yummyani.me, yummyanime.tv, jutsu.tv (оригинал ≥720p)...</span>
     </div>
-    <div v-else-if="videos.length === 0" class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted">
+    <div
+      v-else-if="videos.length === 0"
+      class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted"
+    >
       Потоки для {{ selectionTag }} по выбранным фильтрам не найдены.
     </div>
     <div v-else class="space-y-2">
@@ -96,7 +101,9 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
       >
         <div class="min-w-0 flex-1 space-y-1">
           <div class="flex flex-wrap items-center gap-1.5">
-            <span class="rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber">
+            <span
+              class="rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber"
+            >
               Источник: {{ formatVideoSourceSite(src.provider, src.source_site, src.stream_url) }}
             </span>
             <span
@@ -109,10 +116,7 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
             <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber">
               {{ src.quality || src.stream_type.toUpperCase() }}
             </span>
-            <span
-              class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
-              :class="streamBadgeMeta(src).cls"
-            >
+            <span class="rounded px-1.5 py-0.5 text-[10px] font-semibold" :class="streamBadgeMeta(src).cls">
               {{ streamBadgeMeta(src).label }}
             </span>
             <span v-if="src.codec" class="rounded bg-elevated px-1.5 py-0.5 text-[10px] text-ink-muted">

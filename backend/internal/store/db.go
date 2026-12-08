@@ -109,7 +109,7 @@ func (d *DB) ExecTx(ctx context.Context, fn func(*sqlc.Queries) error) error {
 	qtx := d.WriteQ.WithTx(tx)
 	if err := fn(qtx); err != nil {
 		if rbErr := tx.Rollback(); rbErr != nil {
-			return fmt.Errorf("store: tx err: %w (rollback: %v)", err, rbErr)
+			return fmt.Errorf("store: tx err: %w (rollback: %w)", err, rbErr)
 		}
 		return err
 	}

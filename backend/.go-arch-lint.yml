@@ -1,0 +1,78 @@
+version: 3
+workdir: .
+allow:
+  depOnAnyVendor: true
+excludeFiles:
+  - "^.*_test\\.go$"
+
+components:
+  cmd:
+    in: cmd/dubdesk
+  api:
+    in: internal/api
+  ai:
+    in: internal/ai
+  audio:
+    in: internal/audio
+  casting:
+    in: internal/casting
+  catalog:
+    in: internal/catalog
+  catalog_providers:
+    in: internal/catalog/providers
+  export:
+    in: internal/export
+  media:
+    in: internal/media
+  mpv:
+    in: internal/mpv
+  proc:
+    in: internal/proc
+  room:
+    in: internal/room
+  store:
+    in: internal/store
+  store_sqlc:
+    in: internal/store/sqlc
+  subtitles:
+    in: internal/subtitles
+
+deps:
+  cmd:
+    anyProjectDeps: true
+  api:
+    anyProjectDeps: true
+  ai:
+    anyVendorDeps: true
+  room:
+    anyVendorDeps: true
+  proc:
+    anyVendorDeps: true
+  subtitles:
+    anyVendorDeps: true
+  casting:
+    anyVendorDeps: true
+  export:
+    anyVendorDeps: true
+  store_sqlc:
+    anyVendorDeps: true
+  store:
+    mayDependOn:
+      - store_sqlc
+  media:
+    mayDependOn:
+      - proc
+  mpv:
+    mayDependOn:
+      - proc
+  audio:
+    mayDependOn:
+      - store
+  catalog:
+    mayDependOn:
+      - store
+      - store_sqlc
+  catalog_providers:
+    mayDependOn:
+      - catalog
+      - subtitles

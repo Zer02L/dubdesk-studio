@@ -51,16 +51,8 @@ export function useCharacterEnrichment(deps: {
     initialCharacters: SyncCharacterInput[];
     isStale: () => boolean;
   }): Promise<void> {
-    const {
-      item,
-      season,
-      epNum,
-      resolvedTitle,
-      normalizedMediaType,
-      shouldReplaceChars,
-      initialCharacters,
-      isStale,
-    } = opts;
+    const { item, season, epNum, resolvedTitle, normalizedMediaType, shouldReplaceChars, initialCharacters, isStale } =
+      opts;
 
     charactersLoading.value = true;
     try {
@@ -130,7 +122,7 @@ export function useCharacterEnrichment(deps: {
 
       charsToImport = dedupeAndRankCharacters(charsToImport);
       if (charsToImport.length > 0) {
-        const baseLen = shouldReplaceChars ? 0 : (projectStore.snapshot?.characters.length || 0);
+        const baseLen = shouldReplaceChars ? 0 : projectStore.snapshot?.characters.length || 0;
         try {
           await projectStore.batchCreateCharacters(
             charsToImport.map((ch, idx) => ({
@@ -220,7 +212,10 @@ export function useCharacterEnrichment(deps: {
         const batch = toQuery.slice(i, i + 4);
         await Promise.all(
           batch.map(async (ch) => {
-            const rawQ = ch.name.replace(/[()[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+            const rawQ = ch.name
+              .replace(/[()[\]]/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim();
             const latinAlias = (ch.aliases || []).find((a) => /^[a-z0-9 .,'’-]{2,}$/i.test(a.trim()));
             const q = latinAlias?.trim() || (hasCyrillic(rawQ) ? transliterateRuToLat(rawQ) : rawQ);
             if (q.length < 2) return;

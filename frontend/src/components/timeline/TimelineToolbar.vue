@@ -1,15 +1,5 @@
 <script setup lang="ts">
-import {
-  AlertTriangle,
-  AudioLines,
-  Clock,
-  Globe,
-  Maximize2,
-  Plus,
-  Upload,
-  ZoomIn,
-  ZoomOut,
-} from '@lucide/vue';
+import { AlertTriangle, AudioLines, Clock, Globe, Maximize2, Plus, Upload, ZoomIn, ZoomOut } from '@lucide/vue';
 import type { TimelineMode } from './timelineRenderer';
 
 const props = defineProps<{
@@ -38,7 +28,9 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="no-scrollbar flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-hairline bg-panel px-2.5 py-1.5 sm:flex-wrap sm:px-3">
+  <div
+    class="no-scrollbar flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-hairline bg-panel px-2.5 py-1.5 sm:flex-wrap sm:px-3"
+  >
     <div class="flex shrink-0 items-center gap-1.5">
       <button
         v-for="m in [
@@ -49,7 +41,9 @@ const emit = defineEmits<{
         :key="m.id"
         type="button"
         class="rounded px-2 py-0.5 text-[11px] font-semibold transition-colors"
-        :class="props.mode === m.id ? 'bg-amber text-canvas' : 'bg-elevated text-ink-muted hover:bg-hover hover:text-ink'"
+        :class="
+          props.mode === m.id ? 'bg-amber text-canvas' : 'bg-elevated text-ink-muted hover:bg-hover hover:text-ink'
+        "
         @click="emit('update:mode', m.id as TimelineMode)"
       >
         {{ m.label }}
@@ -119,7 +113,9 @@ const emit = defineEmits<{
         v-if="props.mode === 'audio'"
         type="button"
         class="rounded border px-2 py-0.5 text-[10px] font-medium"
-        :class="props.showWaveform ? 'border-teal/60 bg-teal/15 text-teal' : 'border-hairline bg-elevated text-ink-muted'"
+        :class="
+          props.showWaveform ? 'border-teal/60 bg-teal/15 text-teal' : 'border-hairline bg-elevated text-ink-muted'
+        "
         @click="emit('toggle-waveform')"
       >
         <AudioLines class="inline h-3 w-3" /> Волны

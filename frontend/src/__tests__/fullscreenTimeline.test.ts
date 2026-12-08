@@ -326,12 +326,8 @@ describe('Fullscreen hover multi-lane timeline overlay', () => {
       }) as DOMRect;
 
     // Duration is 300s; cue-1 (Денис, lane 0) is 10s..25s => x = 35px hits 17.5s
-    surface.dispatchEvent(
-      new MouseEvent('pointerdown', { bubbles: true, clientX: 35, clientY: 10 }) as PointerEvent
-    );
-    surface.dispatchEvent(
-      new MouseEvent('pointerup', { bubbles: true, clientX: 35, clientY: 10 }) as PointerEvent
-    );
+    surface.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 35, clientY: 10 }) as PointerEvent);
+    surface.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 35, clientY: 10 }) as PointerEvent);
     await nextTick();
 
     expect(ctx.projectStore.selectedCueId).toBe('cue-1');

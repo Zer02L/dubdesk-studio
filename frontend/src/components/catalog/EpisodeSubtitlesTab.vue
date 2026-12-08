@@ -55,7 +55,10 @@ const emit = defineEmits<{
       <Loader2 class="h-4 w-4 animate-spin text-amber" />
       <span>Поиск на Anime365, AniSub.tv, OpenSubtitles, SubtitleCat...</span>
     </div>
-    <div v-else-if="subtitles.length === 0" class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted">
+    <div
+      v-else-if="subtitles.length === 0"
+      class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted"
+    >
       Внешние субтитры для {{ selectionTag }} не найдены.
     </div>
     <div v-else class="space-y-1.5">

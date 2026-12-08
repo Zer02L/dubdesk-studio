@@ -79,10 +79,10 @@ const showEpisodeSwitcher = computed(() => {
   if (snap.episode.media_type === 'movie') return false;
   return Boolean(
     snap.episode.episode_num ||
-      snap.episode.mal_id ||
-      snap.episode.imdb_id ||
-      snap.episode.anilibria_id ||
-      snap.episode.anidb_id
+    snap.episode.mal_id ||
+    snap.episode.imdb_id ||
+    snap.episode.anilibria_id ||
+    snap.episode.anidb_id
   );
 });
 
@@ -91,8 +91,8 @@ const rawSources = computed(() =>
     (src) => !src.has_russian_dub
   )
 );
-const activeOnlineSource = computed(() =>
-  rawSources.value.find((src) => src.stream_url === projectStore.activeVideoUrl) || null
+const activeOnlineSource = computed(
+  () => rawSources.value.find((src) => src.stream_url === projectStore.activeVideoUrl) || null
 );
 
 const videoSourceSite = computed(() => {
@@ -126,7 +126,9 @@ const sourceBadge = computed(() => {
 </script>
 
 <template>
-  <div class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-hairline bg-canvas px-2.5 py-1.5 text-xs sm:gap-2 sm:px-3">
+  <div
+    class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-hairline bg-canvas px-2.5 py-1.5 text-xs sm:gap-2 sm:px-3"
+  >
     <!-- Left: episode switcher, source status & picker -->
     <div class="flex min-w-0 items-center gap-1.5 sm:gap-2">
       <EpisodeSwitcher v-if="showEpisodeSwitcher" />
@@ -227,7 +229,11 @@ const sourceBadge = computed(() => {
         type="button"
         :title="mpvActive ? 'Остановить внешний mpv' : 'Открыть во внешнем mpv'"
         class="hidden items-center gap-1 rounded border px-2 py-1 text-[11px] transition-colors xl:flex"
-        :class="mpvActive ? 'border-ready/60 bg-ready/15 text-ready' : 'border-hairline bg-elevated text-ink-muted hover:border-border-strong hover:text-ink'"
+        :class="
+          mpvActive
+            ? 'border-ready/60 bg-ready/15 text-ready'
+            : 'border-hairline bg-elevated text-ink-muted hover:border-border-strong hover:text-ink'
+        "
         @click="emit('toggle-mpv')"
       >
         <ExternalLink class="h-3.5 w-3.5" />
@@ -239,7 +245,11 @@ const sourceBadge = computed(() => {
         :title="transport.showSubtitles ? 'Скрыть субтитры (S)' : 'Показать субтитры (S)'"
         :aria-label="transport.showSubtitles ? 'Скрыть субтитры' : 'Показать субтитры'"
         class="rounded border p-1 transition-colors sm:px-1.5"
-        :class="transport.showSubtitles ? 'border-amber/50 bg-amber/15 text-amber' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+        :class="
+          transport.showSubtitles
+            ? 'border-amber/50 bg-amber/15 text-amber'
+            : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+        "
         @click="transport.showSubtitles = !transport.showSubtitles"
       >
         <Captions v-if="transport.showSubtitles" class="h-3.5 w-3.5" />
@@ -263,7 +273,11 @@ const sourceBadge = computed(() => {
         title="Ритмо-лента (Rythmo-Band)"
         aria-label="Ритмо-лента"
         class="hidden rounded border px-1.5 py-1 transition-colors xl:block"
-        :class="transport.showRythmo ? 'border-teal/60 bg-teal/15 text-teal' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+        :class="
+          transport.showRythmo
+            ? 'border-teal/60 bg-teal/15 text-teal'
+            : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+        "
         @click="transport.showRythmo = !transport.showRythmo"
       >
         <Radio class="h-3.5 w-3.5" />
@@ -291,7 +305,10 @@ const sourceBadge = computed(() => {
           <button
             type="button"
             class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
-            @click="emit('open-video-url'); moreMenuOpen = false"
+            @click="
+              emit('open-video-url');
+              moreMenuOpen = false;
+            "
           >
             <Link2 class="h-3.5 w-3.5 text-amber" />
             <span>Подключить URL</span>
@@ -300,7 +317,10 @@ const sourceBadge = computed(() => {
             type="button"
             :disabled="uploadBusy"
             class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover disabled:opacity-50"
-            @click="emit('trigger-upload-video'); moreMenuOpen = false"
+            @click="
+              emit('trigger-upload-video');
+              moreMenuOpen = false;
+            "
           >
             <Upload class="h-3.5 w-3.5 text-amber" />
             <span>{{ uploadBusy ? 'Анализ...' : 'Загрузить видеофайл' }}</span>
@@ -308,7 +328,10 @@ const sourceBadge = computed(() => {
           <button
             type="button"
             class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
-            @click="emit('trigger-syncplay-local'); moreMenuOpen = false"
+            @click="
+              emit('trigger-syncplay-local');
+              moreMenuOpen = false;
+            "
           >
             <HardDrive class="h-3.5 w-3.5 text-teal" />
             <span>Syncplay (локальный)</span>
@@ -318,7 +341,10 @@ const sourceBadge = computed(() => {
             type="button"
             class="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-hover"
             :class="mpvActive ? 'text-ready' : 'text-ink'"
-            @click="emit('toggle-mpv'); moreMenuOpen = false"
+            @click="
+              emit('toggle-mpv');
+              moreMenuOpen = false;
+            "
           >
             <span class="flex items-center gap-2">
               <ExternalLink class="h-3.5 w-3.5" />
@@ -329,7 +355,10 @@ const sourceBadge = computed(() => {
             type="button"
             class="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-hover"
             :class="transport.showRythmo ? 'text-teal' : 'text-ink'"
-            @click="transport.showRythmo = !transport.showRythmo; moreMenuOpen = false"
+            @click="
+              transport.showRythmo = !transport.showRythmo;
+              moreMenuOpen = false;
+            "
           >
             <span class="flex items-center gap-2">
               <Radio class="h-3.5 w-3.5" />
@@ -347,14 +376,21 @@ const sourceBadge = computed(() => {
         :title="layoutPreset === 'watch' ? 'Выйти из кинорежима' : 'Кинорежим (во весь экран)'"
         aria-label="Режим Кино"
         class="rounded border p-1 transition-colors md:hidden"
-        :class="layoutPreset === 'watch' ? 'border-amber bg-amber text-canvas' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+        :class="
+          layoutPreset === 'watch'
+            ? 'border-amber bg-amber text-canvas'
+            : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+        "
         @click="emit('toggle-cinema')"
       >
         <Maximize2 class="h-3.5 w-3.5" />
       </button>
 
       <!-- Layout mode selector (only in full Studio editor, md+) -->
-      <div v-if="!compactRoomMode" class="hidden items-center overflow-hidden rounded border border-hairline bg-elevated md:flex">
+      <div
+        v-if="!compactRoomMode"
+        class="hidden items-center overflow-hidden rounded border border-hairline bg-elevated md:flex"
+      >
         <button
           type="button"
           title="Монтаж (скрипт + монитор + инспектор + таймлайн)"

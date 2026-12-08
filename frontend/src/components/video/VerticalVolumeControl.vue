@@ -42,11 +42,7 @@ function handleWheel(e: WheelEvent): void {
 </script>
 
 <template>
-  <div
-    ref="rootEl"
-    class="relative flex items-center"
-    @wheel.prevent="handleWheel"
-  >
+  <div ref="rootEl" class="relative flex items-center" @wheel.prevent="handleWheel">
     <div
       class="flex items-center gap-1.5 rounded border border-hairline bg-elevated p-1.5 text-xs text-ink-muted transition-colors hover:border-border-strong sm:px-2 sm:py-1"
     >
@@ -80,10 +76,7 @@ function handleWheel(e: WheelEvent): void {
     </div>
 
     <!-- Mobile (< sm) touch popover -->
-    <div
-      v-if="open"
-      class="absolute bottom-full left-1/2 z-40 -translate-x-1/2 pb-1.5 sm:hidden"
-    >
+    <div v-if="open" class="absolute bottom-full left-1/2 z-40 -translate-x-1/2 pb-1.5 sm:hidden">
       <div class="flex flex-col items-center gap-1.5 rounded-lg border border-border-strong bg-surface p-2 shadow-xl">
         <span class="font-mono-tabular text-[10px] text-amber">
           {{ muted ? '0%' : `${Math.round(volume * 100)}%` }}

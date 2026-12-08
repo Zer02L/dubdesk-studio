@@ -190,11 +190,12 @@ func (s *Server) probeAndExtractMKVSubtitles(ctx context.Context, proj sqlc.Proj
 		return res
 	}
 	if q.VideoDurationMs <= 0 {
-		if useOnline && onlineAsset.DurationMs > 0 {
+		switch {
+		case useOnline && onlineAsset.DurationMs > 0:
 			q.VideoDurationMs = onlineAsset.DurationMs
-		} else if !useOnline && origAsset.DurationMs > 0 {
+		case !useOnline && origAsset.DurationMs > 0:
 			q.VideoDurationMs = origAsset.DurationMs
-		} else if proj.DurationMs > 0 {
+		case proj.DurationMs > 0:
 			q.VideoDurationMs = proj.DurationMs
 		}
 	}

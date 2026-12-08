@@ -47,7 +47,7 @@ export function buildTimelineLanes(
 
   for (const cue of sortedCues) {
     const cid = cue.character_id || '';
-    const key = isActors ? (charToActor.get(cid) || '') : cid;
+    const key = isActors ? charToActor.get(cid) || '' : cid;
     if (!key || !ownerIds.has(key)) {
       unassigned.push(cue);
       continue;
@@ -66,25 +66,13 @@ export function buildTimelineLanes(
     const laneCues = byOwner.get(owner.id) || [];
     if (hasCues && laneCues.length === 0) return;
     result.push(
-      buildLane(
-        owner.id,
-        owner.name,
-        owner.color_hex || STUDIO_PALETTE[idx % STUDIO_PALETTE.length],
-        laneCues
-      )
+      buildLane(owner.id, owner.name, owner.color_hex || STUDIO_PALETTE[idx % STUDIO_PALETTE.length], laneCues)
     );
   });
 
   if (result.length === 0 && owners.length > 0) {
     owners.forEach((owner, idx) => {
-      result.push(
-        buildLane(
-          owner.id,
-          owner.name,
-          owner.color_hex || STUDIO_PALETTE[idx % STUDIO_PALETTE.length],
-          []
-        )
-      );
+      result.push(buildLane(owner.id, owner.name, owner.color_hex || STUDIO_PALETTE[idx % STUDIO_PALETTE.length], []));
     });
   }
 
@@ -113,8 +101,7 @@ export function findCueInLane(
   let best = near[0];
   let bestDist = Infinity;
   for (const cue of near) {
-    const dist =
-      timeMs < cue.start_ms ? cue.start_ms - timeMs : timeMs > cue.end_ms ? timeMs - cue.end_ms : 0;
+    const dist = timeMs < cue.start_ms ? cue.start_ms - timeMs : timeMs > cue.end_ms ? timeMs - cue.end_ms : 0;
     if (dist < bestDist) {
       bestDist = dist;
       best = cue;

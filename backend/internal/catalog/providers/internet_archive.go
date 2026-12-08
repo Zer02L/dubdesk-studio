@@ -320,11 +320,12 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 				continue
 			}
 			containerBonus := 20
-			if isCleanDeriv {
+			switch {
+			case isCleanDeriv:
 				containerBonus = 28
-			} else if isMkv {
+			case isMkv:
 				containerBonus = 14
-			} else if strings.HasSuffix(lower, ".ia.mp4") || strings.EqualFold(f.Format, "h.264 ia") {
+			case strings.HasSuffix(lower, ".ia.mp4") || strings.EqualFold(f.Format, "h.264 ia"):
 				containerBonus = 12
 			}
 			if reIAHevc.MatchString(lower) {
@@ -433,11 +434,12 @@ func SearchInternetArchiveEpisodes(ctx context.Context, client *http.Client, ffp
 			audioBonus = verdict.ScoreBonus
 		}
 		codecTag := "MP4"
-		if c.isMkv {
+		switch {
+		case c.isMkv:
 			codecTag = "H.264 MKV"
-		} else if probe != nil && probe.IsBrowserH264 {
+		case probe != nil && probe.IsBrowserH264:
 			codecTag = "H.264"
-		} else if probe != nil && len(probe.VideoCodecs) > 0 {
+		case probe != nil && len(probe.VideoCodecs) > 0:
 			codecTag = strings.ToUpper(probe.VideoCodecs[0])
 		}
 		codecPenalty := 0

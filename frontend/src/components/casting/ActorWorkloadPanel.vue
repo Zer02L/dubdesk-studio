@@ -184,12 +184,13 @@ async function deleteActor(actorId: string): Promise<void> {
         <option value="female">Жен (Ж)</option>
         <option value="neutral">Уни</option>
       </select>
-      <select v-model="actorVoice" class="min-w-[140px] flex-1 rounded border border-hairline bg-canvas px-2 py-1 text-xs text-ink">
+      <select
+        v-model="actorVoice"
+        class="min-w-[140px] flex-1 rounded border border-hairline bg-canvas px-2 py-1 text-xs text-ink"
+      >
         <option v-for="vt in ACTOR_VOICE_TYPES" :key="vt" :value="vt">{{ vt }}</option>
       </select>
-      <button type="submit" class="rounded bg-amber px-3 py-1 text-xs font-bold text-canvas">
-        Добавить
-      </button>
+      <button type="submit" class="rounded bg-amber px-3 py-1 text-xs font-bold text-canvas">Добавить</button>
     </form>
 
     <ConflictTimelineBanner

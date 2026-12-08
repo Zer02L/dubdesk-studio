@@ -35,7 +35,9 @@ const emit = defineEmits<{
     />
     <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/60" />
 
-    <div class="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-2 rounded bg-black/65 px-2.5 py-1 text-[11px] text-ink-muted backdrop-blur-xs sm:top-3 sm:left-3">
+    <div
+      class="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-2 rounded bg-black/65 px-2.5 py-1 text-[11px] text-ink-muted backdrop-blur-xs sm:top-3 sm:left-3"
+    >
       <span>{{ props.storyboardFrame.caption }}</span>
     </div>
 

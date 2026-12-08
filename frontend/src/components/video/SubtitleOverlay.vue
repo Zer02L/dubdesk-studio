@@ -45,18 +45,15 @@ const baseTypography = computed(() => {
   const st = props.styleSpec;
   const fontFamilyName = normalizeSubtitleFontFamily(st?.fontFamily);
   const fontSizePx = Math.max(12, Math.min(44, Math.round((st?.fontSize ?? 28) * 0.56)));
-  const primaryColor =
-    st?.textColorFromActor && actorColor.value ? actorColor.value : st?.textColor || '#FFFFFF';
+  const primaryColor = st?.textColorFromActor && actorColor.value ? actorColor.value : st?.textColor || '#FFFFFF';
   const outlineColor = st?.outlineColor || '#000000';
-  const outlineW =
-    st?.outlineEnabled !== false ? Math.max(0, Math.min(4.5, (st?.outlineWidth ?? 2.2) * 0.72)) : 0;
-  const shadowColorRaw =
-    st?.shadowColorFromActor && actorColor.value ? actorColor.value : st?.shadowColor || '#000000';
+  const outlineW = st?.outlineEnabled !== false ? Math.max(0, Math.min(4.5, (st?.outlineWidth ?? 2.2) * 0.72)) : 0;
+  const shadowColorRaw = st?.shadowColorFromActor && actorColor.value ? actorColor.value : st?.shadowColor || '#000000';
   const shadowOpacity = st?.shadowOpacity ?? 0.9;
   const shadowColor = hexToRgba(shadowColorRaw, shadowOpacity);
   const shadowEnabled = st?.shadowEnabled !== false;
-  const shadowOffX = shadowEnabled ? st?.shadowOffsetX ?? 0 : 0;
-  const shadowOffY = shadowEnabled ? st?.shadowOffsetY ?? 2 : 0;
+  const shadowOffX = shadowEnabled ? (st?.shadowOffsetX ?? 0) : 0;
+  const shadowOffY = shadowEnabled ? (st?.shadowOffsetY ?? 2) : 0;
   const shadowBlur = shadowEnabled ? (st?.shadowBlur ?? 4) * 1.1 : 0;
 
   const shadows: string[] = [];
@@ -133,14 +130,22 @@ const primaryLines = computed(() => (props.cue?.text || '').split('\n'));
       <div
         v-if="character && styleSpec?.showSpeakerName !== false"
         class="mb-0.5 flex items-center gap-1.5 text-[11px] font-bold tracking-wide"
-        :class="styleSpec?.textAlign === 'left' ? 'justify-start' : styleSpec?.textAlign === 'right' ? 'justify-end' : 'justify-center'"
+        :class="
+          styleSpec?.textAlign === 'left'
+            ? 'justify-start'
+            : styleSpec?.textAlign === 'right'
+              ? 'justify-end'
+              : 'justify-center'
+        "
       >
         <span
           class="inline-block h-2 w-2 rounded-full"
           :style="{ backgroundColor: character.color_hex || '#F59E0B' }"
         />
         <span
-          :style="{ color: styleSpec?.speakerColorFromTrack ? character.color_hex || '#F59E0B' : 'rgba(255,255,255,0.92)' }"
+          :style="{
+            color: styleSpec?.speakerColorFromTrack ? character.color_hex || '#F59E0B' : 'rgba(255,255,255,0.92)',
+          }"
         >
           {{ character.name }}
         </span>

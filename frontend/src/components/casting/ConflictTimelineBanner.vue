@@ -50,10 +50,7 @@ function stepConflict(delta: number): void {
 </script>
 
 <template>
-  <div
-    v-if="conflicts.length > 0"
-    class="rounded-lg border border-record/40 bg-record/10 px-2.5 py-2"
-  >
+  <div v-if="conflicts.length > 0" class="rounded-lg border border-record/40 bg-record/10 px-2.5 py-2">
     <div class="mb-1.5 flex items-center justify-between gap-2">
       <div class="flex items-center gap-1.5 text-[11px] font-semibold text-record">
         <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
@@ -118,8 +115,8 @@ function stepConflict(delta: number): void {
           {{ formatTimecode(activeConflict.time_ms) }}
         </span>
         <span class="truncate">
-          <strong class="font-semibold">{{ activeConflict.actor_name }}</strong>:
-          {{ activeConflict.char_a_name }} → {{ activeConflict.char_b_name }}
+          <strong class="font-semibold">{{ activeConflict.actor_name }}</strong>: {{ activeConflict.char_a_name }} →
+          {{ activeConflict.char_b_name }}
           <span class="font-mono-tabular text-ink-muted">({{ activeConflict.gap_ms }}мс)</span>
         </span>
       </button>

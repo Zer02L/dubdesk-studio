@@ -86,7 +86,10 @@ function formatScoreTooltip(item: CatalogItem): string {
             type="button"
             aria-label="Очистить поиск"
             class="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-ink-subtle hover:text-ink"
-            @click="emit('update:query', ''); emit('search')"
+            @click="
+              emit('update:query', '');
+              emit('search');
+            "
           >
             <X class="h-3.5 w-3.5" />
           </button>
@@ -111,7 +114,10 @@ function formatScoreTooltip(item: CatalogItem): string {
               ? 'border-amber bg-amber/20 text-amber font-semibold'
               : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
           "
-          @click="emit('update:mediaType', tab.id); emit('search')"
+          @click="
+            emit('update:mediaType', tab.id);
+            emit('search');
+          "
         >
           {{ tab.label }}
         </button>
@@ -124,11 +130,7 @@ function formatScoreTooltip(item: CatalogItem): string {
           :key="st.provider"
           :title="st.error || `${st.latency_ms}мс`"
           class="rounded border px-1.5 py-0.5 font-mono-tabular text-[9px]"
-          :class="
-            st.ok
-              ? 'border-ready/35 bg-ready/10 text-ready'
-              : 'border-record/40 bg-record/10 text-record'
-          "
+          :class="st.ok ? 'border-ready/35 bg-ready/10 text-ready' : 'border-record/40 bg-record/10 text-record'"
         >
           {{ st.provider }} · {{ st.count }}{{ st.cached ? '⚡' : '' }}
         </span>
@@ -137,13 +139,22 @@ function formatScoreTooltip(item: CatalogItem): string {
 
     <!-- Search results -->
     <div class="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
-      <div v-if="props.loading && props.items.length === 0" class="flex items-center justify-center gap-2 py-12 text-ink-muted">
+      <div
+        v-if="props.loading && props.items.length === 0"
+        class="flex items-center justify-center gap-2 py-12 text-ink-muted"
+      >
         <Loader2 class="h-4 w-4 animate-spin text-amber" />
-        <span>{{ props.query.trim() ? 'Поиск по Shikimori, AniLibria, Jikan, YummyAnime, Cinemeta...' : 'Загрузка топа аниме по оценкам...' }}</span>
+        <span>{{
+          props.query.trim()
+            ? 'Поиск по Shikimori, AniLibria, Jikan, YummyAnime, Cinemeta...'
+            : 'Загрузка топа аниме по оценкам...'
+        }}</span>
       </div>
 
       <div
-        v-if="!props.query.trim() && props.items.length > 0 && (props.mediaType === 'all' || props.mediaType === 'anime')"
+        v-if="
+          !props.query.trim() && props.items.length > 0 && (props.mediaType === 'all' || props.mediaType === 'anime')
+        "
         class="px-1 pb-0.5 text-[10px] font-semibold tracking-wide text-ink-subtle uppercase"
       >
         Топ аниме по оценкам

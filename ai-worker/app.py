@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import importlib
+import logging
 import os
 import shutil
-import subprocess
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,32 +21,45 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+logger = logging.getLogger("dubdesk.ai_worker")
+
 app = FastAPI(title="DubDesk AI Worker", version="0.1.0")
 gpu_semaphore = asyncio.Semaphore(1)
+_background_tasks: set[asyncio.Task[None]] = set()
+
+
+def _load_torch() -> Any | None:
+    try:
+        return importlib.import_module("torch")
+    except ImportError:
+        return None
 
 
 def detect_device() -> tuple[str, str]:
+    torch_mod = _load_torch()
+    if torch_mod is None:
+        return "cpu", "int8"
     try:
-        import torch  # type: ignore
-
-        if torch.cuda.is_available():
+        if torch_mod.cuda.is_available():
             return "cuda", "float16"
-        if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+        mps = getattr(torch_mod.backends, "mps", None)
+        if mps and mps.is_available():
             return "mps", "float16"
-    except Exception:
-        pass
+    except (RuntimeError, AttributeError, OSError) as exc:
+        logger.debug("torch device detection failed: %s", exc)
     return "cpu", "int8"
 
 
 def free_vram() -> None:
     gc.collect()
+    torch_mod = _load_torch()
+    if torch_mod is None:
+        return
     try:
-        import torch  # type: ignore
-
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-    except Exception:
-        pass
+        if torch_mod.cuda.is_available():
+            torch_mod.cuda.empty_cache()
+    except (RuntimeError, AttributeError, OSError) as exc:
+        logger.debug("torch empty_cache failed: %s", exc)
 
 
 @dataclass
@@ -76,6 +90,12 @@ class WhisperXRequest(BaseModel):
 class DenoiseRequest(BaseModel):
     input_path: str
     output_path: str
+
+
+def _spawn_background_task(coro: Any) -> None:
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
 
 
 @app.get("/health")
@@ -139,7 +159,7 @@ async def run_demucs_task(job: JobState, req: DemucsRequest) -> None:
             job.output_path = str(me_wav)
             job.progress = 1.0
             job.status = "completed"
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- job boundary converts subprocess/OS errors into job failure
             job.status = "failed"
             job.error = str(exc)
         finally:
@@ -178,7 +198,7 @@ async def run_whisperx_task(job: JobState, req: WhisperXRequest) -> None:
             job.output_path = str(out_dir / (Path(req.input_path).stem + ".srt"))
             job.progress = 1.0
             job.status = "completed"
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- job boundary converts subprocess/OS errors into job failure
             job.status = "failed"
             job.error = str(exc)
         finally:
@@ -200,7 +220,7 @@ async def run_denoise_task(job: JobState, req: DenoiseRequest) -> None:
             job.output_path = req.output_path
             job.progress = 1.0
             job.status = "completed"
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- job boundary converts subprocess/OS errors into job failure
             job.status = "failed"
             job.error = str(exc)
         finally:
@@ -212,7 +232,7 @@ async def start_demucs(req: DemucsRequest) -> dict[str, Any]:
     job_id = "ai-" + uuid.uuid4().hex[:10]
     job = JobState(job_id=job_id, kind="demucs")
     jobs[job_id] = job
-    asyncio.create_task(run_demucs_task(job, req))
+    _spawn_background_task(run_demucs_task(job, req))
     return get_job(job_id)
 
 
@@ -221,7 +241,7 @@ async def start_whisperx(req: WhisperXRequest) -> dict[str, Any]:
     job_id = "ai-" + uuid.uuid4().hex[:10]
     job = JobState(job_id=job_id, kind="whisperx")
     jobs[job_id] = job
-    asyncio.create_task(run_whisperx_task(job, req))
+    _spawn_background_task(run_whisperx_task(job, req))
     return get_job(job_id)
 
 
@@ -230,7 +250,7 @@ async def start_denoise(req: DenoiseRequest) -> dict[str, Any]:
     job_id = "ai-" + uuid.uuid4().hex[:10]
     job = JobState(job_id=job_id, kind="denoise")
     jobs[job_id] = job
-    asyncio.create_task(run_denoise_task(job, req))
+    _spawn_background_task(run_denoise_task(job, req))
     return get_job(job_id)
 
 

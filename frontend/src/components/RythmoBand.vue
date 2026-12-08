@@ -54,17 +54,10 @@ const visibleBandCues = computed(() => {
       <button type="button" class="underline" @click="emit('retry')">Повторить</button>
     </div>
     <!-- Moving cue ribbon anchored relative to the hit line -->
-    <div
-      v-else-if="!cues.length"
-      class="flex h-full items-center justify-center text-xs text-ink-subtle"
-    >
+    <div v-else-if="!cues.length" class="flex h-full items-center justify-center text-xs text-ink-subtle">
       Нет реплик для ADR Rythmo-Band — загрузите субтитры или откройте демо-проект.
     </div>
-    <div
-      v-else
-      class="absolute inset-y-0"
-      :style="{ left: `${hitLinePercent}%`, right: 0 }"
-    >
+    <div v-else class="absolute inset-y-0" :style="{ left: `${hitLinePercent}%`, right: 0 }">
       <div
         v-for="item in visibleBandCues"
         :key="item.cue.id"
@@ -87,11 +80,10 @@ const visibleBandCues = computed(() => {
     </div>
 
     <!-- Fixed vertical hit marker ("момент вступления") -->
-    <div
-      class="pointer-events-none absolute inset-y-0 w-0.5 bg-amber"
-      :style="{ left: `${hitLinePercent}%` }"
-    >
-      <div class="font-mono-tabular -translate-x-1/2 rounded-b bg-amber px-1.5 py-0.5 text-[10px] font-bold text-canvas">
+    <div class="pointer-events-none absolute inset-y-0 w-0.5 bg-amber" :style="{ left: `${hitLinePercent}%` }">
+      <div
+        class="font-mono-tabular -translate-x-1/2 rounded-b bg-amber px-1.5 py-0.5 text-[10px] font-bold text-canvas"
+      >
         REC
       </div>
     </div>

@@ -1,12 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import {
-  Check,
-  Plus,
-  Subtitles,
-  Trash2,
-  Upload,
-} from '@lucide/vue';
+import { Check, Plus, Subtitles, Trash2, Upload } from '@lucide/vue';
 import { apiClient, normalizeSnapshot, uploadSubtitlesMultipart, type SubtitleStyle } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
@@ -246,7 +240,9 @@ onBeforeUnmount(() => {
           <option value="secondary">2-й язык (оригинал)</option>
         </select>
       </div>
-      <label class="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded bg-amber/20 py-1.5 font-semibold text-amber hover:bg-amber/30">
+      <label
+        class="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded bg-amber/20 py-1.5 font-semibold text-amber hover:bg-amber/30"
+      >
         <Upload class="h-3.5 w-3.5" />
         <span>Файл ASS / SRT / VTT</span>
         <input type="file" accept=".ass,.ssa,.srt,.vtt,.csv,.txt" class="sr-only" @change="handleSubtitleFile" />
@@ -324,14 +320,10 @@ onBeforeUnmount(() => {
 
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="mb-1 block font-mono-tabular text-[11px] text-ink-muted">Размер ({{ draft.fontSize }} px)</label>
-          <input
-            v-model.number="draft.fontSize"
-            type="range"
-            min="16"
-            max="64"
-            class="studio-slider w-full"
-          />
+          <label class="mb-1 block font-mono-tabular text-[11px] text-ink-muted"
+            >Размер ({{ draft.fontSize }} px)</label
+          >
+          <input v-model.number="draft.fontSize" type="range" min="16" max="64" class="studio-slider w-full" />
         </div>
         <div>
           <label class="mb-1 block text-[11px] text-ink-muted">Жирность</label>
@@ -424,23 +416,59 @@ onBeforeUnmount(() => {
 
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted">Толщина обводки: {{ draft.outlineWidth }}</label>
-          <input v-model.number="draft.outlineWidth" type="range" min="0" max="6" step="0.5" class="studio-slider w-full" />
+          <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted"
+            >Толщина обводки: {{ draft.outlineWidth }}</label
+          >
+          <input
+            v-model.number="draft.outlineWidth"
+            type="range"
+            min="0"
+            max="6"
+            step="0.5"
+            class="studio-slider w-full"
+          />
         </div>
         <div>
-          <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted">Смещение тени Y: {{ draft.shadowOffsetY }}</label>
-          <input v-model.number="draft.shadowOffsetY" type="range" min="0" max="8" step="0.5" class="studio-slider w-full" />
+          <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted"
+            >Смещение тени Y: {{ draft.shadowOffsetY }}</label
+          >
+          <input
+            v-model.number="draft.shadowOffsetY"
+            type="range"
+            min="0"
+            max="8"
+            step="0.5"
+            class="studio-slider w-full"
+          />
         </div>
       </div>
 
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted">Отступ снизу: {{ draft.bottomOffset }}%</label>
-          <input v-model.number="draft.bottomOffset" type="range" min="2" max="35" step="1" class="studio-slider w-full" />
+          <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted"
+            >Отступ снизу: {{ draft.bottomOffset }}%</label
+          >
+          <input
+            v-model.number="draft.bottomOffset"
+            type="range"
+            min="2"
+            max="35"
+            step="1"
+            class="studio-slider w-full"
+          />
         </div>
         <div>
-          <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted">Ширина блока: {{ draft.maxWidthPercent }}%</label>
-          <input v-model.number="draft.maxWidthPercent" type="range" min="45" max="100" step="1" class="studio-slider w-full" />
+          <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted"
+            >Ширина блока: {{ draft.maxWidthPercent }}%</label
+          >
+          <input
+            v-model.number="draft.maxWidthPercent"
+            type="range"
+            min="45"
+            max="100"
+            step="1"
+            class="studio-slider w-full"
+          />
         </div>
       </div>
 
@@ -458,7 +486,14 @@ onBeforeUnmount(() => {
             <option value="per-line">Подложка строк</option>
             <option value="box">Сплошная плашка</option>
           </select>
-          <input v-model.number="draft.bgOpacity" type="range" min="0" max="1" step="0.05" class="studio-slider flex-1" />
+          <input
+            v-model.number="draft.bgOpacity"
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            class="studio-slider flex-1"
+          />
         </div>
       </div>
 
@@ -475,7 +510,11 @@ onBeforeUnmount(() => {
             :key="al.id"
             type="button"
             class="rounded border py-1 text-[10px] font-semibold transition-colors"
-            :class="draft.textAlign === al.id ? 'border-amber bg-amber text-canvas' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+            :class="
+              draft.textAlign === al.id
+                ? 'border-amber bg-amber text-canvas'
+                : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+            "
             @click="draft.textAlign = al.id"
           >
             {{ al.label }}

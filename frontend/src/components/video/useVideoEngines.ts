@@ -25,9 +25,11 @@ interface UseVideoEnginesOptions {
  * Selects the highest >=720p HLS level (falling back to >=480p only when no >=720p
  * level exists) and computes minAutoBitrate so ABR never drops below the active tier.
  */
-export function selectPreferredHlsLevel(
-  levels: Array<{ width?: number; height?: number; bitrate?: number }>
-): { bestLevel: number; minBitrate: number; qualifyingCount: number } {
+export function selectPreferredHlsLevel(levels: Array<{ width?: number; height?: number; bitrate?: number }>): {
+  bestLevel: number;
+  minBitrate: number;
+  qualifyingCount: number;
+} {
   const effectiveHeight = (lvl: { width?: number; height?: number }): number => {
     const w = lvl.width || 0;
     const h = lvl.height || 0;
@@ -72,7 +74,8 @@ export function selectPreferredHlsLevel(
  * with monotonic epoch guards and worker reuse via renderer.setTrack().
  */
 export function useVideoEngines(opts: UseVideoEnginesOptions) {
-  const { videoEl, resolvedPlaybackUrl, projectStore, toastStore, transport, onBeforeAttach, onStopVirtualClock } = opts;
+  const { videoEl, resolvedPlaybackUrl, projectStore, toastStore, transport, onBeforeAttach, onStopVirtualClock } =
+    opts;
 
   const jassubActive = ref(false);
 
@@ -83,17 +86,17 @@ export function useVideoEngines(opts: UseVideoEnginesOptions) {
   let jassubTimer: ReturnType<typeof setTimeout> | null = null;
   let jassubVideoEl: HTMLVideoElement | null = null;
   let jassubFontsKey = '';
-  let hlsModulePromise: Promise<typeof import('hls.js')['default']> | null = null;
-  let jassubModulePromise: Promise<typeof import('jassub')['default']> | null = null;
+  let hlsModulePromise: Promise<(typeof import('hls.js'))['default']> | null = null;
+  let jassubModulePromise: Promise<(typeof import('jassub'))['default']> | null = null;
 
-  function loadHls(): Promise<typeof import('hls.js')['default']> {
+  function loadHls(): Promise<(typeof import('hls.js'))['default']> {
     if (!hlsModulePromise) {
       hlsModulePromise = import('hls.js').then((m) => m.default);
     }
     return hlsModulePromise;
   }
 
-  function loadJassub(): Promise<typeof import('jassub')['default']> {
+  function loadJassub(): Promise<(typeof import('jassub'))['default']> {
     if (!jassubModulePromise) {
       jassubModulePromise = import('jassub').then((m) => m.default);
     }
@@ -216,12 +219,7 @@ export function useVideoEngines(opts: UseVideoEnginesOptions) {
     );
 
     // Reuse existing worker via renderer.setTrack() when video and font list match
-    if (
-      jassubInstance &&
-      !jassubInstance._destroyed &&
-      jassubVideoEl === v &&
-      jassubFontsKey === fontsKey
-    ) {
+    if (jassubInstance && !jassubInstance._destroyed && jassubVideoEl === v && jassubFontsKey === fontsKey) {
       try {
         await jassubInstance.ready;
         if (epoch !== jassubEpoch || !jassubInstance || jassubInstance._destroyed) return;

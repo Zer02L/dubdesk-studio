@@ -45,6 +45,7 @@ func NewSupervisor() *Supervisor {
 
 // Start launches name with args inside a process group / Job Object and tracks it in the supervisor.
 func (s *Supervisor) Start(ctx context.Context, name string, args []string, opts Options) (*GroupCmd, error) {
+	//nolint:noctx // context cancellation triggers GracefulStop (stdin "q\n" + process-group kill) below rather than immediate single-PID SIGKILL
 	cmd := exec.Command(name, args...)
 	cmd.Dir = opts.Dir
 	if len(opts.Env) > 0 {

@@ -23,11 +23,11 @@ const (
 
 // Client implements MpvBridge over cross-platform JSON IPC with echo suppression.
 type Client struct {
-	sup        *proc.Supervisor
-	mpvPath    string
-	sessionID  string
-	ipcPath    string
-	extraArgs  []string
+	sup       *proc.Supervisor
+	mpvPath   string
+	sessionID string
+	ipcPath   string
+	extraArgs []string
 
 	mu            sync.Mutex
 	conn          net.Conn
@@ -93,7 +93,7 @@ func (c *Client) Start(ctx context.Context, mediaPath string, subPath string) er
 		args = append(args, mediaPath)
 	}
 
-	procCtx, cancel := context.WithCancel(context.Background())
+	procCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	gc, err := c.sup.Start(procCtx, bin, args, proc.Options{})
 	if err != nil {
 		cancel()

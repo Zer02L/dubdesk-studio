@@ -1,14 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import {
-  Loader2,
-  Plus,
-  RefreshCw,
-  Search,
-  Sparkles,
-  UserPlus,
-  Wand2,
-} from '@lucide/vue';
+import { Loader2, Plus, RefreshCw, Search, Sparkles, UserPlus, Wand2 } from '@lucide/vue';
 import type { CharacterDTO } from '../../api/client';
 import AnidbCharacterSearchPanel from './AnidbCharacterSearchPanel.vue';
 import CharacterAvatarGalleryModal from './CharacterAvatarGalleryModal.vue';
@@ -178,7 +170,11 @@ const {
       <button
         type="button"
         class="rounded border px-2 py-0.5 font-medium transition-colors"
-        :class="charFilter === 'episode' ? 'border-amber/50 bg-amber/15 text-amber' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+        :class="
+          charFilter === 'episode'
+            ? 'border-amber/50 bg-amber/15 text-amber'
+            : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+        "
         @click="selectCharFilter('episode')"
       >
         В этой серии ({{ inEpisodeCount }})
@@ -186,7 +182,11 @@ const {
       <button
         type="button"
         class="rounded border px-2 py-0.5 font-medium transition-colors"
-        :class="charFilter === 'unassigned' ? 'border-amber/50 bg-amber/15 text-amber' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+        :class="
+          charFilter === 'unassigned'
+            ? 'border-amber/50 bg-amber/15 text-amber'
+            : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+        "
         @click="selectCharFilter('unassigned')"
       >
         Без актёра ({{ unassignedCharsCount }})
@@ -194,7 +194,11 @@ const {
       <button
         type="button"
         class="rounded border px-2 py-0.5 font-medium transition-colors"
-        :class="charFilter === 'all' ? 'border-amber/50 bg-amber/15 text-amber' : 'border-hairline bg-elevated text-ink-muted hover:text-ink'"
+        :class="
+          charFilter === 'all'
+            ? 'border-amber/50 bg-amber/15 text-amber'
+            : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+        "
         @click="selectCharFilter('all')"
       >
         Все ({{ allCharacters.length }})
@@ -209,7 +213,11 @@ const {
       <button
         type="button"
         class="rounded border px-2 py-0.5 font-medium transition-colors"
-        :class="roleTierFilter === 'all' ? 'border-border-strong bg-elevated text-ink' : 'border-hairline bg-surface text-ink-muted hover:text-ink'"
+        :class="
+          roleTierFilter === 'all'
+            ? 'border-border-strong bg-elevated text-ink'
+            : 'border-hairline bg-surface text-ink-muted hover:text-ink'
+        "
         @click="roleTierFilter = 'all'"
       >
         Все роли ({{ filteredCharacters.length }})
@@ -217,7 +225,11 @@ const {
       <button
         type="button"
         class="rounded border px-2 py-0.5 font-medium transition-colors"
-        :class="roleTierFilter === 'main' ? 'border-amber/50 bg-amber/15 text-amber' : 'border-hairline bg-surface text-ink-muted hover:text-ink'"
+        :class="
+          roleTierFilter === 'main'
+            ? 'border-amber/50 bg-amber/15 text-amber'
+            : 'border-hairline bg-surface text-ink-muted hover:text-ink'
+        "
         @click="roleTierFilter = 'main'"
       >
         Основные ({{ mainCharacters.length }})
@@ -225,7 +237,11 @@ const {
       <button
         type="button"
         class="rounded border px-2 py-0.5 font-medium transition-colors"
-        :class="roleTierFilter === 'supporting' ? 'border-teal/50 bg-teal/15 text-teal' : 'border-hairline bg-surface text-ink-muted hover:text-ink'"
+        :class="
+          roleTierFilter === 'supporting'
+            ? 'border-teal/50 bg-teal/15 text-teal'
+            : 'border-hairline bg-surface text-ink-muted hover:text-ink'
+        "
         @click="roleTierFilter = 'supporting'"
       >
         Второстепенные ({{ supportingCharacters.length }})
@@ -259,9 +275,7 @@ const {
         placeholder="Подача / заметка..."
         class="min-w-[130px] flex-1 rounded border border-hairline bg-canvas px-2 py-1 text-xs text-ink"
       />
-      <button type="submit" class="rounded bg-amber px-3 py-1 text-xs font-bold text-canvas">
-        Создать
-      </button>
+      <button type="submit" class="rounded bg-amber px-3 py-1 text-xs font-bold text-canvas">Создать</button>
     </form>
 
     <!-- Characters list -->
@@ -296,7 +310,10 @@ const {
         />
       </div>
 
-      <div v-if="visibleCharacters.length === 0" class="rounded-lg border border-dashed border-hairline p-6 text-center text-ink-muted">
+      <div
+        v-if="visibleCharacters.length === 0"
+        class="rounded-lg border border-dashed border-hairline p-6 text-center text-ink-muted"
+      >
         <template v-if="allCharacters.length === 0">
           <p>Список ролей пуст. Подтяните персонажей из баз, импортируйте субтитры или выберите серию в каталоге.</p>
           <button
@@ -319,16 +336,10 @@ const {
             Показать весь каст ({{ allCharacters.length }})
           </button>
         </template>
-        <template v-else>
-          Нет персонажей по выбранному фильтру.
-        </template>
+        <template v-else> Нет персонажей по выбранному фильтру. </template>
       </div>
     </div>
 
-    <CharacterAvatarGalleryModal
-      v-if="galleryChar"
-      :character="galleryChar"
-      @close="galleryChar = null"
-    />
+    <CharacterAvatarGalleryModal v-if="galleryChar" :character="galleryChar" @close="galleryChar = null" />
   </div>
 </template>

@@ -93,9 +93,7 @@ const hoverX = computed(() => {
   return ratio * surfaceWidth.value;
 });
 
-const loopCue = computed(() =>
-  props.loopCueId ? props.cues.find((c) => c.id === props.loopCueId) || null : null
-);
+const loopCue = computed(() => (props.loopCueId ? props.cues.find((c) => c.id === props.loopCueId) || null : null));
 
 const hoverCueInfo = computed(() => {
   if (localHoverSec.value === null || localHoverLaneIdx.value === null) return null;
@@ -122,12 +120,9 @@ function scheduleDraw(): void {
   });
 }
 
-watch(
-  [lanes, () => props.selectedCueId, () => props.loopCueId, safeDuration, surfaceWidth],
-  () => {
-    scheduleDraw();
-  }
-);
+watch([lanes, () => props.selectedCueId, () => props.loopCueId, safeDuration, surfaceWidth], () => {
+  scheduleDraw();
+});
 
 onMounted(() => {
   refreshRect();
@@ -201,12 +196,7 @@ function onPointerUp(e: PointerEvent): void {
   }
   if (!pointerDragged) {
     const { sec, laneIdx } = pointerToPosition(e);
-    const hit = findCueInLane(
-      lanes.value[laneIdx ?? pointerDownLaneIdx],
-      sec,
-      surfaceWidth.value,
-      safeDuration.value
-    );
+    const hit = findCueInLane(lanes.value[laneIdx ?? pointerDownLaneIdx], sec, surfaceWidth.value, safeDuration.value);
     if (hit) {
       emit('select-cue', hit);
     }
@@ -269,7 +259,9 @@ function onPointerLeave(): void {
         <button
           type="button"
           class="rounded px-2.5 py-0.5 transition-colors"
-          :class="mode === 'characters' ? 'bg-overlay-active font-semibold text-amber' : 'text-ink-muted hover:text-ink'"
+          :class="
+            mode === 'characters' ? 'bg-overlay-active font-semibold text-amber' : 'text-ink-muted hover:text-ink'
+          "
           @click="emit('update:mode', 'characters')"
         >
           По персонажам
@@ -282,9 +274,7 @@ function onPointerLeave(): void {
       class="max-h-[224px] overflow-y-auto overflow-x-hidden rounded-md border border-hairline bg-canvas-deep"
       @scroll="invalidateRect"
     >
-      <div v-if="!lanes.length" class="px-3 py-4 text-center text-xs text-ink-muted">
-        Нет реплик для отображения.
-      </div>
+      <div v-if="!lanes.length" class="px-3 py-4 text-center text-xs text-ink-muted">Нет реплик для отображения.</div>
       <div
         v-else
         ref="surfaceEl"
@@ -315,10 +305,7 @@ function onPointerLeave(): void {
             <span
               class="inline-flex max-w-[140px] items-center gap-1.5 rounded bg-overlay-pill/90 px-1.5 py-0.5 text-[10px] font-medium text-ink ring-1 ring-white/10"
             >
-              <span
-                class="h-1.5 w-1.5 shrink-0 rounded-full"
-                :style="{ backgroundColor: lane.color }"
-              />
+              <span class="h-1.5 w-1.5 shrink-0 rounded-full" :style="{ backgroundColor: lane.color }" />
               <span class="truncate">{{ lane.label }}</span>
             </span>
           </div>

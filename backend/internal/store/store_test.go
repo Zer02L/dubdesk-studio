@@ -3,12 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store/sqlc"
 )
@@ -313,21 +315,26 @@ func TestPerfIndexesExplainQueryPlan(t *testing.T) {
 	}
 
 	for _, tc := range checks {
-		rows, err := db.Reader.QueryContext(ctx, "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
-		if err != nil {
-			t.Fatalf("%s explain failed: %v", tc.name, err)
-		}
 		var plans []string
-		for rows.Next() {
-			var id, parent, notused int
-			var detail string
-			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
-				_ = rows.Close()
-				t.Fatal(err)
+		err := func() error {
+			rows, err := db.Reader.QueryContext(ctx, "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
+			if err != nil {
+				return fmt.Errorf("%s explain failed: %w", tc.name, err)
 			}
-			plans = append(plans, detail)
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var id, parent, notused int
+				var detail string
+				if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+					return err
+				}
+				plans = append(plans, detail)
+			}
+			return rows.Err()
+		}()
+		if err != nil {
+			t.Fatal(err)
 		}
-		_ = rows.Close()
 		joined := strings.Join(plans, " | ")
 		if strings.Contains(joined, "SCAN ") {
 			t.Fatalf("%s unexpectedly performs table SCAN: %s", tc.name, joined)
@@ -406,4 +413,52 @@ func TestShiftCuesAndSwapLanguagesBulkSQL(t *testing.T) {
 	if c2After.Text != "Только RU" || c2After.SecondaryText != "   " {
 		t.Fatalf("expected c2 untouched when secondary_text blank, got text=%q secondary=%q", c2After.Text, c2After.SecondaryText)
 	}
+}
+
+func FuzzValidateRelPathAndSlug(f *testing.F) {
+	seeds := []struct {
+		rel     string
+		title   string
+		shortID string
+	}{
+		{"media/video.mp4", "Cowboy Bebop", "abc123"},
+		{"../etc/passwd", "CON", "1"},
+		{"a/../../b", "Ковбой Бибоп: Серия 1", "id/2"},
+		{`C:\Windows\win.ini`, "", ".."},
+		{"foo\x00bar", "a\x00b", "x\x00y"},
+		{"", "...", "s1"},
+		{".", "   ", ""},
+		{"..", "NUL.txt", "99"},
+	}
+	for _, s := range seeds {
+		f.Add(s.rel, s.title, s.shortID)
+	}
+
+	f.Fuzz(func(t *testing.T, rel, title, shortID string) {
+		if clean, err := ValidateRelPath(rel); err == nil {
+			if clean == "" || clean == "." || clean == ".." {
+				t.Fatalf("unexpected clean path %q for %q", clean, rel)
+			}
+			if strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "../") {
+				t.Fatalf("path %q escaped project root: %q", rel, clean)
+			}
+			if strings.ContainsAny(clean, "\\\x00") {
+				t.Fatalf("path %q contains backslash or NUL: %q", rel, clean)
+			}
+			if len(clean) >= 2 && unicode.IsLetter(rune(clean[0])) && clean[1] == ':' {
+				t.Fatalf("path %q retains drive prefix: %q", rel, clean)
+			}
+		}
+
+		slug := SanitizeSlug(title, shortID)
+		if slug == "" {
+			t.Fatalf("SanitizeSlug(%q, %q) returned empty string", title, shortID)
+		}
+		if strings.ContainsAny(slug, `/\:*?"<>|`+"\x00") {
+			t.Fatalf("SanitizeSlug(%q, %q) contains unsafe characters: %q", title, shortID, slug)
+		}
+		if _, err := ValidateRelPath(slug); err != nil {
+			t.Fatalf("SanitizeSlug(%q, %q) = %q failed ValidateRelPath: %v", title, shortID, slug, err)
+		}
+	})
 }

@@ -6,7 +6,7 @@ Vue 3 + TypeScript + Vite 8 + Tailwind CSS v4 frontend package, OpenAPI type gen
 
 ## Ownership
 
-- Owns `package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`, `pnpm-workspace.yaml`, generated `openapi.json`, and `public/worklets/double-ender-processor.js` (sole static worklet asset; no separate `public/AGENTS.md`).
+- Owns `package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`, `pnpm-workspace.yaml`, `.oxlintrc.json`, `.oxfmtrc.json`, `knip.json`, `playwright.config.ts`, `scripts/check-bundle.mjs`, `e2e/studio.spec.ts`, generated `openapi.json`, and `public/worklets/double-ender-processor.js` (sole static worklet asset; no separate `public/AGENTS.md`).
 - Delegates application code to [src/AGENTS.md](src/AGENTS.md).
 
 ## Local Contracts
@@ -25,8 +25,11 @@ Vue 3 + TypeScript + Vite 8 + Tailwind CSS v4 frontend package, OpenAPI type gen
 ## Verification
 
 - `cd frontend && pnpm run typecheck` (`vue-tsc --noEmit`)
+- `cd frontend && pnpm run lint && pnpm run fmt:check && pnpm run knip` (`oxlint`, `oxfmt`, `knip`)
 - `cd frontend && pnpm run test` (`vitest run`, `happy-dom`, 8 suites / 51 tests)
-- `cd frontend && pnpm run build`
+- `cd frontend && pnpm run test:coverage` (`vitest run --coverage`, V8 coverage)
+- `cd frontend && pnpm run build && pnpm run check:bundle`
+- `mise run test:e2e` (Playwright Chromium smoke suite in `e2e/studio.spec.ts` against `./backend/dist/dubdesk`)
 
 ## Child DOX Index
 

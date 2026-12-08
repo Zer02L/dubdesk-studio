@@ -6,7 +6,7 @@ Optional standalone Python FastAPI worker offloading GPU/CPU audio AI tasks (Dem
 
 ## Ownership
 
-- Owns `app.py` (ASGI `app`, `__main__`), `pyproject.toml` (`dubdesk-ai-worker`, Python `>=3.10,<3.13`, `uv` extras `demucs`, `whisperx`, `denoise`, `all`), and `README.md`.
+- Owns `app.py` (ASGI `app`, `__main__`), `pyproject.toml` (`dubdesk-ai-worker`, Python `>=3.10,<3.13`, `uv` extras `demucs`, `whisperx`, `denoise`, `all`, dev group `pytest`/`httpx`, plus `ruff`/`ty`/`pytest` config), `tests/test_app.py`, and `README.md`.
 - Paired with Go client `backend/internal/ai/client.go`.
 
 ## Local Contracts
@@ -27,6 +27,8 @@ Optional standalone Python FastAPI worker offloading GPU/CPU audio AI tasks (Dem
 - Keep this package strictly optional; base DubDesk Studio must operate without `ai-worker` running.
 
 ## Verification
+
+- `mise run check:ai` (`uv sync --group dev`, `ruff check .`, `ruff format --check .`, `ty check --python .venv .`, `uv run --group dev pytest -q`) without requiring GPU/PyTorch.
 
 ## Child DOX Index
 

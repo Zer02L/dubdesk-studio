@@ -91,7 +91,9 @@ export function evaluateDriftCorrection(
 /**
  * Selects the minimum-RTT NTP clock offset sample from a 5-ping burst.
  */
-export function selectBestClockSample(samples: { rtt: number; offset: number }[]): { rtt: number; offset: number } | null {
+export function selectBestClockSample(
+  samples: { rtt: number; offset: number }[]
+): { rtt: number; offset: number } | null {
   if (!samples.length) return null;
   let best = samples[0];
   for (const s of samples) {
@@ -130,7 +132,13 @@ export interface RoomClientCallbacks {
   onPrepareRecord?: (prep: { sessionId: string; targetMediaSec: number; armedActorIds?: string[] }) => void;
   onStartCountdown?: (cd: CountdownMessage) => void;
   onSyncplayMismatch?: (info: { expected: string; actual: string }) => void;
-  onRenderProgress?: (ev: { job_id: string; status: string; progress: number; output_rel_path?: string; error_text?: string }) => void;
+  onRenderProgress?: (ev: {
+    job_id: string;
+    status: string;
+    progress: number;
+    output_rel_path?: string;
+    error_text?: string;
+  }) => void;
   onMasterDetected?: (ev: { track_id: string; rel_path: string; name: string }) => void;
   onTakeAdded?: (ev: { session_id: string }) => void;
   onMpvEvent?: (ev: { type: string; pos_sec?: number; paused?: boolean; rate?: number }) => void;
@@ -238,7 +246,9 @@ export class RoomClient {
             this.callbacks.onPresence?.((msg.payload as { participants: RoomParticipant[] }).participants || []);
             break;
           case 'prepare_record':
-            this.callbacks.onPrepareRecord?.(msg.payload as { sessionId: string; targetMediaSec: number; armedActorIds?: string[] });
+            this.callbacks.onPrepareRecord?.(
+              msg.payload as { sessionId: string; targetMediaSec: number; armedActorIds?: string[] }
+            );
             break;
           case 'start_countdown':
             this.callbacks.onStartCountdown?.(msg.payload as CountdownMessage);
@@ -268,9 +278,12 @@ export class RoomClient {
   private runNtpBurst(): void {
     this.pingSamples = [];
     for (let seq = 1; seq <= 5; seq += 1) {
-      setTimeout(() => {
-        this.send('ping', { seq, t0: this.localNowMs() });
-      }, (seq - 1) * 45);
+      setTimeout(
+        () => {
+          this.send('ping', { seq, t0: this.localNowMs() });
+        },
+        (seq - 1) * 45
+      );
     }
   }
 

@@ -8,10 +8,7 @@ import {
   type CharacterDTO,
   type CharacterSearchResult,
 } from '../../api/client';
-import {
-  normalizeCharacterKey,
-  phoneticCharKey,
-} from '../../stores/catalog/characterMatching';
+import { normalizeCharacterKey, phoneticCharKey } from '../../stores/catalog/characterMatching';
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
 import BaseModal from '../ui/BaseModal.vue';
@@ -247,7 +244,9 @@ onMounted(() => {
       <div class="shrink-0 space-y-2 border-b border-hairline bg-elevated/40 px-4 py-2.5">
         <form class="flex flex-wrap items-center gap-2" @submit.prevent="runSearch()">
           <div class="relative min-w-[160px] flex-1">
-            <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+            <Search
+              class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle"
+            />
             <input
               v-model="searchQuery"
               type="text"
@@ -288,18 +287,25 @@ onMounted(() => {
     </template>
 
     <!-- Gallery grid -->
-    <div v-if="loading && galleryItems.length === 0" class="flex flex-col items-center justify-center py-12 text-ink-muted">
+    <div
+      v-if="loading && galleryItems.length === 0"
+      class="flex flex-col items-center justify-center py-12 text-ink-muted"
+    >
       <Loader2 class="mb-2 h-6 w-6 animate-spin text-amber" />
-      <span class="text-center text-xs">Поиск портретов и фан-артов (AniDB, AniList, Shikimori, MAL, Kitsu, Danbooru, Safebooru)...</span>
+      <span class="text-center text-xs"
+        >Поиск портретов и фан-артов (AniDB, AniList, Shikimori, MAL, Kitsu, Danbooru, Safebooru)...</span
+      >
     </div>
 
-    <div v-else-if="galleryItems.length === 0" class="rounded-lg border border-dashed border-hairline px-4 py-10 text-center text-xs text-ink-muted">
+    <div
+      v-else-if="galleryItems.length === 0"
+      class="rounded-lg border border-dashed border-hairline px-4 py-10 text-center text-xs text-ink-muted"
+    >
       <p v-if="titleQuery.trim()">
-        Персонаж «{{ searchQuery }}» не найден в тайтле «{{ titleQuery.trim() }}». Проверьте название аниме/манги/манхвы выше или уточните имя на английском.
+        Персонаж «{{ searchQuery }}» не найден в тайтле «{{ titleQuery.trim() }}». Проверьте название аниме/манги/манхвы
+        выше или уточните имя на английском.
       </p>
-      <p v-else>
-        Картинки не найдены. Попробуйте уточнить имя на английском или вставьте прямую ссылку ниже.
-      </p>
+      <p v-else>Картинки не найдены. Попробуйте уточнить имя на английском или вставьте прямую ссылку ниже.</p>
     </div>
 
     <div v-else class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
@@ -309,11 +315,7 @@ onMounted(() => {
         type="button"
         :disabled="saving"
         class="group relative flex flex-col overflow-hidden rounded-lg border text-left transition-colors hover:border-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
-        :class="
-          character.avatar_url === item.avatar
-            ? 'border-amber bg-amber/10'
-            : 'border-hairline bg-canvas/80'
-        "
+        :class="character.avatar_url === item.avatar ? 'border-amber bg-amber/10' : 'border-hairline bg-canvas/80'"
         @click="selectAvatar(item.avatar || '')"
       >
         <div class="relative aspect-[3/4] w-full overflow-hidden bg-elevated">

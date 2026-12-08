@@ -37,11 +37,7 @@ const unassignedCount = computed(
 );
 
 const headerTitle = computed(
-  () =>
-    prep.value?.title ||
-    snap.value?.project.title_ru ||
-    snap.value?.project.title_en ||
-    'Распределение ролей'
+  () => prep.value?.title || snap.value?.project.title_ru || snap.value?.project.title_en || 'Распределение ролей'
 );
 
 const episodeBadge = computed(() => {
@@ -101,9 +97,13 @@ const cuesCount = computed(() => (snap.value?.cues || []).length);
 </script>
 
 <template>
-  <div class="mx-auto flex h-full min-h-0 w-full max-w-[1440px] flex-col gap-2.5 overflow-y-auto p-2.5 text-xs sm:gap-3.5 sm:p-4 lg:overflow-hidden">
+  <div
+    class="mx-auto flex h-full min-h-0 w-full max-w-[1440px] flex-col gap-2.5 overflow-y-auto p-2.5 text-xs sm:gap-3.5 sm:p-4 lg:overflow-hidden"
+  >
     <!-- Step 2 Header Bar -->
-    <div class="flex shrink-0 flex-col gap-2.5 rounded-lg border border-hairline bg-surface px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3 lg:flex-row lg:items-center lg:justify-between">
+    <div
+      class="flex shrink-0 flex-col gap-2.5 rounded-lg border border-hairline bg-surface px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3 lg:flex-row lg:items-center lg:justify-between"
+    >
       <div class="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center sm:gap-3">
         <button
           type="button"
@@ -145,17 +145,24 @@ const cuesCount = computed(() => (snap.value?.cues || []).length);
 
           <!-- Preparation status chips -->
           <div class="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono-tabular text-[10px]">
-            <span class="flex min-w-0 max-w-full items-center gap-1 rounded border px-2 py-0.5 font-semibold" :class="videoChip.cls">
+            <span
+              class="flex min-w-0 max-w-full items-center gap-1 rounded border px-2 py-0.5 font-semibold"
+              :class="videoChip.cls"
+            >
               <Film class="h-3 w-3 shrink-0" />
               <span class="truncate">{{ videoChip.text }}</span>
             </span>
 
-            <span class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-hairline bg-elevated px-2 py-0.5 text-ink-muted">
+            <span
+              class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-hairline bg-elevated px-2 py-0.5 text-ink-muted"
+            >
               <Subtitles class="h-3 w-3 shrink-0 text-teal" />
               <span>Титры: {{ cuesCount }} репл.</span>
             </span>
 
-            <span class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-hairline bg-elevated px-2 py-0.5 text-ink-muted">
+            <span
+              class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-hairline bg-elevated px-2 py-0.5 text-ink-muted"
+            >
               <Users class="h-3 w-3 shrink-0 text-amber" />
               <span>
                 Роли:

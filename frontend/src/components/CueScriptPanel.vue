@@ -1,14 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import {
-  ArrowLeftRight,
-  Clock,
-  FileUp,
-  Mic,
-  Plus,
-  Search,
-  X,
-} from '@lucide/vue';
+import { ArrowLeftRight, Clock, FileUp, Mic, Plus, Search, X } from '@lucide/vue';
 import { uploadSubtitlesMultipart, type CueDTO } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
@@ -67,7 +59,7 @@ function estimateCueHeight(cue: CueDTO): number {
 
 const rowOffsets = computed<number[]>(() => {
   const cues = filteredCues.value;
-  const offsets = new Array<number>(cues.length + 1);
+  const offsets = Array.from<number>({ length: cues.length + 1 });
   offsets[0] = 0;
   for (let i = 0; i < cues.length; i += 1) {
     offsets[i + 1] = offsets[i] + estimateCueHeight(cues[i]);

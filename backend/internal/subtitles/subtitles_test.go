@@ -121,3 +121,22 @@ func TestExportRoundtrips(t *testing.T) {
 		t.Fatalf("CSV roundtrip failed: %+v", parsedCSV)
 	}
 }
+
+func FuzzParseSubtitles(f *testing.F) {
+	f.Add([]byte("[Script Info]\nTitle: Test\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.50,Default,Spike,0,0,0,,Привет!\n"))
+	f.Add([]byte("1\n00:00:01,000 --> 00:00:03,000\nSpike: Hello\n"))
+	f.Add([]byte("WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nLine 1\n"))
+	f.Add([]byte("{24}{72}MicroDVD cue\n"))
+	f.Add([]byte("\xEF\xBB\xBFstart_ms,end_ms,speaker,text\n1000,2500,Jet,Текст\n"))
+	f.Add([]byte{})
+	f.Add([]byte{0xff, 0xfe, 0x00, 0x01, 0x02})
+
+	presets := BuiltinPresets()
+	f.Fuzz(func(_ *testing.T, data []byte) {
+		res, err := Parse(data, "auto")
+		if err == nil && len(res.Cues) > 0 {
+			_ = ExportSRT(res.Cues, true)
+			_ = ExportASS("Fuzz", res.Cues, presets[0].Style)
+		}
+	})
+}

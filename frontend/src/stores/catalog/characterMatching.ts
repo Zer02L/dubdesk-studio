@@ -8,14 +8,43 @@ import type { CharacterSearchResult } from '../../api/client';
 export const EPISODE_CAST_SOURCES = new Set(['anime-cast-episode', 'imdb-cast-episode']);
 
 const CYRILLIC_TO_LATIN_MAP: Record<string, string> = {
-  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd',
-  е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i',
-  й: 'y', к: 'k', л: 'l', м: 'm', н: 'n',
-  о: 'o', п: 'p', р: 'r', с: 's', т: 't',
-  у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch',
-  ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '',
-  э: 'e', ю: 'yu', я: 'ya',
-  і: 'i', ї: 'yi', є: 'ye', ґ: 'g',
+  а: 'a',
+  б: 'b',
+  в: 'v',
+  г: 'g',
+  д: 'd',
+  е: 'e',
+  ё: 'e',
+  ж: 'zh',
+  з: 'z',
+  и: 'i',
+  й: 'y',
+  к: 'k',
+  л: 'l',
+  м: 'm',
+  н: 'n',
+  о: 'o',
+  п: 'p',
+  р: 'r',
+  с: 's',
+  т: 't',
+  у: 'u',
+  ф: 'f',
+  х: 'h',
+  ц: 'ts',
+  ч: 'ch',
+  ш: 'sh',
+  щ: 'shch',
+  ъ: '',
+  ы: 'y',
+  ь: '',
+  э: 'e',
+  ю: 'yu',
+  я: 'ya',
+  і: 'i',
+  ї: 'yi',
+  є: 'ye',
+  ґ: 'g',
 };
 
 export function hasCyrillic(value?: string | null): boolean {
@@ -84,7 +113,7 @@ export function mergeCharacterAliases(a: string[] = [], b: string[] = []): strin
  * next). Provider relevance is preserved for candidates of equal quality.
  */
 export function dedupeAndRankCharacters<
-  T extends { name: string; native_name?: string; aliases?: string[]; avatar?: string; role?: string }
+  T extends { name: string; native_name?: string; aliases?: string[]; avatar?: string; role?: string },
 >(chars: T[]): T[] {
   const seen = new Map<string, number>();
   const out: T[] = [];
@@ -143,8 +172,8 @@ export function filterCharactersByEpisodeCues(
     .toLocaleLowerCase('ru');
   if (!haystack.trim()) return chars;
   return chars.filter((ch) => {
-    const names = [ch.name, ch.native_name, ...(ch.aliases || [])].filter(
-      (name): name is string => Boolean(name && name.trim())
+    const names = [ch.name, ch.native_name, ...(ch.aliases || [])].filter((name): name is string =>
+      Boolean(name && name.trim())
     );
     return names.some((name) => {
       const value = name.trim().toLocaleLowerCase('ru');
@@ -173,12 +202,8 @@ export function findIllustratedAvatarMatch(
 ): CharacterSearchResult | null {
   const targetNames = [target.name, ...(target.aliases || [])].filter((s) => s.trim().length > 0);
   const targetKeys = new Set(targetNames.map((n) => normalizeCharacterKey(n)).filter(Boolean));
-  const targetPhoneticKeys = new Set(
-    targetNames.map((n) => phoneticCharKey(n)).filter((k) => k.length >= 3)
-  );
-  const targetSorted = new Set(
-    targetNames.map((n) => charTokens(n).sort().join('|')).filter((k) => k.includes('|'))
-  );
+  const targetPhoneticKeys = new Set(targetNames.map((n) => phoneticCharKey(n)).filter((k) => k.length >= 3));
+  const targetSorted = new Set(targetNames.map((n) => charTokens(n).sort().join('|')).filter((k) => k.includes('|')));
   const targetTokenSet = new Set(targetNames.flatMap((n) => charTokens(n)));
   const targetPhoneticTokens = new Set(
     targetNames
@@ -192,9 +217,7 @@ export function findIllustratedAvatarMatch(
 
   for (const cand of pool) {
     if (!cand.avatar) continue;
-    const candNames = [cand.name, cand.native_name || '', ...(cand.aliases || [])].filter(
-      (s) => s.trim().length > 0
-    );
+    const candNames = [cand.name, cand.native_name || '', ...(cand.aliases || [])].filter((s) => s.trim().length > 0);
     for (const cn of candNames) {
       if (targetKeys.has(normalizeCharacterKey(cn))) return cand;
       if (hasCyrillic(cn) !== targetNames.some((tn) => hasCyrillic(tn))) {

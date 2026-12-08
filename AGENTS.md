@@ -48,6 +48,7 @@ Update parent docs when parent-level structure, ownership, workflow, or child in
 - Verification must reflect an existing check; if no verification framework exists yet, leave it empty and update it when one exists
 
 Default section order:
+
 - Purpose
 - Ownership
 - Local Contracts
@@ -81,18 +82,20 @@ When the user requests a durable behavior change, record it here or in the relev
 ## Project Contracts
 
 - **Architecture**: Local-network dubbing studio packaged as a single pure-Go static binary (`backend/cmd/dubdesk`) with an embedded Vue 3 SPA (`frontend/dist/` -> `backend/cmd/dubdesk/dist/`), SQLite WAL persistence, FFmpeg/ffprobe media pipeline, optional external `mpv` monitor, and optional Python `ai-worker` (`127.0.0.1:8787`).
-- **Tooling & Environment**: Toolchain pinned in `mise.toml` (`go 1.27.4`, `node 26.13.1`, `pnpm 12.23.0`, `sqlc`, `golangci-lint`, `govulncheck`, `air 1.67.5`) and `flake.nix` (`nix develop` with `ffmpeg`). Unified launcher `./start.sh` (`--dev` [auto-uses Air live-reload for Go + Vite HMR when Air is available, `--no-air` to opt out], `--build`, `--lan`, `--https`, `--no-open`, `--addr`, `--data-dir`, `--ffmpeg-path`). Optional standalone Go hot reload via `mise run dev:air` (Air config in `backend/.air.toml`, backend-only by default). Flags for dubdesk need a double `--` through the task: `mise run dev:air -- -- --dev-proxy http://127.0.0.1:5173`; directly from `backend/`: `mise exec -- air -- --dev-proxy http://127.0.0.1:5173`. Runtime state defaults to `.dubdesk-data/` (`DUBDESK_DATA_DIR`, gitignored).
-- **Zero-CGo Invariant**: `CGO_ENABLED=0` is mandatory across all Go builds, tests, and CI (`.github/workflows/ci.yml`).
+- **Tooling & Environment**: Toolchain pinned in `mise.toml` (`go 1.27.4`, `node 26.13.1`, `pnpm 12.23.0`, `sqlc`, `golangci-lint`, `govulncheck`, `benchstat`, `air 1.67.5`, `go-arch-lint`, `ast-grep`, `actionlint`, `betterleaks`, `lychee`, `rumdl`, `lefthook`, `typos`, `jq`, `shellcheck`, `shfmt`, `oxlint`, `oxfmt`, `ruff`, `ty`, `uv`) and `flake.nix` (`nix develop` with `ffmpeg`, `sqlite`, `jq`, `shellcheck`, `shfmt`). Unified launcher `./start.sh` (`--dev` [auto-uses Air live-reload for Go + Vite HMR when Air is available, `--no-air` to opt out], `--build`, `--lan`, `--https`, `--no-open`, `--addr`, `--data-dir`, `--ffmpeg-path`). Optional standalone Go hot reload via `mise run dev:air` (Air config in `backend/.air.toml`, backend-only by default). Flags for dubdesk need a double `--` through the task: `mise run dev:air -- -- --dev-proxy http://127.0.0.1:5173`; directly from `backend/`: `mise exec -- air -- --dev-proxy http://127.0.0.1:5173`. Runtime state defaults to `.dubdesk-data/` (`DUBDESK_DATA_DIR`, gitignored).
+- **Zero-CGo Invariant**: `CGO_ENABLED=0` is mandatory across all Go builds, tests, and CI (`.github/workflows/ci.yml`); only `mise run test:race` enables `CGO_ENABLED=1` exclusively for the `-race` test runner.
 - **Portable Paths**: Portable project folders (`projects/<sanitized_slug>_<short_id>/`) must store only validated relative POSIX paths in SQLite, `project.json`, and DAW exports — never absolute filesystem paths.
-- **OpenAPI 3.1 Contract**: The Go Huma v2 backend is the REST source of truth; schema or route changes require `mise run openapi` (`--dump-openapi ../frontend/openapi.json` + `openapi-typescript` -> `frontend/src/api/schema.d.ts`).
+- **OpenAPI 3.1 Contract**: The Go Huma v2 backend is the REST source of truth; schema or route changes require `mise run openapi` (`--dump-openapi ../frontend/openapi.json` + `openapi-typescript` -> `frontend/src/api/schema.d.ts`) and are verified by `mise run check:codegen`.
 - **Browser Isolation Headers**: `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` are enforced in both Go middleware (`backend/internal/api/router.go`) and the Vite dev server (`frontend/vite.config.ts`).
 - **UI Locale**: Russian primary UI copy (`<html lang="ru">`), retaining English for code identifiers and technical/DAW/provider terms (`HLS`, `Syncplay`, `Double-Ender`, `OPFS`, `REAPER .RPP`, `OpenTimelineIO`, `FFmpeg`, `mpv`, `ASS/SRT/VTT/CSV`, `Rythmo-Band`).
-- **Root Ownership**: Owns `README.md`, `start.sh`, `mise.toml`, `flake.nix`, `.gitignore`, `.github/workflows/ci.yml`, and the gitignored `.dubdesk-data/` runtime directory.
-- **Repo Verification**: `mise run check` (`lint:cgo`, `lint:backend`, `test:backend`, `test:frontend`, `vuln`), or direct equivalents:
-  - `cd backend && CGO_ENABLED=0 go test -count=1 ./...`
-  - `cd backend && make lint-cgo`
-  - `cd frontend && pnpm run typecheck && pnpm run test`
-  - `mise run release` (cross-compiles `linux/amd64`, `linux/arm64`, `windows/amd64`, `darwin/arm64` into `backend/dist/`).
+- **Root Ownership**: Owns `README.md`, `start.sh`, `mise.toml`, `flake.nix`, `.gitignore`, `.github/workflows/ci.yml`, `lefthook.yml`, `sgconfig.yml`, `rules/`, `.betterleaks.toml`, `.lychee.toml`, `.rumdl.toml`, `_typos.toml`, and the gitignored `.dubdesk-data/` runtime directory.
+- **Repo Verification**:
+  - `mise run check:fast` (`lint:cgo`, `lint:backend`, `lint:arch`, `lint:ast`, `lint:frontend`, `fmt:frontend`, `test:backend`, `test:frontend`, `check:codegen`, `lint:shell`, `lint:ci`, `lint:docs`, `check:ai`)
+  - `mise run check` (`check:fast` + `test:race`, `vuln`, `audit:frontend`, `lint:secrets`, `check:bundle`)
+  - `DUBDESK_REQUIRE_FFMPEG=1 mise run test:backend` (fails if `ffmpeg`/`ffprobe` are missing)
+  - `mise run fuzz` (`FuzzParseSubtitles`, `FuzzRewriteHLSAndDASH`, `FuzzValidateRelPathAndSlug`)
+  - `mise run test:e2e` (Playwright Chromium smoke against `./backend/dist/dubdesk`)
+  - `mise run lint:typos` and `mise run release` (cross-compiles `linux/amd64`, `linux/arm64`, `windows/amd64`, `darwin/arm64` into `backend/dist/`).
 
 ## Child DOX Index
 

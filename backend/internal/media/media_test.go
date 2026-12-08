@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -118,6 +119,18 @@ func TestTwoStageRenderBatchingAndFilterScript(t *testing.T) {
 	if !containsPair(bArgs, "-filter_complex_script", "/tmp/stage_b.txt") || !containsPair(bArgs, "-progress", "pipe:1") {
 		t.Fatalf("unexpected Stage B command args: %v", bArgs)
 	}
+	if got := filterScriptFlagForVersion("ffmpeg version 6.1.1-3ubuntu5"); got != "-filter_complex_script" {
+		t.Fatalf("expected -filter_complex_script for FFmpeg 6, got %q", got)
+	}
+	if got := filterScriptFlagForVersion("ffmpeg version n7.1"); got != "-/filter_complex" {
+		t.Fatalf("expected -/filter_complex for FFmpeg 7, got %q", got)
+	}
+	if got := filterScriptFlagForVersion("ffmpeg version 9.0.2 Copyright (c) 2000-2026"); got != "-/filter_complex" {
+		t.Fatalf("expected -/filter_complex for FFmpeg 9, got %q", got)
+	}
+	if got := filterScriptFlagForVersion("ffmpeg version test"); got != "-filter_complex_script" {
+		t.Fatalf("expected fallback -filter_complex_script for unparsable version, got %q", got)
+	}
 }
 
 func TestParseProgressStream(t *testing.T) {
@@ -192,6 +205,10 @@ func TestRenderQueueWorkDirCleanupAndQueuedCancel(t *testing.T) {
 	tmpDir := t.TempDir()
 	fakeFFmpeg := filepath.Join(tmpDir, "ffmpeg")
 	script := `#!/bin/sh
+if [ "$1" = "-version" ]; then
+  echo "ffmpeg version test"
+  exit 0
+fi
 # Sleep briefly during Stage B (-progress pipe:1) so job2 sits in queue and can be cancelled
 for arg in "$@"; do
   if [ "$arg" = "pipe:1" ]; then
@@ -305,5 +322,188 @@ printf "ok" > "$last"
 		if _, err := os.Stat(wd); !os.IsNotExist(err) {
 			t.Fatalf("expected temporary workDir %s to be cleaned up, stat err=%v", wd, err)
 		}
+	}
+}
+
+func requireTestFFmpeg(t *testing.T) (string, string) {
+	t.Helper()
+	ff, fp := NewDetector("", "").ResolvePaths()
+	if ff == "" || fp == "" {
+		if os.Getenv("DUBDESK_REQUIRE_FFMPEG") == "1" {
+			t.Fatalf("DUBDESK_REQUIRE_FFMPEG=1 but ffmpeg/ffprobe not found (ffmpeg=%q ffprobe=%q)", ff, fp)
+		}
+		t.Skip("ffmpeg/ffprobe not found; skipping synthetic media integration test")
+	}
+	return ff, fp
+}
+
+func TestSyntheticFFmpegPipeline(t *testing.T) {
+	ffmpegPath, ffprobePath := requireTestFFmpeg(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	tmp := t.TempDir()
+	mp4Path := filepath.Join(tmp, "source.mp4")
+	// Generate 2s synthetic 320x180@24fps MP4 (H.264 + AAC); fall back to mpeg4 if libx264 is unavailable.
+	genMP4 := exec.CommandContext(ctx, ffmpegPath,
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc2=duration=2:size=320x180:rate=24",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
+		"-c:a", "aac", "-shortest", mp4Path,
+	)
+	expectedTier := Tier1Remux
+	if out, err := genMP4.CombinedOutput(); err != nil {
+		genMP4Fallback := exec.CommandContext(ctx, ffmpegPath,
+			"-y", "-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "testsrc2=duration=2:size=320x180:rate=24",
+			"-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+			"-c:v", "mpeg4", "-c:a", "aac", "-shortest", mp4Path,
+		)
+		if out2, err2 := genMP4Fallback.CombinedOutput(); err2 != nil {
+			t.Fatalf("failed generating synthetic MP4 (libx264 err=%v: %s; mpeg4 err=%v: %s)", err, string(out), err2, string(out2))
+		}
+		expectedTier = Tier2Transcode
+	}
+
+	// 1. Probe synthetic MP4.
+	probeRes, err := Probe(ctx, ffprobePath, mp4Path)
+	if err != nil {
+		t.Fatalf("Probe failed: %v", err)
+	}
+	if probeRes.DurationMs < 1500 || probeRes.DurationMs > 2500 {
+		t.Fatalf("expected ~2000ms duration, got %d ms", probeRes.DurationMs)
+	}
+	if probeRes.VideoStreamIdx < 0 || len(probeRes.AudioStreams) == 0 {
+		t.Fatalf("expected video and audio streams in probe result: %+v", probeRes)
+	}
+	if probeRes.Tier != expectedTier {
+		t.Fatalf("expected tier %s, got %s (reason=%s)", expectedTier, probeRes.Tier, probeRes.TierReason)
+	}
+
+	// 2. Build synthetic MKV with embedded SRT + TTF font attachment and test extraction.
+	srtSrc := filepath.Join(tmp, "sub.srt")
+	if err := os.WriteFile(srtSrc, []byte("1\n00:00:00,200 --> 00:00:01,500\nSynthetic cue\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ttfSrc := filepath.Join(tmp, "testfont.ttf")
+	if err := os.WriteFile(ttfSrc, []byte("\x00\x01\x00\x00SYNTHETICTTF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mkvPath := filepath.Join(tmp, "source.mkv")
+	genMKV := exec.CommandContext(ctx, ffmpegPath,
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-i", mp4Path, "-i", srtSrc,
+		"-map", "0", "-map", "1", "-c", "copy", "-c:s", "srt",
+		"-attach", ttfSrc, "-metadata:s:t", "mimetype=application/x-truetype-font",
+		"-metadata:s:t", "filename=testfont.ttf",
+		mkvPath,
+	)
+	if out, err := genMKV.CombinedOutput(); err != nil {
+		t.Fatalf("failed generating synthetic MKV: %v\n%s", err, string(out))
+	}
+
+	fontsDir := filepath.Join(tmp, "fonts")
+	fonts, err := ExtractMKVFonts(ctx, ffmpegPath, mkvPath, fontsDir)
+	if err != nil {
+		t.Fatalf("ExtractMKVFonts failed: %v", err)
+	}
+	if len(fonts) == 0 || fonts[0] != "testfont.ttf" {
+		t.Fatalf("expected testfont.ttf extracted from MKV, got %v", fonts)
+	}
+
+	extractedSub := filepath.Join(tmp, "extracted.srt")
+	if err := ExtractSubtitleTrack(ctx, ffmpegPath, mkvPath, -1, extractedSub); err != nil {
+		t.Fatalf("ExtractSubtitleTrack failed: %v", err)
+	}
+	subBytes, err := os.ReadFile(extractedSub)
+	if err != nil || !strings.Contains(string(subBytes), "Synthetic cue") {
+		t.Fatalf("expected extracted subtitle to contain 'Synthetic cue', err=%v content=%q", err, string(subBytes))
+	}
+
+	// 3. HLS fMP4 segmentation via HLSManager + Supervisor.
+	sup := proc.NewSupervisor()
+	defer func() {
+		sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer scancel()
+		_ = sup.Shutdown(sctx)
+	}()
+
+	proxyDir := filepath.Join(tmp, "proxy_hls")
+	hlsMgr := NewHLSManager(sup, ffmpegPath)
+	if err := hlsMgr.StartOrSeek(ctx, HLSRequest{
+		ProjectID:     "synth-proj",
+		SourcePath:    mp4Path,
+		ProxyDir:      proxyDir,
+		AudioTrackIdx: 0,
+		Tier:          expectedTier,
+		HWEncoder:     "libx264",
+	}); err != nil {
+		t.Fatalf("StartOrSeek failed: %v", err)
+	}
+	playlistPath := filepath.Join(proxyDir, "playlist.m3u8")
+	if err := WaitPlaylistReady(ctx, playlistPath, 10*time.Second); err != nil {
+		t.Fatalf("WaitPlaylistReady failed: %v", err)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(filepath.Join(proxyDir, "init.mp4")); err == nil {
+			if segs, _ := filepath.Glob(filepath.Join(proxyDir, "seg_*.m4s")); len(segs) > 0 {
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	_ = hlsMgr.Stop("synth-proj")
+	if _, err := os.Stat(playlistPath); err != nil {
+		t.Fatalf("expected HLS playlist.m3u8 on disk: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(proxyDir, "init.mp4")); err != nil {
+		t.Fatalf("expected HLS init.mp4 on disk: %v", err)
+	}
+
+	// 4. Two-stage RenderQueue (Stage A clip + Stage B sidechain mix onto synthetic MP4).
+	voiceWav := filepath.Join(tmp, "voice.wav")
+	genWav := exec.CommandContext(ctx, ffmpegPath,
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=1",
+		"-ac", "1", "-c:a", "pcm_s16le", voiceWav,
+	)
+	if out, err := genWav.CombinedOutput(); err != nil {
+		t.Fatalf("failed generating synthetic WAV: %v\n%s", err, string(out))
+	}
+
+	rq := NewRenderQueue(sup, ffmpegPath)
+	renderWork := filepath.Join(tmp, "render_work")
+	renderOut := filepath.Join(tmp, "exports", "dubbed.mkv")
+	var lastEv RenderProgressEvent
+	rq.ExecuteJob(
+		ctx,
+		"synth-job",
+		"synth-proj",
+		renderWork,
+		2000,
+		[]RenderClip{{ActorID: "actor-1", FilePath: voiceWav, PositionMs: 200, LengthMs: 900, Volume: 1.0}},
+		map[string]float64{"actor-1": 1.0},
+		mp4Path,
+		"",
+		"",
+		"",
+		"libx264",
+		renderOut,
+		"exports/dubbed.mkv",
+		func(ev RenderProgressEvent) {
+			lastEv = ev
+		},
+	)
+	if lastEv.Status != "completed" {
+		t.Fatalf("expected synthetic render job completed, got status=%q err=%q", lastEv.Status, lastEv.ErrorText)
+	}
+	renderedProbe, err := Probe(ctx, ffprobePath, renderOut)
+	if err != nil {
+		t.Fatalf("Probe on rendered output failed: %v", err)
+	}
+	if renderedProbe.VideoStreamIdx < 0 || len(renderedProbe.AudioStreams) == 0 {
+		t.Fatalf("expected valid video and audio streams in rendered output: %+v", renderedProbe)
 	}
 }

@@ -374,11 +374,12 @@ func convertDASHToHLS(body []byte, baseURL *url.URL, track string) ([]byte, erro
 			has480 = true
 		}
 	}
-	if has720 {
+	switch {
+	case has720:
 		minH = 720
-	} else if has480 {
+	case has480:
 		minH = 480
-	} else {
+	default:
 		// Reject purely <480p manifests when dimensions are explicit.
 		allExplicitSub480 := true
 		for _, vr := range videoReps {

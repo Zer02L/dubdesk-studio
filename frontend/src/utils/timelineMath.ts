@@ -10,14 +10,6 @@ export function formatTimecodeSec(sec: number): string {
   return `${hh}${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
 }
 
-export function formatDurationMs(ms: number): string {
-  const sec = Math.max(0, ms) / 1000;
-  if (sec < 60) return `${sec.toFixed(1)} с`;
-  const m = Math.floor(sec / 60);
-  const rem = Math.round(sec % 60);
-  return `${m}м ${String(rem).padStart(2, '0')}с`;
-}
-
 /**
  * Binary-search + linear scan window filter returning only cues intersecting [viewStartMs, viewEndMs]
  * so Canvas 2D renders smoothly at 60–120 FPS even with 3,000+ cues.
@@ -54,7 +46,7 @@ export function filterVisibleCues(sortedCues: CueDTO[], viewStartMs: number, vie
  * Builds monotonically non-decreasing prefix max of end_ms for O(log N) overlapping interval queries.
  */
 export function buildPrefixMaxEnd(sortedCues: CueDTO[]): number[] {
-  const prefix = new Array<number>(sortedCues.length);
+  const prefix = Array.from<number>({ length: sortedCues.length });
   let maxEnd = -Infinity;
   for (let i = 0; i < sortedCues.length; i += 1) {
     if (sortedCues[i].end_ms > maxEnd) {
@@ -69,16 +61,11 @@ export function buildPrefixMaxEnd(sortedCues: CueDTO[]): number[] {
  * Returns the first cue in start_ms-sorted cues active at timeMs (start_ms <= timeMs <= end_ms)
  * in O(log N) average time, handling arbitrarily long earlier overlapping cues via prefixMaxEnd.
  */
-export function findActiveCue(
-  sortedCues: CueDTO[],
-  timeMs: number,
-  prefixMaxEnd?: number[]
-): CueDTO | null {
+export function findActiveCue(sortedCues: CueDTO[], timeMs: number, prefixMaxEnd?: number[]): CueDTO | null {
   const n = sortedCues.length;
   if (n === 0) return null;
 
-  const maxEnds =
-    prefixMaxEnd && prefixMaxEnd.length === n ? prefixMaxEnd : buildPrefixMaxEnd(sortedCues);
+  const maxEnds = prefixMaxEnd && prefixMaxEnd.length === n ? prefixMaxEnd : buildPrefixMaxEnd(sortedCues);
 
   if (maxEnds[n - 1] < timeMs) return null;
 

@@ -118,6 +118,8 @@ func (s *Server) handleUploadCueTake(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "project not found", http.StatusNotFound)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 128<<20)
+	// #nosec G120 -- request body size bounded by http.MaxBytesReader above
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

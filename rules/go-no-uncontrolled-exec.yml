@@ -1,0 +1,11 @@
+id: go-no-uncontrolled-exec
+language: go
+severity: error
+message: "Use proc.Supervisor for managed child processes or exec.CommandContext with a caller context/timeout instead of exec.Command."
+files:
+  - "backend/**/*.go"
+ignores:
+  - "backend/internal/proc/proc.go"
+  - "**/*_test.go"
+rule:
+  pattern: exec.Command($$$)

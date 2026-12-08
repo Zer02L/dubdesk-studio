@@ -461,3 +461,32 @@ func TestHandleProxyMediaDASHToHLS(t *testing.T) {
 		t.Fatalf("expected 502 for disallowed DASH BaseURL, got %d", badRes.StatusCode)
 	}
 }
+
+func FuzzRewriteHLSAndDASH(f *testing.F) {
+	hlsBase, _ := url.Parse("https://archive.org/hls/master.m3u8")
+	dashBase, _ := url.Parse("https://aksor.tv/video/manifest.mpd")
+
+	f.Add([]byte("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720\nseg_720.m3u8\n"))
+	f.Add([]byte("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nseg0.m4s\n"))
+	f.Add([]byte("#EXTM3U\n#EXTINF:4.0,\nhttp://127.0.0.1/evil.ts\n"))
+	f.Add([]byte(`<?xml version="1.0"?><MPD mediaPresentationDuration="PT10S"><Period><AdaptationSet contentType="video"><Representation id="v1" bandwidth="1200000" width="1280" height="720"><SegmentTemplate timescale="1000" duration="4000" startNumber="1" initialization="init-$RepresentationID$.m4s" media="chunk-$Number$.m4s"/></Representation></AdaptationSet></Period></MPD>`))
+	f.Add([]byte("<MPD><Period/></MPD>"))
+	f.Add([]byte{})
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if out, err := rewriteHLSPlaylist(data, hlsBase); err == nil {
+			for line := range strings.SplitSeq(string(out), "\n") {
+				trimmed := strings.TrimSpace(line)
+				if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+					continue
+				}
+				if !strings.HasPrefix(trimmed, "/api/proxy/media?mode=stream&url=") {
+					t.Fatalf("rewritten HLS line bypassed proxy prefix: %q", trimmed)
+				}
+			}
+		}
+		_, _ = convertDASHToHLS(data, dashBase, "")
+		_, _ = convertDASHToHLS(data, dashBase, "video")
+		_, _ = convertDASHToHLS(data, dashBase, "audio")
+	})
+}

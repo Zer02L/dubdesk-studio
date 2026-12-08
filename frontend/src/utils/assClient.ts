@@ -1,15 +1,15 @@
 import type { ActorDTO, CharacterDTO, CueDTO, SubtitleStyle } from '../api/client';
-import {
-  normalizeSubtitleBgMode,
-  normalizeSubtitleBottomOffset,
-  normalizeSubtitleFontFamily,
-} from './studioConstants';
+import { normalizeSubtitleBgMode, normalizeSubtitleBottomOffset, normalizeSubtitleFontFamily } from './studioConstants';
 
 function hexToAssColor(hex: string, opacity = 1): string {
   const clean = (hex || '').replace('#', '').trim();
-  const full = clean.length === 3
-    ? clean.split('').map((c) => c + c).join('')
-    : clean.padEnd(6, 'F').slice(0, 6);
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, 'F').slice(0, 6);
   const r = full.slice(0, 2) || 'FF';
   const g = full.slice(2, 4) || 'FF';
   const b = full.slice(4, 6) || 'FF';
@@ -22,9 +22,13 @@ function hexToAssColor(hex: string, opacity = 1): string {
 
 function hexToAssTagBGR(hex: string): string {
   const clean = (hex || '').replace('#', '').trim();
-  const full = clean.length === 3
-    ? clean.split('').map((c) => c + c).join('')
-    : clean.padEnd(6, 'F').slice(0, 6);
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, 'F').slice(0, 6);
   const r = full.slice(0, 2) || 'FF';
   const g = full.slice(2, 4) || 'FF';
   const b = full.slice(4, 6) || 'FF';

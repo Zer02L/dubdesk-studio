@@ -46,11 +46,7 @@ const navItems: Array<{ id: StudioTab; label: string; icon: typeof Film }> = [
       :class="activeTab === item.id ? 'text-amber' : 'text-ink-muted hover:text-ink'"
       @click="emit('update:activeTab', item.id)"
     >
-      <span
-        v-if="activeTab === item.id"
-        aria-hidden="true"
-        class="absolute top-0 inset-x-3 h-0.5 rounded-b bg-amber"
-      />
+      <span v-if="activeTab === item.id" aria-hidden="true" class="absolute top-0 inset-x-3 h-0.5 rounded-b bg-amber" />
       <div class="relative flex items-center justify-center">
         <component :is="item.icon" class="h-4 w-4" />
         <span

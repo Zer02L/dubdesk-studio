@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { apiClient, type CatalogItem, type OnlineVideoSource, type ProjectSnapshotDTO, type SubtitleStyle } from '../api/client';
+import {
+  apiClient,
+  type CatalogItem,
+  type OnlineVideoSource,
+  type ProjectSnapshotDTO,
+  type SubtitleStyle,
+} from '../api/client';
 import { useCatalogStore } from '../stores/catalog';
 import { useProjectStore } from '../stores/project';
 import { useRoomStore } from '../stores/room';
@@ -266,7 +272,10 @@ describe('Catalog -> Studio player immediate transfer', () => {
     let resolveADetails!: (val: unknown) => void;
     let resolveAVideos!: (val: unknown) => void;
 
-    vi.spyOn(apiClient, 'GET').mockImplementation(((url: string, opts?: { params?: { query?: Record<string, unknown> } }) => {
+    vi.spyOn(apiClient, 'GET').mockImplementation(((
+      url: string,
+      opts?: { params?: { query?: Record<string, unknown> } }
+    ) => {
       const q = opts?.params?.query || {};
       if (url === '/api/catalog/details') {
         if (q.id === '1') {
@@ -686,8 +695,30 @@ describe('Catalog -> Studio player immediate transfer', () => {
         return {
           data: {
             characters: [
-              { id: 'ch1', project_id: 'proj-test', name: 'Фрирен', role: 'Main', gender: 'female', color_hex: '#3B82F6', muted: false, solo: false, note: '', aliases: ['Frieren'] },
-              { id: 'ch2', project_id: 'proj-test', name: 'Химмель', role: 'Supporting', gender: 'male', color_hex: '#14B8A6', muted: false, solo: false, note: '', aliases: ['Himmel'] },
+              {
+                id: 'ch1',
+                project_id: 'proj-test',
+                name: 'Фрирен',
+                role: 'Main',
+                gender: 'female',
+                color_hex: '#3B82F6',
+                muted: false,
+                solo: false,
+                note: '',
+                aliases: ['Frieren'],
+              },
+              {
+                id: 'ch2',
+                project_id: 'proj-test',
+                name: 'Химмель',
+                role: 'Supporting',
+                gender: 'male',
+                color_hex: '#14B8A6',
+                muted: false,
+                solo: false,
+                note: '',
+                aliases: ['Himmel'],
+              },
             ],
           },
         };
@@ -748,9 +779,7 @@ describe('Episode-scoped character import', () => {
         episode_title: 'Episode 5',
         poster_url: '',
       },
-      cues: [
-        { text: 'Текст серии без имён', secondary_text: '' },
-      ] as never,
+      cues: [{ text: 'Текст серии без имён', secondary_text: '' }] as never,
     });
     projectStore.applySnapshot(snap);
 
@@ -790,17 +819,13 @@ describe('Episode-scoped character import', () => {
         episode_title: 'Episode 1',
         poster_url: '',
       },
-      cues: [
-        { text: 'Просто реплика без имён', secondary_text: '' },
-      ] as never,
+      cues: [{ text: 'Просто реплика без имён', secondary_text: '' }] as never,
     });
     projectStore.applySnapshot(snap);
 
     vi.spyOn(apiClient, 'GET').mockResolvedValue({
       data: {
-        characters: [
-          { id: 'c1', name: 'Фрирен', role: 'Main', gender: 'female', aliases: [], source: 'Shikimori' },
-        ],
+        characters: [{ id: 'c1', name: 'Фрирен', role: 'Main', gender: 'female', aliases: [], source: 'Shikimori' }],
         source: 'shikimori',
       },
     } as never);
@@ -828,14 +853,37 @@ describe('Episode-scoped character import', () => {
   });
 });
 
-
 describe('Episode-scoped casting', () => {
   it('excludes whole-title characters with no cues in the current episode', async () => {
     const { charactersInCurrentEpisode } = await import('../stores/project');
     const snap = makeSnapshot({
       characters: [
-        { id: 'in', project_id: 'proj-test', name: 'В серии', role: 'Main', gender: 'neutral', color_hex: '#fff', muted: false, solo: false, note: '', aliases: [], avatar_url: '' },
-        { id: 'out', project_id: 'proj-test', name: 'Вне серии', role: 'Supporting', gender: 'neutral', color_hex: '#000', muted: false, solo: false, note: '', aliases: [], avatar_url: '' },
+        {
+          id: 'in',
+          project_id: 'proj-test',
+          name: 'В серии',
+          role: 'Main',
+          gender: 'neutral',
+          color_hex: '#fff',
+          muted: false,
+          solo: false,
+          note: '',
+          aliases: [],
+          avatar_url: '',
+        },
+        {
+          id: 'out',
+          project_id: 'proj-test',
+          name: 'Вне серии',
+          role: 'Supporting',
+          gender: 'neutral',
+          color_hex: '#000',
+          muted: false,
+          solo: false,
+          note: '',
+          aliases: [],
+          avatar_url: '',
+        },
       ],
       cues: [{ id: 'cue-1', character_id: 'in', text: 'Реплика', secondary_text: '' }] as never,
     });
@@ -847,9 +895,33 @@ describe('Episode-scoped casting', () => {
     const { formatCharacterRole } = await import('../utils/studioConstants');
 
     const pool = [
-      { id: '1', name: 'Qual', role: 'Supporting', gender: 'male', aliases: [], avatar: 'https://img/qual.jpg', source: 'AniList' },
-      { id: '2', name: 'Himmel', role: 'Main', gender: 'male', aliases: [], avatar: 'https://img/himmel.jpg', source: 'AniList' },
-      { id: '3', name: 'Stark', role: 'Main', gender: 'male', aliases: [], avatar: 'https://img/stark.jpg', source: 'AniList' },
+      {
+        id: '1',
+        name: 'Qual',
+        role: 'Supporting',
+        gender: 'male',
+        aliases: [],
+        avatar: 'https://img/qual.jpg',
+        source: 'AniList',
+      },
+      {
+        id: '2',
+        name: 'Himmel',
+        role: 'Main',
+        gender: 'male',
+        aliases: [],
+        avatar: 'https://img/himmel.jpg',
+        source: 'AniList',
+      },
+      {
+        id: '3',
+        name: 'Stark',
+        role: 'Main',
+        gender: 'male',
+        aliases: [],
+        avatar: 'https://img/stark.jpg',
+        source: 'AniList',
+      },
     ];
 
     expect(findIllustratedAvatarMatch({ name: 'Кваль' }, pool)?.id).toBe('1');
@@ -864,7 +936,6 @@ describe('Episode-scoped casting', () => {
 
 describe('Player episode switching helpers', () => {
   it('computes adjacent episodes across seasons and respects boundaries', async () => {
-    const { useCatalogStore } = await import('../stores/catalog');
     const projectStore = useProjectStore();
     const catalogStore = useCatalogStore();
 
@@ -941,7 +1012,6 @@ describe('Player episode switching helpers', () => {
   });
 
   it('falls back to snapshot metadata when catalog details are absent and hides for movies', async () => {
-    const { useCatalogStore } = await import('../stores/catalog');
     const projectStore = useProjectStore();
     const catalogStore = useCatalogStore();
 

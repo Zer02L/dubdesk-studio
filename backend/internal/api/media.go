@@ -172,7 +172,7 @@ func (s *Server) registerMediaRoutes() {
 			}
 		}
 
-		if err := s.deps.HLS.StartOrSeek(context.Background(), media.HLSRequest{
+		if err := s.deps.HLS.StartOrSeek(context.WithoutCancel(ctx), media.HLSRequest{
 			ProjectID:      proj.ID,
 			SourcePath:     srcFull,
 			ProxyDir:       proxyDir,
@@ -203,7 +203,9 @@ func (s *Server) registerMediaRoutes() {
 		Path:        "/api/projects/{id}/fonts",
 		Summary:     "List extracted MKV fonts available for JASSUB",
 		Tags:        []string{"Media"},
-	}, func(ctx context.Context, in *struct{ ID string `path:"id"` }) (*FontsOut, error) {
+	}, func(ctx context.Context, in *struct {
+		ID string `path:"id"`
+	}) (*FontsOut, error) {
 		proj, err := s.deps.DB.ReadQ.GetProject(ctx, in.ID)
 		if err != nil {
 			return nil, humaNotFound("project not found")

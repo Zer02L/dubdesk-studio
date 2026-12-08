@@ -3,12 +3,7 @@ import { ref } from 'vue';
 import { apiClient, uploadChunkBinary } from '../api/client';
 import { ChunkUploadQueue, PersistentChunkStorage } from '../audio/chunkBuffer';
 import { DoubleEnderRecorder, type RecorderDiagnostics } from '../audio/recorder';
-import {
-  RoomClient,
-  type AnchorState,
-  type CountdownMessage,
-  type RoomParticipant,
-} from '../sync/roomClient';
+import { RoomClient, type AnchorState, type CountdownMessage, type RoomParticipant } from '../sync/roomClient';
 import { useProjectStore } from './project';
 import { useTransportStore } from './transport';
 
@@ -54,13 +49,9 @@ export const useRoomStore = defineStore('room', () => {
   let onPrepareVideoHook: ((targetSec: number) => Promise<boolean>) | null = null;
   let countdownTimer: ReturnType<typeof setInterval> | null = null;
 
-  const chunkQueue = new ChunkUploadQueue(
-    new PersistentChunkStorage(),
-    uploadChunkBinary,
-    (count) => {
-      chunkBacklogCount.value = count;
-    }
-  );
+  const chunkQueue = new ChunkUploadQueue(new PersistentChunkStorage(), uploadChunkBinary, (count) => {
+    chunkBacklogCount.value = count;
+  });
 
   let recorder: DoubleEnderRecorder | null = null;
   const client = new RoomClient({
@@ -115,7 +106,10 @@ export const useRoomStore = defineStore('room', () => {
       if (onPrepareVideoHook) {
         ready = await onPrepareVideoHook(prep.targetMediaSec);
       }
-      if (selectedActorId.value && (!prep.armedActorIds?.length || prep.armedActorIds.includes(selectedActorId.value))) {
+      if (
+        selectedActorId.value &&
+        (!prep.armedActorIds?.length || prep.armedActorIds.includes(selectedActorId.value))
+      ) {
         try {
           await ensureRecorderReady();
         } catch {

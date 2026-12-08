@@ -37,9 +37,7 @@ const charToActor = computed(
   () => new Map((projectStore.snapshot?.characters || []).map((c) => [c.id, c.actor_id || '']))
 );
 
-const actorNameById = computed(
-  () => new Map((projectStore.snapshot?.actors || []).map((a) => [a.id, a.name]))
-);
+const actorNameById = computed(() => new Map((projectStore.snapshot?.actors || []).map((a) => [a.id, a.name])));
 
 const lanes = computed<TimelineLane[]>(() => {
   const snap = projectStore.snapshot;
@@ -250,11 +248,7 @@ onMounted(() => {
       @fit-to-project="fitToProject"
     />
 
-    <div
-      ref="containerRef"
-      class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
-      @scroll="invalidateCanvasRect"
-    >
+    <div ref="containerRef" class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden" @scroll="invalidateCanvasRect">
       <div v-if="projectStore.loading && !projectStore.snapshot" class="p-4 text-xs text-ink-muted">
         Загрузка дорожек таймлайна...
       </div>

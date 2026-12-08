@@ -1,15 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
-import {
-  AudioLines,
-  Clock,
-  Download,
-  Loader2,
-  Play,
-  Search,
-  Square,
-  Upload,
-} from '@lucide/vue';
+import { AudioLines, Clock, Download, Loader2, Play, Search, Square, Upload } from '@lucide/vue';
 import {
   apiClient,
   normalizeAudioTracksResponse,
@@ -49,9 +40,7 @@ watch(
   (isOpen) => {
     if (isOpen) {
       queryTitle.value =
-        projectStore.snapshot?.project.title_en ||
-        projectStore.snapshot?.project.title_ru ||
-        'Cowboy Bebop';
+        projectStore.snapshot?.project.title_en || projectStore.snapshot?.project.title_ru || 'Cowboy Bebop';
       if (tracks.value.length === 0) {
         void searchOnlineAudio();
       }
@@ -229,7 +218,10 @@ onBeforeUnmount(stopPreview);
         <Loader2 class="h-4 w-4 animate-spin text-amber" />
         <span>Поиск аудиопотоков на Archive.org и видеоисточниках...</span>
       </div>
-      <div v-else-if="tracks.length === 0" class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted">
+      <div
+        v-else-if="tracks.length === 0"
+        class="rounded-lg border border-dashed border-hairline p-8 text-center text-ink-muted"
+      >
         Аудиодорожки не найдены. Попробуйте другое название или загрузите локальный файл.
       </div>
       <div v-else class="space-y-2">
@@ -240,7 +232,9 @@ onBeforeUnmount(stopPreview);
         >
           <div class="min-w-0 flex-1 space-y-0.5">
             <div class="flex flex-wrap items-center gap-1.5">
-              <span class="rounded bg-teal/15 px-1.5 py-0.2 font-mono-tabular text-[10px] font-bold uppercase text-teal">
+              <span
+                class="rounded bg-teal/15 px-1.5 py-0.2 font-mono-tabular text-[10px] font-bold uppercase text-teal"
+              >
                 {{ tr.language }}
               </span>
               <span class="rounded bg-canvas px-1.5 py-0.2 text-[10px] text-ink-muted">{{ tr.format }}</span>

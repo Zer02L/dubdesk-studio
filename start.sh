@@ -39,7 +39,7 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -h|--help)
+    -h | --help)
       usage
       exit 0
       ;;
@@ -59,7 +59,7 @@ while [[ $# -gt 0 ]]; do
       USE_AIR=0
       shift
       ;;
-    --https|--self-signed-https)
+    --https | --self-signed-https)
       PASSTHROUGH_ARGS+=("--self-signed-https")
       DEV_ARGS+=("--self-signed-https")
       shift
@@ -168,7 +168,7 @@ build_all() {
   rm -rf "$BACKEND_DIR/cmd/dubdesk/dist"
   mkdir -p "$BACKEND_DIR/cmd/dubdesk/dist"
   touch "$BACKEND_DIR/cmd/dubdesk/dist/.keep"
-  cp -r "$FRONTEND_DIR/dist/." "$BACKEND_DIR/cmd/dubdesk/dist/"
+  cp -R "$FRONTEND_DIR/dist/." "$BACKEND_DIR/cmd/dubdesk/dist/"
 
   echo "==> Сборка Go-бинаря..."
   mkdir -p "$DIST_DIR"
@@ -183,8 +183,8 @@ resolve_host_binary() {
   os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
   arch_name="$(uname -m)"
   case "$arch_name" in
-    x86_64|amd64) arch_name="amd64" ;;
-    aarch64|arm64) arch_name="arm64" ;;
+    x86_64 | amd64) arch_name="amd64" ;;
+    aarch64 | arm64) arch_name="arm64" ;;
   esac
   if [[ "$os_name" == "linux" || "$os_name" == "darwin" ]]; then
     arch_bin="$DIST_DIR/dubdesk-${os_name}-${arch_name}"
@@ -223,6 +223,8 @@ if [[ "$MODE" == "dev" ]]; then
 
   VITE_PID=""
   GO_PID=""
+  # Invoked indirectly via cleanup_dev trap.
+  # shellcheck disable=SC2329
   kill_tree() {
     local pid="$1"
     local children=""
@@ -237,6 +239,8 @@ if [[ "$MODE" == "dev" ]]; then
     kill "$pid" >/dev/null 2>&1 || true
   }
 
+  # Invoked indirectly via EXIT/INT/TERM trap.
+  # shellcheck disable=SC2329
   cleanup_dev() {
     trap - EXIT INT TERM
     if [[ -n "$GO_PID" ]] && kill -0 "$GO_PID" >/dev/null 2>&1; then

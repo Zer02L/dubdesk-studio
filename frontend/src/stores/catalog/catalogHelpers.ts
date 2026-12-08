@@ -1,9 +1,4 @@
-import type {
-  CatalogDetails,
-  CatalogItem,
-  OnlineVideoSource,
-  ProjectSnapshotDTO,
-} from '../../api/client';
+import type { CatalogDetails, CatalogItem, OnlineVideoSource, ProjectSnapshotDTO } from '../../api/client';
 
 export interface OpenInStudioOptions {
   season?: number;
@@ -33,10 +28,7 @@ export interface SortedCatalogEpisode {
   title: string;
 }
 
-export function isDetailsMatchingSnapshot(
-  det: CatalogDetails | null,
-  snap: ProjectSnapshotDTO | null
-): boolean {
+export function isDetailsMatchingSnapshot(det: CatalogDetails | null, snap: ProjectSnapshotDTO | null): boolean {
   if (!det || !snap) return false;
   const ep = snap.episode;
   const item = det.item;
@@ -147,14 +139,10 @@ export function computeAdjacentEpisode(
       return list[idx + delta] || null;
     }
     if (delta === 1) {
-      const nextInList = list.find(
-        (e) => e.season > curSeason || (e.season === curSeason && e.number > curEp)
-      );
+      const nextInList = list.find((e) => e.season > curSeason || (e.season === curSeason && e.number > curEp));
       return nextInList || { season: curSeason, number: curEp + 1, title: `Серия ${curEp + 1}` };
     }
-    const prevCandidates = list.filter(
-      (e) => e.season < curSeason || (e.season === curSeason && e.number < curEp)
-    );
+    const prevCandidates = list.filter((e) => e.season < curSeason || (e.season === curSeason && e.number < curEp));
     if (prevCandidates.length > 0) {
       return prevCandidates[prevCandidates.length - 1];
     }

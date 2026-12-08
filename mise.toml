@@ -5,17 +5,35 @@ pnpm = "12.23.0"
 sqlc = "latest"
 golangci-lint = "2.15.0"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.9.0"
+"go:golang.org/x/perf/cmd/benchstat" = "latest"
 air = "1.67.5"
+"github:fe3dback/go-arch-lint" = "1.19.1"
+"github:ast-grep/ast-grep" = "0.51.1"
+"github:rhysd/actionlint" = "1.7.12"
+"github:betterleaks/betterleaks" = "1.10.0"
+"github:lycheeverse/lychee" = "lychee-v0.24.2"
+"github:rvben/rumdl" = "0.3.2"
+"github:evilmartians/lefthook" = "2.2.2"
+"github:crate-ci/typos" = "1.52.0"
+"aqua:jqlang/jq" = "1.8.2"
+shellcheck = "latest"
+shfmt = "latest"
+oxlint = "latest"
+oxfmt = "latest"
+ruff = "latest"
+ty = "latest"
+uv = "latest"
 
 [env]
 CGO_ENABLED = "0"
 DUBDESK_DATA_DIR = "{{config_root}}/.dubdesk-data"
 
 [tasks.setup]
-description = "Install mise tools and frontend pnpm dependencies"
+description = "Install mise tools, frontend pnpm dependencies, and git hooks"
 run = """
 mise install
 cd frontend && pnpm install
+cd .. && git config --local core.hooksPath .git/hooks && lefthook install --force
 """
 
 [tasks.sqlc]
@@ -27,6 +45,19 @@ description = "Dump OpenAPI 3.1 schema from Go backend and generate TS types"
 run = """
 cd backend && CGO_ENABLED=0 go run ./cmd/dubdesk --dump-openapi ../frontend/openapi.json
 cd ../frontend && pnpm exec openapi-typescript openapi.json -o src/api/schema.d.ts
+"""
+
+[tasks."check:codegen"]
+description = "Verify sqlc and OpenAPI generated artifacts have no drift"
+run = """
+set -euo pipefail
+(cd backend && sqlc diff)
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+(cd backend && CGO_ENABLED=0 go run ./cmd/dubdesk --dump-openapi "$tmp_dir/openapi.json")
+diff -u frontend/openapi.json "$tmp_dir/openapi.json"
+(cd frontend && pnpm exec openapi-typescript "$tmp_dir/openapi.json" -o "$tmp_dir/schema.d.ts")
+diff -u frontend/src/api/schema.d.ts "$tmp_dir/schema.d.ts"
 """
 
 [tasks.start]
@@ -71,11 +102,36 @@ run = "cd backend && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/d
 description = "Run Go backend tests with CGO_ENABLED=0"
 run = "cd backend && CGO_ENABLED=0 go test -count=1 ./..."
 
+[tasks."test:race"]
+description = "Run Go backend tests with the race detector (CGO_ENABLED=1 for -race only)"
+run = "cd backend && CGO_ENABLED=1 go test -race -count=1 ./..."
+
 [tasks."test:frontend"]
 description = "Run Vue typecheck and Vitest unit tests via pnpm"
 run = """
 cd frontend && pnpm run typecheck && pnpm run test
 """
+
+[tasks."test:frontend:coverage"]
+description = "Run Vitest unit tests with V8 coverage report"
+run = "cd frontend && pnpm run test:coverage"
+
+[tasks."knip:frontend"]
+description = "Check frontend for unused files, exports, and dependencies"
+run = "cd frontend && pnpm run knip"
+
+[tasks."audit:frontend"]
+description = "Run pnpm production dependency security audit"
+run = "cd frontend && pnpm audit --prod --audit-level=high"
+
+[tasks."check:bundle"]
+description = "Build frontend and verify bundle size budget and lazy chunks"
+run = "cd frontend && pnpm run build && pnpm run check:bundle"
+
+[tasks."test:e2e"]
+description = "Build static dubdesk binary and run Playwright browser E2E suite"
+depends = ["build"]
+run = "cd frontend && pnpm run test:e2e"
 
 [tasks."lint:cgo"]
 description = "Ensure zero CGo files exist in backend dependency graph"
@@ -93,13 +149,97 @@ fi
 description = "Run golangci-lint on backend"
 run = "cd backend && CGO_ENABLED=0 golangci-lint run ./..."
 
+[tasks."lint:arch"]
+description = "Enforce Go package layering boundaries with go-arch-lint"
+run = "cd backend && go-arch-lint check"
+
+[tasks."lint:ast"]
+description = "Run structural ast-grep contract rules across Go, Vue, and TypeScript"
+run = "ast-grep scan --error"
+
+[tasks."lint:docs"]
+description = "Validate local markdown links and formatting in DOX and docs"
+run = """
+set -euo pipefail
+lychee --config .lychee.toml AGENTS.md README.md backend frontend/AGENTS.md frontend/src ai-worker docs
+rumdl check --config .rumdl.toml AGENTS.md README.md backend frontend/AGENTS.md frontend/src ai-worker docs
+"""
+
+[tasks."lint:frontend"]
+description = "Lint frontend sources with oxlint"
+run = "cd frontend && pnpm run lint"
+
+[tasks."fmt:frontend"]
+description = "Verify frontend formatting with oxfmt"
+run = "cd frontend && pnpm run fmt:check"
+
 [tasks.vuln]
 description = "Run govulncheck security audit on Go backend"
 run = "cd backend && CGO_ENABLED=0 govulncheck ./..."
 
+[tasks."lint:shell"]
+description = "Lint and check formatting of start.sh"
+run = "shellcheck start.sh && shfmt -d -i 2 -ci start.sh"
+
+[tasks."lint:ci"]
+description = "Validate GitHub Actions workflows with actionlint"
+run = "actionlint"
+
+[tasks."lint:secrets"]
+description = "Scan repository for leaked secrets with betterleaks"
+run = "betterleaks dir . --no-banner -c .betterleaks.toml"
+
+[tasks."lint:typos"]
+description = "Check repository spelling with typos"
+run = "typos"
+
+[tasks."check:ai"]
+description = "Lint, format-check, typecheck, and test Python ai-worker without GPU/PyTorch"
+run = """
+set -euo pipefail
+cd ai-worker
+uv sync --group dev --quiet
+ruff check .
+ruff format --check .
+ty check --python .venv .
+uv run --group dev pytest -q
+"""
+
+[tasks.fuzz]
+description = "Run Go fuzz targets briefly for parser, proxy rewriter, and path/slug invariants"
+run = """
+set -euo pipefail
+cd backend
+CGO_ENABLED=0 go test -run='^$' -fuzz='^FuzzParseSubtitles$' -fuzztime=10s ./internal/subtitles
+CGO_ENABLED=0 go test -run='^$' -fuzz='^FuzzRewriteHLSAndDASH$' -fuzztime=10s ./internal/api
+CGO_ENABLED=0 go test -run='^$' -fuzz='^FuzzValidateRelPathAndSlug$' -fuzztime=10s ./internal/store
+"""
+
+[tasks."bench:audio"]
+description = "Run Go audio streaming peaks/finalization benchmarks"
+run = "cd backend && CGO_ENABLED=0 go test -run=^$ -bench=. -benchmem -count=3 ./internal/audio"
+
+[tasks."check:fast"]
+description = "Run fast local quality gates (<15s)"
+depends = [
+  "lint:cgo",
+  "lint:backend",
+  "lint:arch",
+  "lint:ast",
+  "lint:frontend",
+  "fmt:frontend",
+  "test:backend",
+  "test:frontend",
+  "check:codegen",
+  "lint:shell",
+  "lint:ci",
+  "lint:docs",
+  "check:ai",
+]
+
 [tasks.check]
-description = "Run CGo purity check, backend lint, backend tests, frontend tests, and govulncheck"
-depends = ["lint:cgo", "lint:backend", "test:backend", "test:frontend", "vuln"]
+description = "Run full pre-merge verification gate (check:fast + race, vuln, audit, secrets, bundle)"
+depends = ["check:fast", "test:race", "vuln", "audit:frontend", "lint:secrets", "check:bundle"]
 
 [tasks.release]
 description = "Cross-compile Linux, Windows, and macOS release binaries with embedded UI"

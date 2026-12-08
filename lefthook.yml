@@ -1,0 +1,52 @@
+pre-commit:
+  parallel: true
+  commands:
+    frontend-lint:
+      glob: "frontend/**/*.{ts,vue,js}"
+      exclude: "frontend/src/api/schema.d.ts"
+      run: |
+        PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:$PATH"
+        mise exec -- oxlint -c frontend/.oxlintrc.json {staged_files}
+    frontend-fmt:
+      glob: "frontend/**/*.{ts,vue,js,css}"
+      exclude: "(^|/)frontend/(src/api/schema\\.d\\.ts|openapi\\.json)$"
+      run: |
+        PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:$PATH"
+        mise exec -- oxfmt --check -c frontend/.oxfmtrc.json {staged_files}
+    backend-gofmt:
+      glob: "backend/**/*.go"
+      exclude: "backend/internal/store/sqlc/*"
+      run: |
+        PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:$PATH"
+        unformatted="$(mise exec -- gofmt -l {staged_files})"
+        if [ -n "$unformatted" ]; then
+          echo "Run gofmt on:"
+          echo "$unformatted"
+          exit 1
+        fi
+    ai-ruff:
+      glob: "ai-worker/**/*.py"
+      run: |
+        PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:$PATH"
+        mise exec -- ruff check {staged_files} && mise exec -- ruff format --check {staged_files}
+    shell-lint:
+      glob: "start.sh"
+      run: |
+        PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:$PATH"
+        mise exec -- shellcheck {staged_files} && mise exec -- shfmt -d -i 2 -ci {staged_files}
+    secrets:
+      run: |
+        PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:$PATH"
+        mise exec -- betterleaks protect --staged --no-banner -c .betterleaks.toml
+    docs-links:
+      glob: "**/*.md"
+      run: |
+        PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:$PATH"
+        mise exec -- lychee --config .lychee.toml {staged_files}
+
+pre-push:
+  commands:
+    check-fast:
+      run: |
+        PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:$PATH"
+        mise run check:fast

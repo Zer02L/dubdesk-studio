@@ -94,9 +94,7 @@ export function useEpisodeDetails(opts: {
   const filteredVideos = computed(() => {
     const withoutRuDub = videos.value.filter((src) => !src.has_russian_dub);
     if (!onlyNoSubtitles.value) return withoutRuDub;
-    return withoutRuDub.filter(
-      (src) => src.is_original_audio && (!src.subtitle_mode || src.subtitle_mode === 'none')
-    );
+    return withoutRuDub.filter((src) => src.is_original_audio && (!src.subtitle_mode || src.subtitle_mode === 'none'));
   });
 
   const selectionTag: ComputedRef<string> = computed(() =>
@@ -229,11 +227,7 @@ export function useEpisodeDetails(opts: {
     }
   }
 
-  function openStudio(
-    target: 'casting' | 'player',
-    epNum?: number,
-    extraOpts?: Partial<OpenInStudioOptions>
-  ): void {
+  function openStudio(target: 'casting' | 'player', epNum?: number, extraOpts?: Partial<OpenInStudioOptions>): void {
     if (epNum !== undefined) {
       selectedEpisode.value = epNum;
     }
@@ -334,7 +328,9 @@ export function useEpisodeDetails(opts: {
       }
       const existing = getDetails()?.characters || [];
       const seen = new Set(
-        existing.flatMap((c) => [normalizeCharacterKey(c.name), ...(c.aliases || []).map(normalizeCharacterKey)]).filter(Boolean)
+        existing
+          .flatMap((c) => [normalizeCharacterKey(c.name), ...(c.aliases || []).map(normalizeCharacterKey)])
+          .filter(Boolean)
       );
       const merged = [...existing];
       let added = 0;

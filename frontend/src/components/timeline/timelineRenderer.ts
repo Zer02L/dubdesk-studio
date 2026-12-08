@@ -235,8 +235,7 @@ function drawAudioWaveforms(
     const bucketsPerSec = peakFile.sampleRate / Math.max(1, lvl.samplesPerBucket);
     const bucketsPerPx = Math.max(1, Math.round(bucketsPerSec / pxPerSec));
     for (let px = 0; px < barSpan; px++) {
-      const audioSec =
-        (xStart + px - labelW) / pxPerSec + viewStartSec - trStartSec + tr.offset_ms / 1000;
+      const audioSec = (xStart + px - labelW) / pxPerSec + viewStartSec - trStartSec + tr.offset_ms / 1000;
       const bucket = Math.floor(audioSec * bucketsPerSec);
       if (bucket < 0 || bucket >= minArr.length) continue;
       let maxAbs = 0;
@@ -251,12 +250,7 @@ function drawAudioWaveforms(
   }
 }
 
-function drawTrackHeaders(
-  ctx: CanvasRenderingContext2D,
-  height: number,
-  labelW: number,
-  lanes: TimelineLane[]
-): void {
+function drawTrackHeaders(ctx: CanvasRenderingContext2D, height: number, labelW: number, lanes: TimelineLane[]): void {
   const { rulerHeight, laneHeight } = TIMELINE_LAYOUT;
 
   ctx.fillStyle = '#14171D';
@@ -365,11 +359,7 @@ export function drawTimelineCanvas(
 /**
  * Hit-tests a canvas-relative coordinate against visible cues in the active lane.
  */
-export function hitTestTimelineCue(
-  x: number,
-  y: number,
-  state: TimelineHitTestState
-): TimelineCueHit | null {
+export function hitTestTimelineCue(x: number, y: number, state: TimelineHitTestState): TimelineCueHit | null {
   const { rulerHeight, laneHeight } = TIMELINE_LAYOUT;
   const labelW = state.laneLabelWidth ?? TIMELINE_LAYOUT.laneLabelWidth;
   if (!state.hasSnapshot || state.mode === 'audio') return null;
@@ -382,11 +372,7 @@ export function hitTestTimelineCue(
   if (!lane) return null;
 
   const padSec = Math.max(0.5, 8 / Math.max(1, pxPerSec));
-  const candidates = filterVisibleCues(
-    state.sortedCues,
-    Math.max(0, (sec - padSec) * 1000),
-    (sec + padSec) * 1000
-  );
+  const candidates = filterVisibleCues(state.sortedCues, Math.max(0, (sec - padSec) * 1000), (sec + padSec) * 1000);
   for (const cue of candidates) {
     const matchesLane =
       state.mode === 'characters'

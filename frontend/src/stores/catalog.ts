@@ -26,11 +26,7 @@ import {
 } from './catalog/characterMatching';
 import { useCharacterEnrichment } from './catalog/useCharacterEnrichment';
 import { useEpisodeOpen } from './catalog/useEpisodeOpen';
-import {
-  useTorrentCatalog,
-  type TorrentSearchItem,
-  type TorrentVideoFile,
-} from './catalog/useTorrentCatalog';
+import { useTorrentCatalog, type TorrentSearchItem, type TorrentVideoFile } from './catalog/useTorrentCatalog';
 import { useProjectStore } from './project';
 import { useRoomStore } from './room';
 import { useToastStore } from './toast';

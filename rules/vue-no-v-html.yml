@@ -1,0 +1,9 @@
+id: vue-no-v-html
+language: html
+severity: error
+message: "Avoid v-html in Vue templates to prevent XSS; render escaped text or structured nodes instead."
+files:
+  - "frontend/src/**/*.vue"
+rule:
+  kind: attribute_name
+  regex: "^v-html$"

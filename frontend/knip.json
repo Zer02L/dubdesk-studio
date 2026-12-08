@@ -1,0 +1,12 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": ["src/main.ts", "public/worklets/double-ender-processor.js", "scripts/*.mjs", "e2e/**/*.spec.ts"],
+  "project": ["src/**/*.{ts,vue}", "public/worklets/**/*.js", "scripts/**/*.mjs", "e2e/**/*.ts"],
+  "ignoreExportsUsedInFile": true,
+  "ignoreBinaries": ["oxlint", "oxfmt"],
+  "ignoreDependencies": ["tailwindcss"],
+  "ignoreIssues": {
+    "src/api/client.ts": ["types"],
+    "src/stores/catalog.ts": ["exports"]
+  }
+}

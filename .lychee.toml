@@ -1,0 +1,19 @@
+offline = true
+no_progress = true
+include_fragments = "none"
+
+exclude_path = [
+  "frontend/node_modules",
+  ".dubdesk-data",
+  "backend/dist",
+  "frontend/dist",
+  "ai-worker/.venv",
+  "frontend/coverage",
+  "frontend/playwright-report",
+  "frontend/test-results",
+]
+
+# Historical prototype path references in architecture plan docs
+exclude = [
+  "^file://.*/dubdesk-studio(?:/|$)",
+]

@@ -130,9 +130,11 @@
   - В `ComputePeaksFromWAVFile` важно следить за тем, чтобы размер очередного `io.ReadFull`/`io.ReadAtLeast` буфера был кратен `frameSize` и не превышал остаток `chunkSize` (могут встречаться trailing-чанки после `data`).
 - **Проверка и критерий приёмки:**
   - Добавить бенчмарк `BenchmarkComputePeaksStreaming` в `backend/internal/audio/audio_test.go` и прогнать:
+
     ```bash
     cd backend && CGO_ENABLED=0 go test -v ./... && go test -bench=. -benchmem ./internal/audio/
     ```
+
   - Критерий: рабочий heap на 24-минутной дорожке `<= 2 МБ` (вместо 313 МБ), скорость расчёта + кодирования `.peaks` <= 80 мс, `TestPeaksEncodeDecodeRoundtrip` и `TestChunkStoreIdempotentAndGapSilence` проходят без регрессий.
 
 ---
@@ -179,9 +181,11 @@
 - **Проверка и критерий приёмки:**
   - Пересобрать фронтенд (`mise run build:frontend`) и сверить размеры чанков и `frontend/dist/assets/`.
   - Запустить сервер и проверить заголовки:
+
     ```bash
     curl -sI -H 'Accept-Encoding: gzip' http://127.0.0.1:8080/assets/index-*.js
     ```
+
     Ожидание: `Content-Encoding: gzip`, `Cache-Control: public, max-age=31536000, immutable`, размер основного `index-*.js` ~120–250 КБ сырым, общий `dist/assets` уменьшен минимум на ~2.5 МБ.
 
 #### Задача 3.3. Устранение `O(K²)` перечитывания PCM из OPFS/IndexedDB в `ChunkUploadQueue`
@@ -232,6 +236,7 @@
 - **Проблема и механизм:** При множестве проектов в `dubdesk.sqlite` запросы `ListTakesByCue` и `ListTakesByProject` выполняют полное сканирование `cue_takes`, `idx_cues_project_sort(project_id, sort_order, start_ms)` не совпадает с `ORDER BY start_ms ASC, sort_order ASC` (`TEMP B-TREE`), а массовый сдвиг таймингов и свап языков исполняют до тысяч одиночных `UPDATE` из Go-цикла.
 - **Чеклист реализации:**
   1. Создать `backend/internal/store/migrations/00003_perf_indexes.sql` (`-- +goose Up` / `-- +goose Down`):
+
      ```sql
      -- +goose Up
      DROP INDEX IF EXISTS idx_cues_project_sort;
@@ -251,6 +256,7 @@
      DROP INDEX IF EXISTS idx_cues_project_start;
      CREATE INDEX IF NOT EXISTS idx_cues_project_sort ON cues(project_id, sort_order, start_ms);
      ```
+
   2. Добавить в `cues.sql` запросы:
      - `ShiftCuesByProject`: один `UPDATE cues SET start_ms = MAX(0, start_ms + @delta_ms), end_ms = MAX(MAX(0, start_ms + @delta_ms) + 100, end_ms + @delta_ms) WHERE project_id = @project_id;`
      - `SwapCueLanguagesByProject`: один `UPDATE cues SET text = secondary_text, secondary_text = text WHERE project_id = ? AND TRIM(secondary_text) != '';`
@@ -306,23 +312,29 @@
 После завершения **каждой** фазы прогонять единый набор проверок, сравнивая метрики с базовыми значениями из раздела 1:
 
 1. **Автотесты и CGo-чистота:**
+
    ```bash
    mise run test:backend
    mise run test:frontend
    mise run lint:cgo
    ```
+
 2. **Микробенчмарк аудио-пайплайна (после Фазы 2):**
+
    ```bash
    cd backend && CGO_ENABLED=0 go test -bench=. -benchmem ./internal/audio/
    ```
+
 3. **Планы запросов SQLite (после Фазы 4.1):**
    - Проверить `EXPLAIN QUERY PLAN` на `ListCuesByProject`, `ListTakesByProject`, `ListTakesByCue`, `ListCharactersByProject`, `ListActorsByProject`, `ListSubtitleStylesByProject`, `GetLatestMediaAssetByKind` — ноль `SCAN` на индексируемых выборках.
 4. **Проверка сжатия, кэширования и веса бандла (после Фазы 3.2):**
+
    ```bash
    mise run build:frontend
    ls -lh frontend/dist/assets/
    curl -sI -H 'Accept-Encoding: gzip' http://127.0.0.1:8080/assets/index-*.js
    ```
+
 5. **Браузерная проверка (после Фаз 1 и 3):**
    - Открыть проект с 1 500 репликами в Chrome DevTools → Performance (CPU 4× slowdown): убедиться в отсутствии жёлтых Long Tasks >50 мс при воспроизведении и скраббинге, в отсутствии перезапусков WASM-воркера JASSUB при редактировании реплик и в загрузке неиспользуемых вкладок только по клику.
 

@@ -216,13 +216,20 @@ func BuildStageBPlan(
 
 // BuildFilterScriptArgs builds ffmpeg CLI flags pointing at scriptPath via -filter_complex_script.
 func (b StageABatch) CommandArgs(scriptPath string) []string {
-	var args []string
+	return b.commandArgs(scriptPath, "-filter_complex_script")
+}
+
+func (b StageABatch) commandArgs(scriptPath, filterFlag string) []string {
+	if filterFlag == "" {
+		filterFlag = "-filter_complex_script"
+	}
+	args := make([]string, 0, 4+2*len(b.Inputs)+11)
 	args = append(args, "-y", "-hide_banner", "-loglevel", "warning")
 	for _, in := range b.Inputs {
 		args = append(args, "-i", in)
 	}
 	args = append(args,
-		"-filter_complex_script", scriptPath,
+		filterFlag, scriptPath,
 		"-map", "[out]",
 		"-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
 		b.OutputPath,
@@ -232,13 +239,20 @@ func (b StageABatch) CommandArgs(scriptPath string) []string {
 
 // CommandArgs builds ffmpeg CLI flags for Stage B using -filter_complex_script and -progress pipe:1.
 func (p StageBPlan) CommandArgs(scriptPath string, hasHardsub bool) []string {
+	return p.commandArgs(scriptPath, hasHardsub, "-filter_complex_script")
+}
+
+func (p StageBPlan) commandArgs(scriptPath string, hasHardsub bool, filterFlag string) []string {
+	if filterFlag == "" {
+		filterFlag = "-filter_complex_script"
+	}
 	var args []string
 	args = append(args, "-y", "-hide_banner", "-loglevel", "warning", "-progress", "pipe:1")
 	for _, in := range p.Inputs {
 		args = append(args, "-i", in)
 	}
 	if p.FilterScript != "" {
-		args = append(args, "-filter_complex_script", scriptPath)
+		args = append(args, filterFlag, scriptPath)
 	}
 	if p.HasVideo {
 		if hasHardsub {
@@ -320,8 +334,10 @@ type RenderQueue struct {
 	ffmpegPathFn func() string
 	sem          chan struct{}
 
-	mu     sync.Mutex
-	active map[string]context.CancelFunc
+	mu             sync.Mutex
+	active         map[string]context.CancelFunc
+	cachedFlagPath string
+	cachedFlag     string
 }
 
 // NewRenderQueue creates a RenderQueue with serialized FFmpeg render concurrency (1 concurrent render).
@@ -352,6 +368,52 @@ func (q *RenderQueue) currentFFmpegPath() string {
 		}
 	}
 	return fallback
+}
+
+func parseFFmpegMajorVersion(versionLine string) int {
+	const prefix = "ffmpeg version "
+	idx := strings.Index(strings.ToLower(versionLine), prefix)
+	if idx < 0 {
+		return 0
+	}
+	rest := strings.TrimSpace(versionLine[idx+len(prefix):])
+	rest = strings.TrimLeft(rest, "nvNV")
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	major, err := strconv.Atoi(rest[:end])
+	if err != nil {
+		return 0
+	}
+	return major
+}
+
+func filterScriptFlagForVersion(versionLine string) string {
+	if parseFFmpegMajorVersion(versionLine) >= 7 {
+		return "-/filter_complex"
+	}
+	return "-filter_complex_script"
+}
+
+func (q *RenderQueue) filterScriptFlag(ctx context.Context, ffmpegPath string) string {
+	q.mu.Lock()
+	if q.cachedFlagPath == ffmpegPath && q.cachedFlag != "" {
+		flag := q.cachedFlag
+		q.mu.Unlock()
+		return flag
+	}
+	q.mu.Unlock()
+
+	flag := filterScriptFlagForVersion(probeVersion(ctx, ffmpegPath))
+	q.mu.Lock()
+	q.cachedFlagPath = ffmpegPath
+	q.cachedFlag = flag
+	q.mu.Unlock()
+	return flag
 }
 
 // ExecuteJob runs Stage A batches followed by Stage B render using temporary filter_script.txt files.
@@ -434,6 +496,8 @@ func (q *RenderQueue) ExecuteJob(
 		onProgress(RenderProgressEvent{JobID: jobID, ProjectID: projectID, Status: "running", Progress: 0.02})
 	}
 
+	filterFlag := q.filterScriptFlag(ctx, ffmpegPath)
+
 	// Stage A: per-actor <=25-clip batches
 	batches := BuildStageAPlans(clips, workDir)
 	actorBatchFiles := make(map[string][]string)
@@ -445,7 +509,7 @@ func (q *RenderQueue) ExecuteJob(
 			}
 			return
 		}
-		gc, err := q.sup.Start(ctx, ffmpegPath, batch.CommandArgs(scriptPath), proc.Options{PipeStdin: true})
+		gc, err := q.sup.Start(ctx, ffmpegPath, batch.commandArgs(scriptPath, filterFlag), proc.Options{PipeStdin: true})
 		if err != nil {
 			if onProgress != nil {
 				onProgress(RenderProgressEvent{JobID: jobID, ProjectID: projectID, Status: "failed", ErrorText: err.Error()})
@@ -493,7 +557,7 @@ func (q *RenderQueue) ExecuteJob(
 	}
 
 	pr, pw := io.Pipe()
-	gc, err := q.sup.Start(ctx, ffmpegPath, plan.CommandArgs(scriptBPath, assPath != ""), proc.Options{
+	gc, err := q.sup.Start(ctx, ffmpegPath, plan.commandArgs(scriptBPath, assPath != "", filterFlag), proc.Options{
 		PipeStdin: true,
 		Stdout:    pw,
 	})

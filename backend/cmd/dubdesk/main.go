@@ -54,8 +54,14 @@ func main() {
 		openUI          = flag.Bool("open", false, "Open DubDesk Studio UI automatically in the default browser")
 		lanMode         = flag.Bool("lan", false, "Bind on 0.0.0.0 so devices in the local network can connect")
 		dumpOpenAPI     = flag.String("dump-openapi", "", "Write OpenAPI 3.1 JSON schema to the given path and exit")
+		printVersion    = flag.Bool("version", false, "Print DubDesk Studio version and exit")
 	)
 	flag.Parse()
+
+	if *printVersion {
+		fmt.Println(version)
+		return
+	}
 
 	addrExplicit := false
 	flag.Visit(func(f *flag.Flag) {

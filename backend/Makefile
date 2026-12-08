@@ -22,7 +22,7 @@ vuln:
 	CGO_ENABLED=0 govulncheck ./...
 
 release: build-frontend
-	mkdir -p dist
+	rm -rf dist && mkdir -p dist
 	CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/dubdesk-linux-amd64 ./cmd/dubdesk
 	CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/dubdesk-linux-arm64 ./cmd/dubdesk
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="$(LDFLAGS)" -o dist/dubdesk-windows-amd64.exe ./cmd/dubdesk

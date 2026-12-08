@@ -2,10 +2,10 @@
 go = "1.27.4"
 node = "26.13.1"
 pnpm = "12.23.0"
-sqlc = "latest"
+sqlc = "1.31.1"
 golangci-lint = "2.15.0"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.9.0"
-"go:golang.org/x/perf/cmd/benchstat" = "latest"
+"go:golang.org/x/perf/cmd/benchstat" = "0.0.0-20261117185222-4febdb082b2c"
 air = "1.67.5"
 "github:fe3dback/go-arch-lint" = "1.19.1"
 "github:ast-grep/ast-grep" = "0.51.1"
@@ -16,13 +16,13 @@ air = "1.67.5"
 "github:evilmartians/lefthook" = "2.2.2"
 "github:crate-ci/typos" = "1.52.0"
 "aqua:jqlang/jq" = "1.8.2"
-shellcheck = "latest"
-shfmt = "latest"
-oxlint = "latest"
-oxfmt = "latest"
-ruff = "latest"
-ty = "latest"
-uv = "latest"
+shellcheck = "0.12.0"
+shfmt = "3.15.0"
+oxlint = "1.96.0"
+oxfmt = "0.81.0"
+ruff = "0.17.6"
+ty = "1.2.0"
+uv = "0.13.13"
 
 [env]
 CGO_ENABLED = "0"
@@ -245,10 +245,13 @@ depends = ["check:fast", "test:race", "vuln", "audit:frontend", "lint:secrets", 
 description = "Cross-compile Linux, Windows, and macOS release binaries with embedded UI"
 depends = ["build:frontend"]
 run = """
+set -euo pipefail
+VERSION="${VERSION:-dev}"
+LDFLAGS="-s -w -X main.version=${VERSION}"
 cd backend
-mkdir -p dist
-CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/dubdesk-linux-amd64 ./cmd/dubdesk
-CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/dubdesk-linux-arm64 ./cmd/dubdesk
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/dubdesk-windows-amd64.exe ./cmd/dubdesk
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/dubdesk-darwin-arm64 ./cmd/dubdesk
+rm -rf dist && mkdir -p dist
+CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="${LDFLAGS}" -o dist/dubdesk-linux-amd64 ./cmd/dubdesk
+CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="${LDFLAGS}" -o dist/dubdesk-linux-arm64 ./cmd/dubdesk
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="${LDFLAGS}" -o dist/dubdesk-windows-amd64.exe ./cmd/dubdesk
+CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="${LDFLAGS}" -o dist/dubdesk-darwin-arm64 ./cmd/dubdesk
 """

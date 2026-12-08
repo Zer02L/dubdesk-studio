@@ -88,14 +88,14 @@ When the user requests a durable behavior change, record it here or in the relev
 - **OpenAPI 3.1 Contract**: The Go Huma v2 backend is the REST source of truth; schema or route changes require `mise run openapi` (`--dump-openapi ../frontend/openapi.json` + `openapi-typescript` -> `frontend/src/api/schema.d.ts`) and are verified by `mise run check:codegen`.
 - **Browser Isolation Headers**: `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` are enforced in both Go middleware (`backend/internal/api/router.go`) and the Vite dev server (`frontend/vite.config.ts`).
 - **UI Locale**: Russian primary UI copy (`<html lang="ru">`), retaining English for code identifiers and technical/DAW/provider terms (`HLS`, `Syncplay`, `Double-Ender`, `OPFS`, `REAPER .RPP`, `OpenTimelineIO`, `FFmpeg`, `mpv`, `ASS/SRT/VTT/CSV`, `Rythmo-Band`).
-- **Root Ownership**: Owns `README.md`, `start.sh`, `mise.toml`, `flake.nix`, `.gitignore`, `.github/workflows/ci.yml`, `lefthook.yml`, `sgconfig.yml`, `rules/`, `.betterleaks.toml`, `.lychee.toml`, `.rumdl.toml`, `_typos.toml`, and the gitignored `.dubdesk-data/` runtime directory.
+- **Root Ownership**: Owns `README.md`, `start.sh`, `mise.toml`, `flake.nix`, `.gitignore`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `lefthook.yml`, `sgconfig.yml`, `rules/`, `.betterleaks.toml`, `.lychee.toml`, `.rumdl.toml`, `_typos.toml`, and the gitignored `.dubdesk-data/` runtime directory.
 - **Repo Verification**:
   - `mise run check:fast` (`lint:cgo`, `lint:backend`, `lint:arch`, `lint:ast`, `lint:frontend`, `fmt:frontend`, `test:backend`, `test:frontend`, `check:codegen`, `lint:shell`, `lint:ci`, `lint:docs`, `check:ai`)
   - `mise run check` (`check:fast` + `test:race`, `vuln`, `audit:frontend`, `lint:secrets`, `check:bundle`)
   - `DUBDESK_REQUIRE_FFMPEG=1 mise run test:backend` (fails if `ffmpeg`/`ffprobe` are missing)
   - `mise run fuzz` (`FuzzParseSubtitles`, `FuzzRewriteHLSAndDASH`, `FuzzValidateRelPathAndSlug`)
   - `mise run test:e2e` (Playwright Chromium smoke against `./backend/dist/dubdesk`)
-  - `mise run lint:typos` and `mise run release` (cross-compiles `linux/amd64`, `linux/arm64`, `windows/amd64`, `darwin/arm64` into `backend/dist/`).
+  - `mise run lint:typos` and `mise run release` (cross-compiles `linux/amd64`, `linux/arm64`, `windows/amd64`, `darwin/arm64` into `backend/dist/` with `VERSION` stamped into `main.version`, defaulting to `dev`; GitHub Releases are automated via `.github/workflows/release.yml` on `v*` tag pushes or `workflow_dispatch`).
 
 ## Child DOX Index
 

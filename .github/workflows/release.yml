@@ -1,0 +1,185 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0 or v0.1.0-rc.1)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark as pre-release (auto-enabled if tag contains '-')"
+        required: false
+        default: false
+        type: boolean
+      draft:
+        description: "Create as a draft release instead of publishing immediately"
+        required: false
+        default: false
+        type: boolean
+      skip_checks:
+        description: "Skip verification checks before building release binaries"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      draft: ${{ steps.meta.outputs.draft }}
+    steps:
+      - name: Validate and resolve release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$(printf '%s' "$INPUT_TAG" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          else
+            TAG="$REF_NAME"
+          fi
+
+          if [[ ! "$TAG" =~ ^v[0-9]+(\.[0-9]+){1,2}(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag '$TAG'. Expected format like v0.1.0 or v0.1.0-rc.1."
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if gh api "repos/${GH_REPO}/git/ref/tags/${TAG}" 2>/dev/null | jq -e --arg ref "refs/tags/${TAG}" 'type == "object" and .ref == $ref' >/dev/null 2>&1; then
+              echo "::error::Tag '$TAG' already exists in ${GH_REPO}."
+              exit 1
+            fi
+            if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+              echo "::error::Release '$TAG' already exists in ${GH_REPO}."
+              exit 1
+            fi
+          fi
+
+          if [ "$INPUT_PRERELEASE" = "true" ] || [[ "$TAG" == *-* ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_DRAFT" = "true" ]; then
+            DRAFT="true"
+          else
+            DRAFT="false"
+          fi
+
+          {
+            echo "tag=${TAG}"
+            echo "prerelease=${PRERELEASE}"
+            echo "draft=${DRAFT}"
+          } >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: [prepare]
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_checks }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+        with:
+          install: true
+      - name: Install frontend dependencies
+        run: cd frontend && pnpm install --frozen-lockfile
+      - name: Run full verification gate
+        run: mise run check
+
+  release:
+    needs: [prepare, verify]
+    if: ${{ !failure() && !cancelled() && needs.prepare.result == 'success' && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+        with:
+          install: true
+      - name: Install frontend dependencies
+        run: cd frontend && pnpm install --frozen-lockfile
+      - name: Build cross-platform release binaries
+        env:
+          VERSION: ${{ needs.prepare.outputs.tag }}
+        run: mise run release
+      - name: Smoke test binary version and generate SHA256SUMS
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          GOT_VERSION="$(./backend/dist/dubdesk-linux-amd64 --version)"
+          if [ "$GOT_VERSION" != "$RELEASE_TAG" ]; then
+            echo "::error::Expected binary version '$RELEASE_TAG', got '$GOT_VERSION'."
+            exit 1
+          fi
+          (
+            cd backend/dist
+            sha256sum \
+              dubdesk-linux-amd64 \
+              dubdesk-linux-arm64 \
+              dubdesk-windows-amd64.exe \
+              dubdesk-darwin-arm64 > SHA256SUMS.txt
+          )
+          cat backend/dist/SHA256SUMS.txt
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          DRAFT: ${{ needs.prepare.outputs.draft }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ASSETS=(
+            backend/dist/dubdesk-linux-amd64
+            backend/dist/dubdesk-linux-arm64
+            backend/dist/dubdesk-windows-amd64.exe
+            backend/dist/dubdesk-darwin-arm64
+            backend/dist/SHA256SUMS.txt
+          )
+          if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --repo "$GH_REPO" --clobber
+          else
+            CREATE_ARGS=(
+              "$RELEASE_TAG"
+              "${ASSETS[@]}"
+              --repo "$GH_REPO"
+              --title "DubDesk Studio ${RELEASE_TAG}"
+              --target "$TARGET_SHA"
+              --generate-notes
+            )
+            if [ "$PRERELEASE" = "true" ]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            if [ "$DRAFT" = "true" ]; then
+              CREATE_ARGS+=(--draft)
+            fi
+            gh release create "${CREATE_ARGS[@]}"
+          fi

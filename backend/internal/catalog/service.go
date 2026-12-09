@@ -32,6 +32,8 @@ func SubtitleCandidateScore(tr SubtitleTrack) float64 {
 	switch {
 	case strings.Contains(lowerSource, "anime365"):
 		score += 36
+	case strings.Contains(lowerSource, "animetosho"):
+		score += 26
 	case strings.Contains(lowerSource, "subdl"):
 		score += 24
 	case strings.Contains(lowerSource, "opensubtitles"):
@@ -41,9 +43,13 @@ func SubtitleCandidateScore(tr SubtitleTrack) float64 {
 	case strings.Contains(lowerSource, "subtitlecat"), strings.Contains(lowerSource, "archive.org"):
 		score += 4
 	}
-	if reCrunchyrollSub.MatchString(tr.Filename) || reCrunchyrollSub.MatchString(tr.Source) {
+	lowerMeta := strings.ToLower(tr.Filename + " " + tr.Source)
+	switch {
+	case strings.Contains(lowerMeta, "crunchyroll"):
+		score += 32
+	case reCrunchyrollSub.MatchString(tr.Filename) || reCrunchyrollSub.MatchString(tr.Source):
 		score += 24
-	} else if reRuFansubGroup.MatchString(tr.Filename) {
+	case reRuFansubGroup.MatchString(tr.Filename):
 		score += 10
 	}
 	if tr.Downloads > 0 {
@@ -311,7 +317,7 @@ func (s *Service) Details(ctx context.Context, providerName, externalID string) 
 		return nil, fmt.Errorf("catalog: unknown provider %q", providerName)
 	}
 
-	cacheKey := fmt.Sprintf("details:v2:%s:%s", prov.Name(), externalID)
+	cacheKey := fmt.Sprintf("details:v3:%s:%s", prov.Name(), externalID)
 	var cached CatalogDetails
 	if s.cache != nil && s.cache.Get(ctx, cacheKey, &cached) {
 		return &cached, nil
@@ -367,7 +373,7 @@ func (s *Service) Subtitles(ctx context.Context, q SubtitleQuery) SubtitlesRespo
 		go func(idx int, prov CatalogProvider) {
 			defer wg.Done()
 			started := time.Now()
-			cacheKey := fmt.Sprintf("subs:v2:%s:%s:%s:%s:%s:%d:%d:%d", prov.Name(), strings.ToLower(q.Title), strings.ToLower(q.TitleEn), q.IMDbID, q.Type, q.MALID, q.Season, q.Episode)
+			cacheKey := fmt.Sprintf("subs:v3:%s:%s:%s:%s:%s:%d:%d:%d", prov.Name(), strings.ToLower(q.Title), strings.ToLower(q.TitleEn), q.IMDbID, q.Type, q.MALID, q.Season, q.Episode)
 			var cached []SubtitleTrack
 			if s.cache != nil && s.cache.Get(ctx, cacheKey, &cached) {
 				results[idx] = subRes{
@@ -478,7 +484,7 @@ func (s *Service) SearchVideos(ctx context.Context, q VideoQuery) VideosResponse
 			q.Episode = 1
 		}
 	}
-	cacheKey := fmt.Sprintf("videos:v6:%s:%s:%s:%s:%s:%s:%s:%d:%d:%d:%d:%v",
+	cacheKey := fmt.Sprintf("videos:v7:%s:%s:%s:%s:%s:%s:%s:%d:%d:%d:%d:%v",
 		strings.ToLower(strings.TrimSpace(q.Title)),
 		strings.ToLower(strings.TrimSpace(q.TitleEn)),
 		strings.ToLower(strings.TrimSpace(q.TitleRu)),
@@ -568,7 +574,7 @@ func (s *Service) SearchCharacters(ctx context.Context, q CharacterSearchQuery) 
 	if s.charSearcher == nil {
 		return CharacterSearchResponse{Characters: []CharacterSearchResult{}, Source: "disabled"}
 	}
-	cacheKey := fmt.Sprintf("chars:v7:%s:%d:%d:%s:%d:%d:%s:%s",
+	cacheKey := fmt.Sprintf("chars:v8:%s:%d:%d:%s:%d:%d:%s:%s",
 		strings.ToLower(strings.TrimSpace(q.Query)),
 		q.MALID, q.AniDBID,
 		q.IMDbID, q.Season, q.Episode, q.Type,

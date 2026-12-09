@@ -1415,6 +1415,98 @@
         ],
         "type": "object"
       },
+      "EpisodeCharactersRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/EpisodeCharactersRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "anilibria_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cast": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogCharacter"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "episode": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "imdb_id": {
+            "type": "string"
+          },
+          "mal_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "season": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "title_en": {
+            "type": "string"
+          },
+          "title_ru": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "EpisodeCharactersResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/EpisodeCharactersResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogCharacter"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "subtitle_filename": {
+            "type": "string"
+          },
+          "subtitle_lang": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "characters",
+          "source"
+        ],
+        "type": "object"
+      },
       "EpisodeDTO": {
         "additionalProperties": false,
         "properties": {
@@ -1875,6 +1967,177 @@
         ],
         "type": "object"
       },
+      "KPMirrorItem": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mirror": {
+            "type": "string"
+          },
+          "poster": {
+            "type": "string"
+          },
+          "score": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "title_en": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "year": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "type",
+          "mirror",
+          "source"
+        ],
+        "type": "object"
+      },
+      "KPMirrorPlayerOption": {
+        "additionalProperties": false,
+        "properties": {
+          "embed_url": {
+            "type": "string"
+          },
+          "source_site": {
+            "type": "string"
+          },
+          "translation": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "embed_url",
+          "source_site"
+        ],
+        "type": "object"
+      },
+      "KPMirrorSearchResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/KPMirrorSearchResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KPMirrorItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mirrors": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderStatus"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mirrors",
+          "items",
+          "statuses"
+        ],
+        "type": "object"
+      },
+      "KPMirrorStreamResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/KPMirrorStreamResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "players": {
+            "items": {
+              "$ref": "#/components/schemas/KPMirrorPlayerOption"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OnlineVideoSource"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderStatus"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "subtitles": {
+            "items": {
+              "$ref": "#/components/schemas/SubtitleTrack"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sources",
+          "subtitles",
+          "players",
+          "statuses"
+        ],
+        "type": "object"
+      },
       "ListJobsOutBody": {
         "additionalProperties": false,
         "properties": {
@@ -2132,6 +2395,12 @@
             "type": "string"
           },
           "audio_type": {
+            "type": "string"
+          },
+          "availability": {
+            "type": "string"
+          },
+          "availability_error": {
             "type": "string"
           },
           "codec": {
@@ -3416,6 +3685,60 @@
         },
         "type": "object"
       },
+      "VideoAvailabilityCheckInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/VideoAvailabilityCheckInBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OnlineVideoSource"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sources"
+        ],
+        "type": "object"
+      },
+      "VideoAvailabilityCheckOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/VideoAvailabilityCheckOutBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OnlineVideoSource"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sources"
+        ],
+        "type": "object"
+      },
       "VideosResponse": {
         "additionalProperties": false,
         "properties": {
@@ -4002,6 +4325,172 @@
         ]
       }
     },
+    "/api/catalog/episode-characters": {
+      "post": {
+        "operationId": "parse-catalog-episode-characters",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EpisodeCharactersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeCharactersResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Parse character cast for a specific episode from online subtitles",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
+    "/api/catalog/kinopoisk/search": {
+      "get": {
+        "operationId": "search-kinopoisk-mirrors",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KPMirrorSearchResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Search Kinopoisk mirrors (kinokino.win, ggpoisk, kinopoisk.cx, kinopoisk.vip)",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
+    "/api/catalog/kinopoisk/streams": {
+      "get": {
+        "operationId": "get-kinopoisk-mirror-streams",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "title",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "season",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "episode",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KPMirrorStreamResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Resolve clean original-audio streams and subtitle files from Kinopoisk mirror players",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
     "/api/catalog/search": {
       "get": {
         "operationId": "search-catalog",
@@ -4411,6 +4900,47 @@
           }
         },
         "summary": "Discover online HLS/MP4 episode streams across 6 providers",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
+    "/api/catalog/videos/check": {
+      "post": {
+        "operationId": "check-catalog-videos",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoAvailabilityCheckInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoAvailabilityCheckOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Check availability of candidate online video streams",
         "tags": [
           "Catalog"
         ]

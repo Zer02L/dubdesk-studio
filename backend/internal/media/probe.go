@@ -22,21 +22,21 @@ const (
 
 // ProbeStream describes a single stream inside a media container.
 type ProbeStream struct {
-	Index         int               `json:"index"`
-	CodecType     string            `json:"codec_type"`
-	CodecName     string            `json:"codec_name"`
-	Profile       string            `json:"profile,omitempty"`
-	PixFmt        string            `json:"pix_fmt,omitempty"`
-	Width         int               `json:"width,omitempty"`
-	Height        int               `json:"height,omitempty"`
-	SampleRate    int               `json:"sample_rate,omitempty"`
-	Channels      int               `json:"channels,omitempty"`
-	RFrameRate    string            `json:"r_frame_rate,omitempty"`
-	AvgFrameRate  string            `json:"avg_frame_rate,omitempty"`
-	Language      string            `json:"language,omitempty"`
-	Title         string            `json:"title,omitempty"`
-	Filename      string            `json:"filename,omitempty"`
-	MimeType      string            `json:"mimetype,omitempty"`
+	Index        int    `json:"index"`
+	CodecType    string `json:"codec_type"`
+	CodecName    string `json:"codec_name"`
+	Profile      string `json:"profile,omitempty"`
+	PixFmt       string `json:"pix_fmt,omitempty"`
+	Width        int    `json:"width,omitempty"`
+	Height       int    `json:"height,omitempty"`
+	SampleRate   int    `json:"sample_rate,omitempty"`
+	Channels     int    `json:"channels,omitempty"`
+	RFrameRate   string `json:"r_frame_rate,omitempty"`
+	AvgFrameRate string `json:"avg_frame_rate,omitempty"`
+	Language     string `json:"language,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Filename     string `json:"filename,omitempty"`
+	MimeType     string `json:"mimetype,omitempty"`
 }
 
 // ProbeResult captures normalized ffprobe inspection output and browser compatibility tiering.
@@ -103,11 +103,11 @@ func ParseFFProbeJSON(raw []byte) (*ProbeResult, error) {
 	}
 
 	res := &ProbeResult{
-		FormatName:     parsed.Format.FormatName,
-		FPSNum:         24000,
-		FPSDen:         1001,
-		Tier:           Tier1Remux,
-		VideoStreamIdx: -1,
+		FormatName:      parsed.Format.FormatName,
+		FPSNum:          24000,
+		FPSDen:          1001,
+		Tier:            Tier1Remux,
+		VideoStreamIdx:  -1,
 		AudioStreams:    []ProbeStream{},
 		SubtitleStreams: []ProbeStream{},
 		FontAttachments: []ProbeStream{},

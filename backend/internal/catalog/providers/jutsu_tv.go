@@ -227,7 +227,7 @@ func SearchJutsuTVEpisodes(ctx context.Context, client *http.Client, titleEn, ti
 			continue
 		}
 		for _, card := range ParseJutsuTVSearchHTML(body) {
-			if HasWrongSeasonMarker(card.Title, season) {
+			if HasWrongSeasonMarker(card.Title, season) || HasUnexpectedSequelWords(card.Title, compareTerms) {
 				continue
 			}
 			score := 0.0

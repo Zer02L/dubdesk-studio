@@ -5,14 +5,58 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 )
+
+const animeJoyMirrorEnvHosts = "DUBDESK_ANIMEJOY_MIRRORS"
+
+var defaultAnimeJoyMirrorHosts = []string{
+	"animejoy.ru",
+	"animejoya.ru",
+	"animejoy.su",
+	"ajsub.ru",
+	"ajsubs.ru",
+}
+
+// AnimeJoyMirrorHosts returns validated AnimeJoy mirror hostnames configured via
+// DUBDESK_ANIMEJOY_MIRRORS, falling back to the known AnimeJoy mirror domains.
+func AnimeJoyMirrorHosts() []string {
+	raw := strings.TrimSpace(os.Getenv(animeJoyMirrorEnvHosts))
+	if raw == "" {
+		return append([]string(nil), defaultAnimeJoyMirrorHosts...)
+	}
+	seen := make(map[string]struct{})
+	var hosts []string
+	for _, part := range strings.Split(raw, ",") {
+		h := strings.ToLower(strings.TrimSpace(part))
+		h = strings.TrimPrefix(h, "https://")
+		h = strings.TrimPrefix(h, "http://")
+		h = strings.TrimSuffix(h, "/")
+		if h == "" || strings.ContainsAny(h, "/?&# ") {
+			continue
+		}
+		if strings.Count(h, ".") < 1 || strings.HasPrefix(h, ".") || strings.HasSuffix(h, ".") {
+			continue
+		}
+		if _, dup := seen[h]; dup {
+			continue
+		}
+		seen[h] = struct{}{}
+		hosts = append(hosts, h)
+	}
+	if len(hosts) == 0 {
+		return append([]string(nil), defaultAnimeJoyMirrorHosts...)
+	}
+	return hosts
+}
 
 type JoySiteEpisodeResult struct {
 	ID          string
@@ -21,6 +65,7 @@ type JoySiteEpisodeResult struct {
 	Quality     string
 	PlayerLabel string
 	AnimeTitle  string
+	SiteHost    string
 	TierRank    int
 }
 
@@ -40,18 +85,18 @@ var cyrHomoglyphMap = map[rune]rune{
 }
 
 var (
-	reHasCyrillic     = regexp.MustCompile(`[а-яёА-ЯЁ]`)
-	reMixedWord       = regexp.MustCompile(`[а-яёА-ЯЁa-zA-Z]+`)
-	reJoySeasonRu     = regexp.MustCompile(`(?i)(\d+)\s*сезон`)
-	reJoySeasonSlug   = regexp.MustCompile(`(?i)(\d+)\s*sezon`)
-	reSquareBrackets  = regexp.MustCompile(`\[[^\]]*\]`)
-	reParenSeason     = regexp.MustCompile(`(?i)\(\d+\s*сезон\)`)
-	rePlaylistLiTab   = regexp.MustCompile(`(?is)<li\s+([^>]*data-id="([^"]+)"[^>]*)>(.*?)</li>`)
-	rePlaylistLiFile  = regexp.MustCompile(`(?is)<li\s+([^>]*data-file="([^"]+)"[^>]*)>(.*?)</li>`)
-	reDataIDAttr      = regexp.MustCompile(`(?i)data-id="([^"]+)"`)
-	reJoyNonEpisode   = regexp.MustCompile(`(?i)\b(?:ova|special|спэшл|ова|трейлер|pv)\b`)
-	reJoyEpSeria      = regexp.MustCompile(`(?i)(?:^|\s)0?(\d{1,3})\s*сери`)
-	reJoyEpNumeric    = regexp.MustCompile(`^0?(\d{1,3})$`)
+	reHasCyrillic    = regexp.MustCompile(`[а-яёА-ЯЁ]`)
+	reMixedWord      = regexp.MustCompile(`[а-яёА-ЯЁa-zA-Z]+`)
+	reJoySeasonRu    = regexp.MustCompile(`(?i)(\d+)\s*сезон`)
+	reJoySeasonSlug  = regexp.MustCompile(`(?i)(\d+)\s*sezon`)
+	reSquareBrackets = regexp.MustCompile(`\[[^\]]*\]`)
+	reParenSeason    = regexp.MustCompile(`(?i)\(\d+\s*сезон\)`)
+	rePlaylistLiTab  = regexp.MustCompile(`(?is)<li\s+([^>]*data-id="([^"]+)"[^>]*)>(.*?)</li>`)
+	rePlaylistLiFile = regexp.MustCompile(`(?is)<li\s+([^>]*data-file="([^"]+)"[^>]*)>(.*?)</li>`)
+	reDataIDAttr     = regexp.MustCompile(`(?i)data-id="([^"]+)"`)
+	reJoyNonEpisode  = regexp.MustCompile(`(?i)\b(?:ova|special|спэшл|ова|трейлер|pv)\b`)
+	reJoyEpSeria     = regexp.MustCompile(`(?i)(?:^|\s)0?(\d{1,3})\s*сери`)
+	reJoyEpNumeric   = regexp.MustCompile(`^0?(\d{1,3})$`)
 )
 
 func normalizeCyrillicHomoglyphs(text string) string {
@@ -92,7 +137,6 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 		return nil
 	}
 	origin := "https://" + siteHost
-	escapedHost := regexp.QuoteMeta(siteHost)
 	clean := func(s string) string {
 		return strings.Join(strings.Fields(rePunctClean.ReplaceAllString(s, " ")), " ")
 	}
@@ -123,10 +167,7 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 		}
 	}
 
-	cardRe := regexp.MustCompile(fmt.Sprintf(
-		`(?is)<h2[^>]*class="[^"]*ntitle[^"]*"[^>]*>.*?<a[^>]*href="(https://%s/[^"]+/(\d+)-[^"]+\.html)"[^>]*>(.*?)</a>`,
-		escapedHost,
-	))
+	cardRe := regexp.MustCompile(`(?is)<h2[^>]*class="[^"]*ntitle[^"]*"[^>]*>.*?<a[^>]*href="((?:https?://[^"/]+)?/[^"]+/(\d+)-[^"]+\.html)"[^>]*>(.*?)</a>`)
 
 	type newsCand struct {
 		newsID string
@@ -144,12 +185,19 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 		}
 		matches := cardRe.FindAllStringSubmatch(body, -1)
 		for _, m := range matches {
-			pageURL := m[1]
+			rawHref := m[1]
 			newsID := m[2]
 			if _, ok := seenNews[newsID]; ok {
 				continue
 			}
 			seenNews[newsID] = struct{}{}
+
+			pageURL := rawHref
+			if strings.HasPrefix(rawHref, "/") {
+				pageURL = origin + rawHref
+			} else if parsedHref, err := url.Parse(rawHref); err == nil && parsedHref.Path != "" {
+				pageURL = origin + parsedHref.EscapedPath()
+			}
 
 			rawTitle := decodeBasicHTML(reHTMLTags.ReplaceAllString(m[3], ""))
 			normTitle := normalizeCyrillicHomoglyphs(rawTitle)
@@ -174,6 +222,9 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 			}
 
 			cleanDisplay := strings.TrimSpace(reParenSeason.ReplaceAllString(reSquareBrackets.ReplaceAllString(normTitle, ""), ""))
+			if HasUnexpectedSequelWords(cleanDisplay, compareTerms) {
+				continue
+			}
 			bestSim := 0.0
 			for _, term := range compareTerms {
 				bestSim = max(bestSim, catalog.ComputeTitleSimilarity(term, cleanDisplay), catalog.ComputeTitleSimilarity(term, slugText))
@@ -287,6 +338,7 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 				Quality:     q.Quality,
 				PlayerLabel: fmt.Sprintf("%s · %s (%s)", siteName, playerTitle, q.Quality),
 				AnimeTitle:  matched.title,
+				SiteHost:    siteHost,
 				TierRank:    tier + rankOffset,
 			})
 		}
@@ -339,12 +391,49 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 							Quality:     hls.Quality,
 							PlayerLabel: fmt.Sprintf("%s · Kodik (%s HLS)", siteName, hls.Quality),
 							AnimeTitle:  matched.title,
+							SiteHost:    siteHost,
 							TierRank:    112 + rankOffset,
 						})
 					}
 				}
 				break
 			}
+		}
+	}
+	return out
+}
+
+// SearchAnimeJoyMirrorsEpisodes fans out across configured AnimeJoy mirrors concurrently
+// and merges unique streams in mirror priority order.
+func SearchAnimeJoyMirrorsEpisodes(ctx context.Context, client *http.Client, titleEn, titleRomaji, titleRu string, season, episode int, isAnime bool) []JoySiteEpisodeResult {
+	if !isAnime {
+		return nil
+	}
+	hosts := AnimeJoyMirrorHosts()
+	if len(hosts) == 0 {
+		return nil
+	}
+
+	perHost := make([][]JoySiteEpisodeResult, len(hosts))
+	var wg sync.WaitGroup
+	for i, host := range hosts {
+		wg.Add(1)
+		go func(idx int, h string) {
+			defer wg.Done()
+			perHost[idx] = SearchJoySiteEpisodes(ctx, client, h, "AnimeJoy", titleEn, titleRomaji, titleRu, season, episode, isAnime)
+		}(i, host)
+	}
+	wg.Wait()
+
+	var out []JoySiteEpisodeResult
+	seenURLs := make(map[string]struct{})
+	for _, list := range perHost {
+		for _, item := range list {
+			if _, dup := seenURLs[item.URL]; dup {
+				continue
+			}
+			seenURLs[item.URL] = struct{}{}
+			out = append(out, item)
 		}
 	}
 	return out

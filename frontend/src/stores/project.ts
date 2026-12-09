@@ -29,6 +29,12 @@ export function charactersInCurrentEpisode(snapshot?: ProjectSnapshotDTO | null)
   return (snapshot?.characters || []).filter((ch) => ids.has(ch.id));
 }
 
+/** Assignable cast for the current episode, falling back to all project characters when no cues are linked yet. */
+export function effectiveCastCharacters(snapshot?: ProjectSnapshotDTO | null): CharacterDTO[] {
+  const inEp = charactersInCurrentEpisode(snapshot);
+  return inEp.length > 0 ? inEp : snapshot?.characters || [];
+}
+
 export const useProjectStore = defineStore('project', () => {
   const projectsList = ref<ProjectDTO[]>([]);
   const snapshot = ref<ProjectSnapshotDTO | null>(null);

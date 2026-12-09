@@ -46,11 +46,14 @@ var titleStopwords = map[string]struct{}{
 	"в": {}, "и": {}, "на": {}, "по": {}, "с": {}, "к": {}, "сезон": {},
 }
 
-// NormalizeTitle lowercases, folds ё->е, strips punctuation, and collapses spaces.
+// NormalizeTitle lowercases, folds ё->е, strips combining marks, punctuation, and collapses spaces.
 func NormalizeTitle(raw string) string {
 	var b strings.Builder
 	prevSpace := true
 	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if unicode.Is(unicode.Mn, r) {
+			continue
+		}
 		if r == 'ё' {
 			r = 'е'
 		}
@@ -162,6 +165,9 @@ var cyrillicToLatinMap = map[rune]string{
 func TransliterateCyrillicToLatin(raw string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if unicode.Is(unicode.Mn, r) {
+			continue
+		}
 		if rep, ok := cyrillicToLatinMap[r]; ok {
 			b.WriteString(rep)
 		} else {
@@ -176,6 +182,19 @@ var phoneticReplacer = strings.NewReplacer(
 	"sch", "sh",
 	"sht", "st",
 	"shp", "sp",
+	"dzh", "j",
+	"dzi", "ji",
+	"dzu", "zu",
+	"dz", "j",
+	"zh", "j",
+	"shi", "si",
+	"sha", "sa",
+	"shu", "su",
+	"sho", "so",
+	"chi", "ti",
+	"cha", "ta",
+	"chu", "tu",
+	"cho", "to",
 	"qu", "kv",
 	"ph", "f",
 	"ck", "k",
@@ -193,8 +212,9 @@ var phoneticReplacer = strings.NewReplacer(
 	"ay", "ai",
 	"ie", "i",
 	"ee", "i",
-	"oo", "u",
-	"ou", "u",
+	"oo", "o",
+	"ou", "o",
+	"uu", "u",
 	"yu", "u",
 	"yo", "o",
 )

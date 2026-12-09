@@ -25,16 +25,36 @@ var (
 	reSubEnFilename   = regexp.MustCompile(`(?i)(?:^|[-_.\[( ])(?:en|eng|english|англ)(?:[-_.)\] ]|$)`)
 )
 
-// FetchAnime365Subtitles queries smotret-anime.com / .co for official & fansub ASS files by MAL ID.
+// FetchAnime365Subtitles queries Anime365 mirrors for official & fansub ASS files by MAL ID.
 func FetchAnime365Subtitles(ctx context.Context, client *http.Client, baseURL string, malID int64, episode int) ([]rankedSubTrack, error) {
 	if malID <= 0 {
 		return nil, nil
 	}
-	if baseURL == "" {
-		baseURL = "https://smotret-anime.com"
+	mirrors := []string{
+		"https://smotret-anime.com",
+		"https://smotret-anime.co",
+		"https://smotret-anime.ru",
+		"https://anime-365.ru",
 	}
-	baseURL = strings.TrimRight(baseURL, "/")
+	if strings.TrimSpace(baseURL) != "" {
+		mirrors = []string{strings.TrimRight(strings.TrimSpace(baseURL), "/")}
+	}
 
+	var lastErr error
+	for _, mirror := range mirrors {
+		tracks, err := fetchAnime365FromBase(ctx, client, mirror, malID, episode)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if len(tracks) > 0 {
+			return tracks, nil
+		}
+	}
+	return nil, lastErr
+}
+
+func fetchAnime365FromBase(ctx context.Context, client *http.Client, baseURL string, malID int64, episode int) ([]rankedSubTrack, error) {
 	var seriesResp struct {
 		Data []struct {
 			ID     int64 `json:"id"`
@@ -56,23 +76,43 @@ func FetchAnime365Subtitles(ctx context.Context, client *http.Client, baseURL st
 	if len(seriesResp.Data) == 0 {
 		return nil, nil
 	}
-	series := seriesResp.Data[0]
-	var targetEpID int64
-	for _, ep := range series.Episodes {
-		if ep.EpisodeInt == episode && (ep.EpisodeType == "tv" || ep.EpisodeType == "ona" || ep.EpisodeType == "ova" || ep.EpisodeType == "movie") {
-			targetEpID = ep.ID
-			break
+	epTypePriority := func(raw string) int {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "tv":
+			return 0
+		case "ona":
+			return 1
+		case "ova":
+			return 2
+		case "movie":
+			return 3
+		case "preview", "special":
+			return 9
+		default:
+			return 4
 		}
 	}
-	if targetEpID == 0 {
+
+	var targetEpID int64
+	bestPrio := 99
+	baseName := ""
+	for _, series := range seriesResp.Data {
 		for _, ep := range series.Episodes {
-			if ep.EpisodeInt == episode {
+			if ep.EpisodeInt != episode {
+				continue
+			}
+			p := epTypePriority(ep.EpisodeType)
+			if p < bestPrio {
+				bestPrio = p
 				targetEpID = ep.ID
-				break
+				baseName = series.Titles.En
+				if baseName == "" {
+					baseName = series.Titles.Romaji
+				}
 			}
 		}
 	}
-	if targetEpID == 0 {
+	if targetEpID == 0 || bestPrio >= 9 {
 		return nil, nil
 	}
 
@@ -93,12 +133,12 @@ func FetchAnime365Subtitles(ctx context.Context, client *http.Client, baseURL st
 		return nil, err
 	}
 
-	baseName := series.Titles.En
-	if baseName == "" {
-		baseName = series.Titles.Romaji
-	}
 	if baseName == "" {
 		baseName = fmt.Sprintf("MAL%d", malID)
+	}
+	dlHost := baseURL
+	if strings.Contains(dlHost, "smotret-anime.com") {
+		dlHost = "https://smotret-anime.co"
 	}
 	paddedEp := fmt.Sprintf("%02d", episode)
 
@@ -126,8 +166,11 @@ func FetchAnime365Subtitles(ctx context.Context, client *http.Client, baseURL st
 			author = "Fansub"
 		}
 		qScore := 72
+		if reRuFansubGroup.MatchString(author) {
+			qScore = 88
+		}
 		if reOfficialFansub.MatchString(author) {
-			qScore = 90
+			qScore = 92
 		}
 		if strings.Contains(strings.ToLower(author), "crunchyroll") {
 			qScore = 105
@@ -143,7 +186,7 @@ func FetchAnime365Subtitles(ctx context.Context, client *http.Client, baseURL st
 				ID:        fmt.Sprintf("a365-%d", tr.ID),
 				Lang:      code,
 				LangLabel: label,
-				URL:       fmt.Sprintf("https://smotret-anime.co/episodeTranslations/%d.ass?willcache", tr.ID),
+				URL:       fmt.Sprintf("%s/episodeTranslations/%d.ass?willcache", dlHost, tr.ID),
 				Filename:  fmt.Sprintf("%s - E%s [%s] (%s).ass", baseName, paddedEp, author, strings.ToUpper(lang)),
 				Source:    fmt.Sprintf("Anime365 · ASS · %s", author),
 				Format:    "ASS",
@@ -670,6 +713,105 @@ func FetchInternetArchiveSubtitles(ctx context.Context, client *http.Client, tit
 					Format:    format,
 				},
 			})
+		}
+	}
+	return out
+}
+
+// FetchAnimeToshoSubtitles queries feed.animetosho.org/json for standalone ASS/SRT attachments
+// extracted from anime fansub & WEB-DL releases.
+func FetchAnimeToshoSubtitles(ctx context.Context, client *http.Client, title, titleRu string, season, episode int, isMovie bool) []rankedSubTrack {
+	queryTitle := strings.TrimSpace(title)
+	if queryTitle == "" {
+		queryTitle = strings.TrimSpace(titleRu)
+	}
+	if queryTitle == "" {
+		return nil
+	}
+	qStr := queryTitle
+	if !isMovie && episode > 0 {
+		qStr = fmt.Sprintf("%s %02d", queryTitle, episode)
+	}
+
+	var entries []struct {
+		Title       string `json:"title"`
+		Attachments []struct {
+			URL      string `json:"url"`
+			Filename string `json:"filename"`
+		} `json:"attachments"`
+	}
+	endpoint := "https://feed.animetosho.org/json?q=" + url.QueryEscape(qStr)
+	if err := doGetJSON(ctx, client, endpoint, map[string]string{"User-Agent": "DubDeskStudio/2.0"}, &entries); err != nil {
+		return nil
+	}
+
+	var out []rankedSubTrack
+	seen := make(map[string]struct{})
+	for _, entry := range entries {
+		if len(entry.Attachments) == 0 {
+			continue
+		}
+		if !SubtitleTrackMatchesTitle(entry.Title, []string{queryTitle, titleRu}) {
+			continue
+		}
+		if !isMovie && episode > 0 && !SubtitleTrackMatchesSeasonEpisode(entry.Title, season, episode) {
+			continue
+		}
+		for _, att := range entry.Attachments {
+			if att.URL == "" || att.Filename == "" {
+				continue
+			}
+			lowerName := strings.ToLower(att.Filename)
+			if strings.HasSuffix(lowerName, ".xz") || strings.HasSuffix(lowerName, ".7z") {
+				continue
+			}
+			ext := reSubtitleFileExt.FindStringSubmatch(att.Filename)
+			if len(ext) < 2 {
+				continue
+			}
+			if _, dup := seen[att.URL]; dup {
+				continue
+			}
+			seen[att.URL] = struct{}{}
+
+			lang := "en"
+			switch {
+			case reSubRuFilename.MatchString(att.Filename) || strings.Contains(lowerName, "rus"):
+				lang = "ru"
+			case reSubEnFilename.MatchString(att.Filename) || strings.Contains(lowerName, "eng"):
+				lang = "en"
+			case strings.Contains(lowerName, "jpn") || strings.Contains(lowerName, "ja.") || strings.Contains(lowerName, ".ja."):
+				continue
+			}
+
+			format := strings.ToUpper(ext[1])
+			if format == "SSA" {
+				format = "ASS"
+			}
+			code, label, prio := normalizeSubtitleLangInfo(lang)
+			qScore := 64
+			if format == "ASS" {
+				qScore += 18
+			}
+			if reOfficialFansub.MatchString(entry.Title) {
+				qScore += 12
+			}
+			out = append(out, rankedSubTrack{
+				priority:     prio,
+				qualityScore: qScore,
+				track: catalog.SubtitleTrack{
+					ID:        fmt.Sprintf("tosho-sub-%d", len(out)),
+					Lang:      code,
+					LangLabel: label,
+					URL:       att.URL,
+					Filename:  fmt.Sprintf("%s · %s", entry.Title, att.Filename),
+					Source:    "AnimeTosho · " + format,
+					Format:    format,
+				},
+			})
+			if len(out) >= 12 {
+				return out
+			}
 		}
 	}
 	return out

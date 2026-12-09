@@ -140,3 +140,54 @@ func FuzzParseSubtitles(f *testing.F) {
 		}
 	})
 }
+
+func TestParseASSSkipsNonSpeechAndCleansGenericSpeakers(t *testing.T) {
+	ass := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Oform,,0,0,0,,Фоновая надпись",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Signs,,0,0,0,,Title Card",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Box,,0,0,0,,BOXED",
+		"Dialogue: 0,0:00:10.00,0:00:12.00,Приемы,,0,0,0,,Bankai",
+		"Dialogue: 0,0:00:13.00,0:00:15.00,Default,Надпись,0,0,0,,Магазин 24",
+		"Dialogue: 0,0:00:16.00,0:00:18.00,Default,Оформа,0,0,0,,Вывеска",
+		"Dialogue: 0,0:00:19.00,0:00:21.00,Default,sign,0,0,0,,Door Sign",
+		"Dialogue: 0,0:00:22.00,0:00:24.00,Default,,0,0,0,,{\\p1}m 0 0 l 100 0 100 100{\\p0}",
+		"Dialogue: 0,0:00:25.00,0:00:27.00,Default,*Default,0,0,0,,Обычная реплика без актёра",
+		"Dialogue: 0,0:00:28.00,0:00:30.00,Default,Минэ́ Я́цка,0,0,0,,Привет, мир!",
+	}, "\n")
+
+	res, err := Parse([]byte(ass), "utf-8")
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	if len(res.Cues) != 2 {
+		t.Fatalf("expected 2 speech cues (signs/drawings skipped), got %d: %+v", len(res.Cues), res.Cues)
+	}
+	if res.Cues[0].Speaker != "" || res.Cues[0].Text != "Обычная реплика без актёра" {
+		t.Fatalf("expected *Default speaker cleared, got %+v", res.Cues[0])
+	}
+	if res.Cues[1].Speaker != "Минэ́ Я́цка" {
+		t.Fatalf("expected second speaker preserved before clean, got %+v", res.Cues[1])
+	}
+
+	cases := []struct {
+		in      string
+		want    string
+		gender  string
+		generic bool
+	}{
+		{"растение м", "Растение (М)", "male", true},
+		{"охранник1", "Охранник 1", "", true},
+		{"ж1", "Женщина 1", "female", true},
+		{"Минэ́ Я́цка", "Минэ Яцка", "", false},
+	}
+	for _, tc := range cases {
+		gotName, gotGender, gotGeneric := CleanSpeakerLabel(tc.in)
+		if gotName != tc.want || gotGender != tc.gender || gotGeneric != tc.generic {
+			t.Fatalf("CleanSpeakerLabel(%q) = (%q,%q,%v), want (%q,%q,%v)", tc.in, gotName, gotGender, gotGeneric, tc.want, tc.gender, tc.generic)
+		}
+	}
+}

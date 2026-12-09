@@ -268,3 +268,328 @@ describe('Timeline virtualization windowing', () => {
     }
   });
 });
+
+describe('Unassigned timeline lanes, vertical drag reassign, and fullscreen shortcut', () => {
+  it('routes unassigned cues to UNASSIGNED_LANE_ID during drawing and hit-testing', async () => {
+    const { drawTimelineCanvas, hitTestTimelineCue, UNASSIGNED_LANE_ID } =
+      await import('../components/timeline/timelineRenderer');
+    const drawCalls: Array<{ fn: string; args: unknown[] }> = [];
+    const mockCtx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      globalAlpha: 1,
+      save: () => {},
+      restore: () => {},
+      scale: () => {},
+      setTransform: () => {},
+      rect: () => {},
+      clip: () => {},
+      clearRect: () => {},
+      setLineDash: () => {},
+      strokeRect: () => {},
+      beginPath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      stroke: () => {},
+      fillRect: (...args: unknown[]) => drawCalls.push({ fn: 'fillRect', args }),
+      fillText: (...args: unknown[]) => drawCalls.push({ fn: 'fillText', args }),
+    };
+    const canvas = {
+      width: 0,
+      height: 0,
+      style: { width: '', height: '' },
+      getContext: () => mockCtx,
+    } as unknown as HTMLCanvasElement;
+
+    const lanes = [
+      {
+        id: 'actor-1',
+        label: 'Актёр 1',
+        sub: 'baritone',
+        color: '#84CC16',
+        muted: false,
+        solo: false,
+        kind: 'actor' as const,
+      },
+      {
+        id: UNASSIGNED_LANE_ID,
+        label: 'Без актёра',
+        sub: 'Назначьте в Кастинге',
+        color: '#64748B',
+        muted: false,
+        solo: false,
+        kind: 'unassigned' as const,
+      },
+    ];
+    const sortedCues = [
+      {
+        id: 'cue-free',
+        project_id: 'p1',
+        character_id: 'char-no-actor',
+        start_ms: 1000,
+        end_ms: 4000,
+        text: 'Реплика без актёра',
+        secondary_text: '',
+        status: 'pending' as const,
+        active_take_id: '',
+        review_note: '',
+        sort_order: 0,
+        takes: [],
+      },
+    ];
+
+    drawTimelineCanvas(canvas, 800, 160, {
+      mode: 'actors',
+      lanes,
+      sortedCues,
+      charToActor: new Map([['char-no-actor', '']]),
+      audioTracks: [],
+      peaksCache: {},
+      hasSnapshot: true,
+      selectedCueId: null,
+      currentTimeSec: 0,
+      zoomPxPerSec: 40,
+      scrollStartSec: 0,
+      showWaveform: false,
+      dragState: null,
+    });
+
+    expect(drawCalls.some((c) => c.fn === 'fillText' && c.args[0] === 'Реплика без актёра')).toBe(true);
+    const hit = hitTestTimelineCue(176 + 80, 24 + 38 + 15, {
+      mode: 'actors',
+      lanes,
+      sortedCues,
+      charToActor: new Map([['char-no-actor', '']]),
+      hasSnapshot: true,
+      zoomPxPerSec: 40,
+      scrollStartSec: 0,
+    });
+    expect(hit?.cue.id).toBe('cue-free');
+  });
+
+  it('shows Без актёра lane & Автоподбор button in actors mode and reassigns cue on vertical drag', async () => {
+    const { createApp, nextTick } = await import('vue');
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { vi } = await import('vitest');
+    const { useProjectStore } = await import('../stores/project');
+    const { default: CanvasTimeline } = await import('../components/CanvasTimeline.vue');
+
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    const ctxStub = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      globalAlpha: 1,
+      save: () => {},
+      restore: () => {},
+      scale: () => {},
+      setTransform: () => {},
+      rect: () => {},
+      clip: () => {},
+      clearRect: () => {},
+      setLineDash: () => {},
+      strokeRect: () => {},
+      beginPath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      stroke: () => {},
+      fillRect: () => {},
+      fillText: () => {},
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctxStub as never);
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const projectStore = useProjectStore();
+    projectStore.applySnapshot({
+      project: {
+        id: 'proj-tl',
+        slug: 'tl',
+        folder_name: 'tl_1',
+        title_ru: 'Блич',
+        title_en: 'Bleach',
+        fps_num: 24000,
+        fps_den: 1001,
+        duration_ms: 120_000,
+        created_at: 1000,
+        updated_at: 1000,
+      },
+      media_assets: [],
+      actors: [
+        {
+          id: 'actor-1',
+          project_id: 'proj-tl',
+          name: 'Актёр 1',
+          voice_type: 'tenor',
+          color_hex: '#84CC16',
+          device_latency_ms: 0,
+          discord_user_id: '',
+        },
+      ],
+      characters: [
+        {
+          id: 'char-1',
+          project_id: 'proj-tl',
+          actor_id: '',
+          name: 'Ичиго',
+          role: 'Main',
+          gender: 'male',
+          color_hex: '#3B82F6',
+          muted: false,
+          solo: false,
+          note: '',
+          avatar_url: '',
+          aliases: [],
+        },
+        {
+          id: 'char-2',
+          project_id: 'proj-tl',
+          actor_id: '',
+          name: 'Рукия',
+          role: 'Main',
+          gender: 'female',
+          color_hex: '#EC4899',
+          muted: false,
+          solo: false,
+          note: '',
+          avatar_url: '',
+          aliases: [],
+        },
+      ],
+      cues: [
+        {
+          id: 'cue-1',
+          project_id: 'proj-tl',
+          character_id: 'char-1',
+          start_ms: 0,
+          end_ms: 5000,
+          text: 'Реплика Ичиго',
+          secondary_text: '',
+          status: 'pending',
+          active_take_id: '',
+          review_note: '',
+          sort_order: 0,
+          takes: [],
+        },
+      ],
+      audio_tracks: [],
+      subtitle_styles: [],
+      render_jobs: [],
+      fonts: [],
+    });
+
+    const updateCueSpy = vi.spyOn(projectStore, 'updateCue').mockResolvedValue(undefined);
+
+    const mountEl = document.createElement('div');
+    document.body.appendChild(mountEl);
+    const app = createApp(CanvasTimeline);
+    app.use(pinia);
+    app.mount(mountEl);
+    await nextTick();
+
+    const autoBtn = mountEl.querySelector('[data-testid="timeline-autobalance-btn"]') as HTMLButtonElement | null;
+    expect(autoBtn).not.toBeNull();
+    expect(autoBtn!.textContent).toContain('Автоподбор (1)');
+
+    const canvas = mountEl.querySelector('canvas') as HTMLCanvasElement;
+    Object.defineProperty(canvas, 'clientWidth', { configurable: true, value: 800 });
+    canvas.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        width: 800,
+        height: 152,
+        right: 800,
+        bottom: 152,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    canvas.setPointerCapture = () => {};
+    canvas.hasPointerCapture = () => false;
+    canvas.releasePointerCapture = () => {};
+
+    // Drag vertically from lane 0 (Ичиго, y=42) to lane 1 (Рукия, y=80)
+    canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX: 220, clientY: 42, bubbles: true }));
+    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 220, clientY: 80, bubbles: true }));
+    canvas.dispatchEvent(new MouseEvent('pointerup', { clientX: 220, clientY: 80, bubbles: true }));
+    await nextTick();
+
+    expect(updateCueSpy).toHaveBeenCalledWith('cue-1', expect.objectContaining({ character_id: 'char-2' }));
+
+    app.unmount();
+    mountEl.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('offers switch-to-characters shortcut in FullscreenTimelineOverlay when only unassigned actor lane exists', async () => {
+    const { createApp, nextTick } = await import('vue');
+    const { default: FullscreenTimelineOverlay } = await import('../components/video/FullscreenTimelineOverlay.vue');
+
+    const modes: string[] = [];
+    const mountEl = document.createElement('div');
+    document.body.appendChild(mountEl);
+    const app = createApp(FullscreenTimelineOverlay, {
+      mode: 'actors',
+      currentTimeSec: 0,
+      durationSec: 60,
+      cues: [
+        {
+          id: 'cue-1',
+          project_id: 'p1',
+          character_id: 'c1',
+          start_ms: 1000,
+          end_ms: 3000,
+          text: 'Банкай!',
+          secondary_text: '',
+          status: 'pending',
+          active_take_id: '',
+          review_note: '',
+          sort_order: 0,
+          takes: [],
+        },
+      ],
+      characters: [
+        {
+          id: 'c1',
+          project_id: 'p1',
+          actor_id: '',
+          name: 'Ичиго',
+          role: 'Main',
+          gender: 'male',
+          color_hex: '#3B82F6',
+          muted: false,
+          solo: false,
+          note: '',
+          avatar_url: '',
+          aliases: [],
+        },
+      ],
+      actors: [],
+      selectedCueId: null,
+      loopCueId: null,
+      externalHoverSec: null,
+      'onUpdate:mode': (m: string) => modes.push(m),
+    });
+    app.mount(mountEl);
+    await nextTick();
+
+    const switchBtn = mountEl.querySelector(
+      '[data-testid="fullscreen-switch-to-characters"]'
+    ) as HTMLButtonElement | null;
+    expect(switchBtn).not.toBeNull();
+    switchBtn!.click();
+    await nextTick();
+
+    expect(modes).toEqual(['characters']);
+    app.unmount();
+    mountEl.remove();
+  });
+});

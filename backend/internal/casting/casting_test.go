@@ -325,3 +325,49 @@ func TestSmartAutoBalanceVoiceAffinity(t *testing.T) {
 		t.Fatalf("expected elder commander on bass actor, got %s", byID["c-elder"].ActorID)
 	}
 }
+
+func TestAutoBalanceAndWorkloadWithoutLinkedCues(t *testing.T) {
+	actors := []Actor{
+		{ID: "a1", Name: "Иван", Gender: "male"},
+		{ID: "a2", Name: "Пётр", Gender: "male"},
+		{ID: "a3", Name: "Анна", Gender: "female"},
+	}
+	chars := []Character{
+		{ID: "c1", Name: "Дэндзи", Role: "Main", Gender: "male", ActorID: "a1"},
+		{ID: "c2", Name: "Бим", Role: "Supporting", Gender: "male"},
+		{ID: "c3", Name: "Номо", Role: "Supporting", Gender: "male"},
+		{ID: "c4", Name: "Резе", Role: "Main", Gender: "female"},
+		{ID: "c5", Name: "Макима", Role: "Supporting", Gender: "female"},
+	}
+	cues := []Cue{
+		{ID: "q1", CharacterID: "", StartMs: 1000, EndMs: 2500},
+		{ID: "q2", CharacterID: "", StartMs: 3000, EndMs: 4500},
+	}
+
+	balanced := AutoBalance(cues, chars, actors, ConflictMinGapMs, false)
+	byID := make(map[string]Character, len(balanced))
+	for _, ch := range balanced {
+		byID[ch.ID] = ch
+		if ch.ActorID == "" {
+			t.Fatalf("expected character %s to be assigned when no cues are linked", ch.ID)
+		}
+	}
+	if byID["c1"].ActorID != "a1" {
+		t.Fatalf("expected existing assignment on c1 to be preserved when reassignAll=false, got %s", byID["c1"].ActorID)
+	}
+	if byID["c4"].ActorID != "a3" || byID["c5"].ActorID != "a3" {
+		t.Fatalf("expected female characters on female actor a3, got c4=%s c5=%s", byID["c4"].ActorID, byID["c5"].ActorID)
+	}
+	if byID["c2"].ActorID == "a1" && byID["c3"].ActorID == "a1" {
+		t.Fatalf("expected male characters to be balanced across a1 and a2, got c2=%s c3=%s", byID["c2"].ActorID, byID["c3"].ActorID)
+	}
+
+	report := ComputeWorkloads(cues, balanced, actors)
+	totalAssigned := 0
+	for _, w := range report.Workloads {
+		totalAssigned += w.CharacterCount
+	}
+	if totalAssigned != len(chars) {
+		t.Fatalf("expected all %d assigned characters in workload fallback, got %d", len(chars), totalAssigned)
+	}
+}

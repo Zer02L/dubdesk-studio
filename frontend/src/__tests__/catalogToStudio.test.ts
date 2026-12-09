@@ -1058,3 +1058,91 @@ describe('Player episode switching helpers', () => {
     expect(catalogStore.getAdjacentEpisode(1)).toBeNull();
   });
 });
+
+describe('Stale metadata reset and Cyrillic episode cue matching', () => {
+  it('clears stale mal_id/anidb_id/imdb_id/anilibria_id when opening another title', async () => {
+    setActivePinia(createPinia());
+    const projectStore = useProjectStore();
+    const catalogStore = useCatalogStore();
+
+    projectStore.applySnapshot(
+      makeSnapshot({
+        episode: {
+          id: 'ep-frieren',
+          project_id: 'proj-test',
+          mal_id: 52991,
+          anilibria_id: 9500,
+          anidb_id: 17617,
+          imdb_id: 'tt22248376',
+          media_type: 'anime',
+          season: 1,
+          episode_num: 1,
+          episode_title: 'Ep 1',
+          poster_url: 'https://img/old.jpg',
+        },
+      })
+    );
+
+    const updateMetaSpy = vi.spyOn(projectStore, 'updateProjectMeta').mockResolvedValue(undefined);
+    vi.spyOn(projectStore, 'batchCreateCharacters').mockResolvedValue([] as never);
+    vi.spyOn(projectStore, 'importBestSubtitles').mockResolvedValue({ count: 0 } as never);
+    vi.spyOn(apiClient, 'GET').mockResolvedValue({ data: undefined, error: new Error('stub') } as never);
+
+    const nextItem = makeItem({
+      id: 'kitsu:49000',
+      title_ru: 'Ночь дурака',
+      title_en: 'Fool Night',
+      mal_id: 0,
+      imdb_id: '',
+      anilibria_id: 0,
+      anidb_id: 0,
+      poster: '',
+    });
+
+    await catalogStore.openItemInStudio(nextItem, {
+      season: 1,
+      episodeNum: 4,
+      existingDetails: {
+        item: nextItem,
+        characters: [{ id: 'c1', name: 'Ё Кунибэ', role: 'Main', aliases: [] }],
+        episodes: [{ season: 1, number: 4, title: 'Серия 4' }],
+      },
+      preferredVideo: {
+        id: 'v1',
+        provider: 'test',
+        source_label: 'Test',
+        title: 'Fool Night - 04',
+        stream_url: 'https://example.com/fn04.m3u8',
+        stream_type: 'hls',
+        quality: '1080p',
+        is_original_audio: true,
+        has_russian_dub: false,
+        has_subtitles: false,
+        proxy_required: false,
+        score: 90,
+      },
+    });
+
+    expect(updateMetaSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title_ru: 'Ночь дурака',
+        mal_id: 0,
+        imdb_id: '',
+        anilibria_id: 0,
+        anidb_id: 0,
+        poster_url: '',
+      })
+    );
+  });
+
+  it('matches Cyrillic inflections, stress marks, and Polivanov/Hepburn spelling in episode cues', async () => {
+    const { filterCharactersByEpisodeCues } = await import('../stores/catalog/characterMatching');
+    const chars = [
+      { id: 'c-kamiya', name: 'Тосиро Камия', role: 'Main', gender: 'male', aliases: [], source: 'AniDB' },
+      { id: 'c-mine', name: 'Минэ Яцука', role: 'Supporting', gender: 'female', aliases: [], source: 'AniDB' },
+      { id: 'c-akira', name: 'Акира Яцука', role: 'Supporting', gender: 'male', aliases: [], source: 'AniDB' },
+    ];
+    const cues = [{ text: 'Послушай, Тоширо, документы Камии уже у Минэ́.', secondary_text: '' }];
+    expect(filterCharactersByEpisodeCues(chars, cues).map((c) => c.id)).toEqual(['c-kamiya', 'c-mine']);
+  });
+});

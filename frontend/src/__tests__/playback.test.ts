@@ -7,7 +7,12 @@ import { selectPreferredHlsLevel } from '../components/video/useVideoEngines';
 import { useProjectStore } from '../stores/project';
 import { useRoomStore } from '../stores/room';
 import { useTransportStore } from '../stores/transport';
-import { formatVideoSourceSite, isPriorityVideoSource, VIDEO_PROVIDER_SITE_MAP } from '../utils/studioConstants';
+import {
+  formatVideoSourceSite,
+  isPriorityVideoSource,
+  streamAvailabilityBadge,
+  VIDEO_PROVIDER_SITE_MAP,
+} from '../utils/studioConstants';
 
 function makeSnapshot(): ProjectSnapshotDTO {
   return {
@@ -396,11 +401,33 @@ describe('VideoMonitor playback and room sync regressions', () => {
     });
   });
 
-  it('maps ru_yummyanime to ru.yummyani.me as a priority video source', () => {
+  it('maps YummyAnime and its official mirrors as priority video sources', () => {
     expect(VIDEO_PROVIDER_SITE_MAP.ru_yummyanime).toBe('ru.yummyani.me');
     expect(formatVideoSourceSite('ru_yummyanime')).toBe('ru.yummyani.me');
     expect(isPriorityVideoSource('ru_yummyanime')).toBe(true);
+    expect(isPriorityVideoSource('yummyanime_tv')).toBe(true);
+    expect(isPriorityVideoSource('kodik_yummy')).toBe(true);
     expect(isPriorityVideoSource(undefined, 'ru.yummyani.me')).toBe(true);
+    expect(isPriorityVideoSource(undefined, 'old.yummyani.me')).toBe(true);
+    expect(isPriorityVideoSource(undefined, 'yummyanime.tv')).toBe(true);
+    expect(isPriorityVideoSource(undefined, 'api.yani.tv')).toBe(true);
+    expect(isPriorityVideoSource('anisubtv', 'anisub.tv')).toBe(false);
+    expect(isPriorityVideoSource('nyaa_torrserve', 'nyaa.si')).toBe(false);
+  });
+
+  it('formats stream availability indicators for available, unavailable and unknown states', () => {
+    expect(streamAvailabilityBadge({ availability: 'available' })).toMatchObject({
+      label: 'Доступен',
+    });
+    expect(streamAvailabilityBadge({ availability: 'unavailable', availability_error: 'HTTP 404' })).toMatchObject({
+      label: 'Недоступен · HTTP 404',
+    });
+    expect(streamAvailabilityBadge({ availability: 'unavailable' })).toMatchObject({
+      label: 'Недоступен',
+    });
+    expect(streamAvailabilityBadge({})).toMatchObject({
+      label: 'Не проверен',
+    });
   });
 
   it('renders episode switcher in MonitorHeaderBar and steps to next/previous episode', async () => {

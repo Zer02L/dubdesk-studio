@@ -6,11 +6,9 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/casting"
-	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store/sqlc"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/subtitles"
@@ -149,124 +147,6 @@ func (s *Server) importSecondarySubtitles(ctx context.Context, projectID string,
 	})
 }
 
-type charNameMatcher struct {
-	byKey                map[string]*sqlc.Character
-	firstNameCand        map[string]*sqlc.Character
-	firstNameAmbiguous   map[string]bool
-	uniqueTokenCand      map[string]*sqlc.Character
-	uniqueTokenAmbiguous map[string]bool
-}
-
-func newCharNameMatcher(capacity int) *charNameMatcher {
-	return &charNameMatcher{
-		byKey:                make(map[string]*sqlc.Character, capacity*6),
-		firstNameCand:        make(map[string]*sqlc.Character),
-		firstNameAmbiguous:   make(map[string]bool),
-		uniqueTokenCand:      make(map[string]*sqlc.Character),
-		uniqueTokenAmbiguous: make(map[string]bool),
-	}
-}
-
-func sortedCharTokenKey(raw string) string {
-	fields := strings.Fields(catalog.NormalizeTitle(raw))
-	if len(fields) < 2 {
-		return ""
-	}
-	sort.Strings(fields)
-	return strings.Join(fields, "|")
-}
-
-func (m *charNameMatcher) register(ch *sqlc.Character, aliases []string) {
-	names := append([]string{ch.Name}, aliases...)
-	for _, raw := range names {
-		lower := strings.ToLower(strings.TrimSpace(raw))
-		if lower == "" {
-			continue
-		}
-		m.byKey[lower] = ch
-		if norm := catalog.NormalizeCharNameKey(raw); norm != "" {
-			m.byKey[norm] = ch
-		}
-		if tokKey := sortedCharTokenKey(raw); tokKey != "" {
-			m.byKey[tokKey] = ch
-		}
-		fields := strings.Fields(lower)
-		if len(fields) > 0 && len([]rune(fields[0])) >= 3 {
-			tok := fields[0]
-			if prev, ok := m.firstNameCand[tok]; ok && prev.ID != ch.ID {
-				m.firstNameAmbiguous[tok] = true
-			} else if !m.firstNameAmbiguous[tok] {
-				m.firstNameCand[tok] = ch
-			}
-		}
-		for _, tok := range strings.Fields(catalog.NormalizeTitle(raw)) {
-			if len([]rune(tok)) < 3 {
-				continue
-			}
-			if prev, ok := m.uniqueTokenCand[tok]; ok && prev.ID != ch.ID {
-				m.uniqueTokenAmbiguous[tok] = true
-			} else if !m.uniqueTokenAmbiguous[tok] {
-				m.uniqueTokenCand[tok] = ch
-			}
-		}
-	}
-}
-
-func (m *charNameMatcher) find(name string, aliases ...string) *sqlc.Character {
-	candidates := append([]string{name}, aliases...)
-	for _, raw := range candidates {
-		lower := strings.ToLower(strings.TrimSpace(raw))
-		if lower == "" {
-			continue
-		}
-		if ch, ok := m.byKey[lower]; ok {
-			return ch
-		}
-		if norm := catalog.NormalizeCharNameKey(raw); norm != "" {
-			if ch, ok := m.byKey[norm]; ok {
-				return ch
-			}
-		}
-		if tokKey := sortedCharTokenKey(raw); tokKey != "" {
-			if ch, ok := m.byKey[tokKey]; ok {
-				return ch
-			}
-		}
-	}
-	for _, raw := range candidates {
-		lower := strings.ToLower(strings.TrimSpace(raw))
-		if lower == "" {
-			continue
-		}
-		if !m.firstNameAmbiguous[lower] {
-			if ch, ok := m.firstNameCand[lower]; ok {
-				return ch
-			}
-		}
-	}
-	for _, raw := range candidates {
-		var matched *sqlc.Character
-		conflict := false
-		for _, tok := range strings.Fields(catalog.NormalizeTitle(raw)) {
-			if len([]rune(tok)) < 3 || m.uniqueTokenAmbiguous[tok] {
-				continue
-			}
-			if cand, exists := m.uniqueTokenCand[tok]; exists {
-				if matched == nil {
-					matched = cand
-				} else if matched.ID != cand.ID {
-					conflict = true
-					break
-				}
-			}
-		}
-		if matched != nil && !conflict {
-			return matched
-		}
-	}
-	return nil
-}
-
 func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, parsed subtitles.ParseResult) error {
 	existingChars, err := s.deps.DB.ReadQ.ListCharactersByProject(ctx, proj.ID)
 	if err != nil {
@@ -278,15 +158,48 @@ func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, 
 			return err
 		}
 		matcher := newCharNameMatcher(len(existingChars))
-
-		var mainPool []sqlc.Character
 		for i := range existingChars {
 			ch := existingChars[i]
 			matcher.register(&existingChars[i], decodeAliasesJSON(ch.AliasesJson))
-			mainPool = append(mainPool, ch)
 		}
 
-		if len(mainPool) == 0 {
+		isDubberTrack := detectDubberNicknameTrack(parsed.Cues, matcher, existingChars)
+		var dubberResolved map[string]sqlc.Character
+		if isDubberTrack {
+			dubberResolved = resolveDubberClusters(parsed.Cues, existingChars, matcher)
+		}
+
+		episodePool := buildEpisodePool(parsed.Cues, existingChars)
+		if len(episodePool) == 0 && len(existingChars) > 0 {
+			episodePool = existingChars[:min(len(existingChars), 6)]
+		}
+
+		// Pre-collect dialogue cues per cleaned speaker name so gender inference
+		// and Main/Supporting role classification use the character's full episode lines.
+		speakerCues := make(map[string][]casting.Cue)
+		for _, c := range parsed.Cues {
+			if c.Speaker == "" {
+				continue
+			}
+			cleanSp, _, _ := subtitles.CleanSpeakerLabel(c.Speaker)
+			key := strings.ToLower(strings.TrimSpace(cleanSp))
+			if key == "" {
+				key = strings.ToLower(strings.TrimSpace(c.Speaker))
+			}
+			if key != "" {
+				speakerCues[key] = append(speakerCues[key], casting.Cue{
+					StartMs: c.StartMs,
+					EndMs:   c.EndMs,
+					Text:    c.Text,
+				})
+			}
+		}
+		updatedCharGender := make(map[string]bool)
+
+		ensureFallbackPool := func() error {
+			if len(episodePool) > 0 {
+				return nil
+			}
 			for idx, defName := range []string{"Главный герой", "Собеседник 1", "Собеседник 2"} {
 				role := "Main"
 				if idx == 2 {
@@ -305,49 +218,149 @@ func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, 
 					return err
 				}
 				matcher.register(&ch, nil)
-				mainPool = append(mainPool, ch)
+				episodePool = append(episodePool, ch)
 			}
+			return nil
 		}
 
-		uniqueCharCount := len(mainPool)
+		uniqueCharCount := len(existingChars)
 		autoIdx := 0
+		prevCharID := ""
 		maxEndMs := proj.DurationMs
 		for i, c := range parsed.Cues {
 			var charID string
 			if c.Speaker != "" {
-				hit := matcher.find(c.Speaker)
+				cleanSp, genderHint, isGeneric := subtitles.CleanSpeakerLabel(c.Speaker)
+				var hit *sqlc.Character
+
+				if isDubberTrack && !isGeneric && cleanSp != "" {
+					if rc, ok := dubberResolved[cleanSp]; ok {
+						copyChar := rc
+						hit = &copyChar
+					}
+				}
 				if hit == nil {
-					role := "Supporting"
-					if uniqueCharCount < 4 {
-						role = "Main"
-					}
-					ch, err := q.CreateCharacter(ctx, sqlc.CreateCharacterParams{
-						ID:          "char-" + uuid.NewString()[:8],
-						ProjectID:   proj.ID,
-						Name:        c.Speaker,
-						Role:        role,
-						Gender:      casting.InferCharacterGender(casting.Character{Name: c.Speaker}, nil),
-						ColorHex:    studioPalette[uniqueCharCount%len(studioPalette)],
-						AliasesJson: "[]",
-					})
-					if err != nil {
-						return err
-					}
-					uniqueCharCount++
-					matcher.register(&ch, nil)
-					hit = &ch
+					hit = matcher.find(c.Speaker)
 				}
-				charID = hit.ID
+				if hit == nil && cleanSp != "" && cleanSp != c.Speaker {
+					hit = matcher.find(cleanSp)
+				}
+				if hit == nil {
+					hit = resolveCompoundSpeaker(c.Speaker, matcher)
+				}
+				if hit == nil {
+					if isDubberTrack && !isGeneric && subtitles.IsKnownDubberNickname(cleanSp) && len(episodePool) > 0 {
+						cueGender := casting.InferCharacterGender(casting.Character{}, []casting.Cue{{StartMs: c.StartMs, EndMs: c.EndMs, Text: c.Text}})
+						autoIdx = chooseGenderCompatibleInPool(episodePool, (autoIdx+1)%len(episodePool), cueGender)
+						charID = episodePool[autoIdx].ID
+					} else {
+						displayName := cleanSp
+						if displayName == "" {
+							displayName = strings.TrimSpace(c.Speaker)
+						}
+						spKey := strings.ToLower(strings.TrimSpace(displayName))
+						cuesForSp := speakerCues[spKey]
+						role := "Supporting"
+						if !isGeneric && (len(cuesForSp) >= 12 || (len(cuesForSp) >= 5 && len(cuesForSp)*12 >= len(parsed.Cues)) || (len(parsed.Cues) < 20 && uniqueCharCount < 3)) {
+							role = "Main"
+						}
+						gender := casting.InferCharacterGender(casting.Character{Name: displayName}, cuesForSp)
+						if (gender == "" || gender == "neutral") && genderHint != "" {
+							gender = genderHint
+						}
+						ch, err := q.CreateCharacter(ctx, sqlc.CreateCharacterParams{
+							ID:          "char-" + uuid.NewString()[:8],
+							ProjectID:   proj.ID,
+							Name:        displayName,
+							Role:        role,
+							Gender:      gender,
+							ColorHex:    studioPalette[uniqueCharCount%len(studioPalette)],
+							AliasesJson: "[]",
+						})
+						if err != nil {
+							return err
+						}
+						uniqueCharCount++
+						matcher.register(&ch, nil)
+						hit = &ch
+					}
+				}
+				if hit != nil {
+					if !updatedCharGender[hit.ID] && (hit.Gender == "" || hit.Gender == "neutral") {
+						updatedCharGender[hit.ID] = true
+						spKey := strings.ToLower(strings.TrimSpace(cleanSp))
+						if spKey == "" {
+							spKey = strings.ToLower(strings.TrimSpace(hit.Name))
+						}
+						inferred := casting.InferCharacterGender(casting.Character{Name: hit.Name}, speakerCues[spKey])
+						if (inferred == "" || inferred == "neutral") && genderHint != "" {
+							inferred = genderHint
+						}
+						if inferred == "male" || inferred == "female" {
+							if uCh, uErr := q.UpdateCharacter(ctx, sqlc.UpdateCharacterParams{
+								Name:        hit.Name,
+								Role:        hit.Role,
+								Gender:      inferred,
+								ActorID:     hit.ActorID,
+								ColorHex:    hit.ColorHex,
+								Muted:       hit.Muted,
+								Solo:        hit.Solo,
+								Note:        hit.Note,
+								AvatarUrl:   hit.AvatarUrl,
+								AliasesJson: hit.AliasesJson,
+								ID:          hit.ID,
+							}); uErr == nil {
+								hit = &uCh
+							}
+						}
+					}
+					charID = hit.ID
+				}
 			} else {
-				if i > 0 {
-					prev := parsed.Cues[i-1]
-					gap := c.StartMs - prev.EndMs
-					if strings.HasPrefix(c.Text, "-") || strings.HasPrefix(c.Text, "—") || gap > 1200 || (i%2 == 0 && gap > 350) {
-						autoIdx = (autoIdx + 1) % min(len(mainPool), 6)
-					}
+				if err := ensureFallbackPool(); err != nil {
+					return err
 				}
-				charID = mainPool[autoIdx].ID
+				if hit := findSelfIntroMatch(c.Text, matcher); hit != nil {
+					charID = hit.ID
+					for pi, pc := range episodePool {
+						if pc.ID == hit.ID {
+							autoIdx = pi
+							break
+						}
+					}
+				} else {
+					cueGender := casting.InferCharacterGender(casting.Character{}, []casting.Cue{{StartMs: c.StartMs, EndMs: c.EndMs, Text: c.Text}})
+					if i > 0 {
+						prev := parsed.Cues[i-1]
+						gap := c.StartMs - prev.EndMs
+						prevQuestion := strings.HasSuffix(strings.TrimSpace(stripStressMarks(prev.Text)), "?")
+						dashStart := strings.HasPrefix(c.Text, "-") || strings.HasPrefix(c.Text, "—")
+						shouldSwitch := dashStart || prevQuestion || gap > 900 || (i%2 == 0 && gap > 300)
+						vocAssigned := false
+						if shouldSwitch && prevCharID != "" && gap <= 4500 && !reThirdPersonObj.MatchString(c.Text) {
+							if vocID, strong := findVocativeCharMention(prev.Text, episodePool); vocID != "" && strong && vocID != prevCharID {
+								for pi, pc := range episodePool {
+									if pc.ID == vocID {
+										autoIdx = pi
+										vocAssigned = true
+										break
+									}
+								}
+							}
+						}
+						if shouldSwitch && !vocAssigned {
+							autoIdx = (autoIdx + 1) % len(episodePool)
+							autoIdx = chooseGenderCompatibleInPool(episodePool, autoIdx, cueGender)
+						} else if !vocAssigned {
+							autoIdx = chooseGenderCompatibleInPool(episodePool, autoIdx, cueGender)
+						}
+					} else {
+						autoIdx = chooseGenderCompatibleInPool(episodePool, autoIdx, cueGender)
+					}
+					charID = episodePool[autoIdx].ID
+				}
 			}
+			prevCharID = charID
 
 			endMs := max(c.StartMs+400, c.EndMs)
 			if endMs > maxEndMs {

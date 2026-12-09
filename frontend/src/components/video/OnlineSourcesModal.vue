@@ -15,11 +15,16 @@ export function streamCleanBadge(src: OnlineVideoSource): { label: string; cls: 
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Loader2, Sparkles } from '@lucide/vue';
+import { Loader2, ShieldCheck, Sparkles } from '@lucide/vue';
 import { apiClient, normalizeVideosResponse } from '../../api/client';
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
-import { formatVideoSourceSite, isPriorityVideoSource, resolveStreamKind } from '../../utils/studioConstants';
+import {
+  formatVideoSourceSite,
+  isPriorityVideoSource,
+  resolveStreamKind,
+  streamAvailabilityBadge,
+} from '../../utils/studioConstants';
 import BaseModal from '../ui/BaseModal.vue';
 
 const props = defineProps<{
@@ -35,6 +40,7 @@ const projectStore = useProjectStore();
 const toastStore = useToastStore();
 
 const loadingOnline = ref(false);
+const checkingAvailability = ref(false);
 const withoutSubsOnly = ref(false);
 const onlineSources = ref<OnlineVideoSource[]>([]);
 
@@ -47,6 +53,8 @@ const displayedSources = computed(() => {
   if (!withoutSubsOnly.value) return rawSources.value;
   return rawSources.value.filter((src) => !src.has_subtitles && (!src.subtitle_mode || src.subtitle_mode === 'none'));
 });
+const availableCount = computed(() => displayedSources.value.filter((s) => s.availability === 'available').length);
+const unavailableCount = computed(() => displayedSources.value.filter((s) => s.availability === 'unavailable').length);
 
 watch(
   () => [
@@ -108,6 +116,27 @@ async function fetchOnlineVideos(): Promise<void> {
   }
 }
 
+async function checkAvailability(): Promise<void> {
+  if (rawSources.value.length === 0 || checkingAvailability.value) return;
+  checkingAvailability.value = true;
+  try {
+    const { data } = await apiClient.POST('/api/catalog/videos/check', {
+      body: { sources: rawSources.value },
+    });
+    if (data?.sources) {
+      const next = normalizeVideosResponse({ sources: data.sources, statuses: [] }).sources.filter(
+        (src) => !src.has_russian_dub
+      );
+      onlineSources.value = next;
+      emit('sources-loaded', next);
+    }
+  } catch {
+    toastStore.error('Не удалось проверить доступность потоков');
+  } finally {
+    checkingAvailability.value = false;
+  }
+}
+
 function chooseOnlineSource(src: OnlineVideoSource): void {
   const site = formatVideoSourceSite(src.provider, src.source_site, src.stream_url);
   void projectStore.persistOnlineVideoSource(
@@ -143,6 +172,17 @@ function chooseOnlineSource(src: OnlineVideoSource): void {
           <span>Без вшитых сабов</span>
         </label>
         <button
+          v-if="rawSources.length > 0"
+          type="button"
+          :disabled="loadingOnline || checkingAvailability"
+          class="inline-flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] text-ink hover:border-ready/60 disabled:opacity-50"
+          @click="checkAvailability"
+        >
+          <Loader2 v-if="checkingAvailability" class="h-3 w-3 animate-spin text-ready" />
+          <ShieldCheck v-else class="h-3 w-3 text-ready" />
+          <span>{{ checkingAvailability ? 'Проверка...' : 'Проверить' }}</span>
+        </button>
+        <button
           type="button"
           class="rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] text-ink hover:border-amber/60"
           @click="fetchOnlineVideos"
@@ -154,26 +194,43 @@ function chooseOnlineSource(src: OnlineVideoSource): void {
 
     <div v-if="loadingOnline" class="flex items-center justify-center gap-2 py-8 text-xs text-ink-muted">
       <Loader2 class="h-4 w-4 animate-spin text-amber" />
-      <span>Поиск на anisub.tv, ru.yummyani.me, yummyanime.tv, jutsu.tv...</span>
+      <span>Поиск на ru.yummyani.me, yummyanime.tv, anisub.tv, jutsu.tv...</span>
     </div>
     <div v-else-if="displayedSources.length === 0" class="py-8 text-center text-xs text-ink-muted">
       Потоки не найдены. Попробуйте снять фильтр «Без вшитых сабов» или вставьте URL вручную.
     </div>
     <div v-else class="space-y-1.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-1 text-[10px] text-ink-muted">
+        <span>
+          Доступно: <strong class="text-ready">{{ availableCount }}</strong> из {{ displayedSources.length
+          }}<template v-if="unavailableCount > 0">
+            · Недоступно: <strong class="text-record">{{ unavailableCount }}</strong></template
+          >
+        </span>
+      </div>
       <button
         v-for="src in displayedSources"
         :key="src.id"
         type="button"
         class="w-full rounded border p-2 text-left transition-colors"
-        :class="
+        :class="[
           src.stream_url === projectStore.activeVideoUrl
             ? 'border-amber bg-amber/10'
-            : 'border-hairline bg-elevated hover:border-amber/60 hover:bg-hover'
-        "
+            : 'border-hairline bg-elevated hover:border-amber/60 hover:bg-hover',
+          src.availability === 'unavailable' ? 'opacity-65' : '',
+        ]"
         @click="chooseOnlineSource(src)"
       >
         <div class="flex flex-wrap items-center justify-between gap-1.5">
           <div class="flex min-w-0 items-center gap-1">
+            <span
+              class="inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono-tabular text-[9px] font-semibold"
+              :class="streamAvailabilityBadge(src).cls"
+              :title="streamAvailabilityBadge(src).title"
+            >
+              <span class="h-1.5 w-1.5 rounded-full" :class="streamAvailabilityBadge(src).dotCls" />
+              {{ streamAvailabilityBadge(src).label }}
+            </span>
             <span
               class="shrink-0 rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-amber"
             >

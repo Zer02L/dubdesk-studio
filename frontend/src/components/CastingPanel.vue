@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import { ArrowLeft, Film, Mic, Play, Subtitles, Users } from '@lucide/vue';
 import { proxiedImageUrl } from '../api/client';
 import { useCatalogStore } from '../stores/catalog';
-import { charactersInCurrentEpisode, useProjectStore } from '../stores/project';
+import { effectiveCastCharacters, useProjectStore } from '../stores/project';
 import RoleAssignmentList from './casting/RoleAssignmentList.vue';
 import ActorWorkloadPanel from './casting/ActorWorkloadPanel.vue';
 
@@ -22,7 +22,7 @@ const mobileSection = ref<'roles' | 'actors'>('roles');
 const snap = computed(() => projectStore.snapshot);
 const prep = computed(() => catalogStore.episodePrep);
 
-const episodeCast = computed(() => charactersInCurrentEpisode(snap.value));
+const episodeCast = computed(() => effectiveCastCharacters(snap.value));
 const assignedRolesCount = computed(() => episodeCast.value.filter((ch) => Boolean(ch.actor_id)).length);
 const totalRolesCount = computed(() => episodeCast.value.length);
 const actorsCount = computed(() => snap.value?.actors.length || 0);
@@ -154,10 +154,21 @@ const cuesCount = computed(() => (snap.value?.cues || []).length);
             </span>
 
             <span
-              class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-hairline bg-elevated px-2 py-0.5 text-ink-muted"
+              class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 py-0.5 font-semibold"
+              :class="
+                prep?.subtitleStatus === 'loading'
+                  ? 'border-amber/40 bg-amber/10 text-amber'
+                  : cuesCount === 0
+                    ? 'border-record/40 bg-record/10 text-record'
+                    : 'border-hairline bg-elevated text-ink-muted'
+              "
             >
-              <Subtitles class="h-3 w-3 shrink-0 text-teal" />
-              <span>Титры: {{ cuesCount }} репл.</span>
+              <Subtitles class="h-3 w-3 shrink-0" :class="cuesCount > 0 ? 'text-teal' : ''" />
+              <span v-if="prep?.subtitleStatus === 'loading'">Поиск субтитров с ролями…</span>
+              <span v-else-if="cuesCount === 0">Субтитров нет</span>
+              <span v-else>
+                Титры: {{ cuesCount }} репл.{{ prep?.subtitleLang ? ` · ${prep.subtitleLang.toUpperCase()}` : '' }}
+              </span>
             </span>
 
             <span
@@ -198,6 +209,21 @@ const cuesCount = computed(() => (snap.value?.cues || []).length);
           <Play class="h-3.5 w-3.5 shrink-0 fill-current" />
           <span>Перейти в плеер и к озвучке →</span>
         </button>
+      </div>
+    </div>
+
+    <!-- No quality speaker-attributed subtitles banner -->
+    <div
+      v-if="cuesCount === 0 && prep?.subtitleStatus !== 'loading'"
+      data-testid="no-subtitles-banner"
+      class="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-record/40 bg-record/10 px-3 py-2 text-[11px] text-record"
+    >
+      <div class="flex items-center gap-2">
+        <Subtitles class="h-3.5 w-3.5 shrink-0" />
+        <span>
+          <strong>Субтитров нет:</strong> качественные субтитры с указанием персонажей (RU или EN) не найдены. Вы можете
+          загрузить файл субтитров вручную в плеере или выбрать другую дорожку в каталоге.
+        </span>
       </div>
     </div>
 

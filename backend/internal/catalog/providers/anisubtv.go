@@ -146,7 +146,7 @@ func SearchAnisubTvEpisode(ctx context.Context, client *http.Client, titleEn, ti
 			slugWords := strings.NewReplacer("-", " ", "_", " ").Replace(slug)
 			combined := alt + " " + h3Title + " " + slugWords
 
-			if reNSFWBlock.MatchString(combined) || HasWrongSeasonMarker(combined, season) {
+			if reNSFWBlock.MatchString(combined) || HasWrongSeasonMarker(combined, season) || HasUnexpectedSequelWords(alt, compareTerms) || HasUnexpectedSequelWords(h3Title, compareTerms) {
 				continue
 			}
 

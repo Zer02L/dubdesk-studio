@@ -29,6 +29,11 @@ var allowedSubtitleHosts = []string{
 	"api.opensubtitles.com",
 	"smotret-anime.co",
 	"smotret-anime.com",
+	"smotret-anime.ru",
+	"anime-365.ru",
+	"feed.animetosho.org",
+	"animetosho.org",
+	"storage.animetosho.org",
 	"www.subtitlecat.com",
 	"subtitlecat.com",
 	"api.subdl.com",
@@ -40,12 +45,14 @@ var allowedSubtitleHosts = []string{
 	"watchflix.tech",
 	"anisub.tv",
 	"anilibria.top",
+	"interkh.com",
+	"fbphdplay.top",
+	"fbcdnplayer.com",
 }
 
 var (
 	reArrowTimingLine = regexp.MustCompile(`\d{1,2}:\d{2}[.,]\d{1,3}\s*-->\s*`)
 	reAssDialogueLine = regexp.MustCompile(`(?im)^dialogue\s*:`)
-	reAssNamedSpeaker = regexp.MustCompile(`(?im)^dialogue\s*:[^,\n]*,[^,\n]*,[^,\n]*,[^,\n]*,([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 _.-]{1,24}),`)
 	reMicroDVDBracket = regexp.MustCompile(`\{\d+\}\{\d+\}`)
 	reSubtitleAdLine  = regexp.MustCompile(`(?i)(?:sync(?:ed)?\s+and\s+corrections?|corrected\s+by|subtitles?\s+by|www\.|https?://|opensubtitles|yifysubtitles|subdl\.com|subscene\.com)`)
 )
@@ -204,13 +211,68 @@ func SubtitleCandidateScore(tr catalog.SubtitleTrack) float64 {
 	return catalog.SubtitleCandidateScore(tr)
 }
 
-func scoreDownloadedSubtitleQuality(text, expectedLang string) float64 {
-	arrows := len(reArrowTimingLine.FindAllStringIndex(text, -1))
-	assLines := len(reAssDialogueLine.FindAllStringIndex(text, -1))
-	cueCount := max(arrows, assLines)
-	if cueCount < 3 {
-		return -1
+func buildCastLookupSets(castNames []string) (exactKeys, phoneticKeys, tokenKeys map[string]struct{}) {
+	if len(castNames) == 0 {
+		return nil, nil, nil
 	}
+	exactKeys = make(map[string]struct{}, len(castNames)*2)
+	phoneticKeys = make(map[string]struct{}, len(castNames)*2)
+	tokenKeys = make(map[string]struct{}, len(castNames)*3)
+	for _, raw := range castNames {
+		if k := catalog.NormalizeCharNameKey(raw); k != "" {
+			exactKeys[k] = struct{}{}
+		}
+		if pk := catalog.PhoneticCharKey(raw); len(pk) >= 3 {
+			phoneticKeys[pk] = struct{}{}
+		}
+		for _, tok := range catalog.TokenizeTitle(raw) {
+			if len([]rune(tok)) >= 3 {
+				tokenKeys[tok] = struct{}{}
+				if ptk := catalog.PhoneticCharKey(tok); len(ptk) >= 4 {
+					phoneticKeys[ptk] = struct{}{}
+				}
+			}
+		}
+	}
+	return exactKeys, phoneticKeys, tokenKeys
+}
+
+func speakerMatchesCastSets(cleanSp string, exactKeys, phoneticKeys, tokenKeys map[string]struct{}) bool {
+	if len(exactKeys) == 0 {
+		return false
+	}
+	if _, ok := exactKeys[catalog.NormalizeCharNameKey(cleanSp)]; ok {
+		return true
+	}
+	if pk := catalog.PhoneticCharKey(cleanSp); len(pk) >= 3 {
+		if _, ok := phoneticKeys[pk]; ok {
+			return true
+		}
+	}
+	for _, tok := range catalog.TokenizeTitle(cleanSp) {
+		if len([]rune(tok)) < 3 {
+			continue
+		}
+		if _, ok := tokenKeys[tok]; ok {
+			return true
+		}
+		if ptk := catalog.PhoneticCharKey(tok); len(ptk) >= 4 {
+			if _, ok := phoneticKeys[ptk]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func scoreDownloadedSubtitleQualityWithCast(text, expectedLang string, castNames []string) float64 {
+	return ScoreSubtitleQualityWithCast(text, expectedLang, castNames)
+}
+
+// ScoreSubtitleQualityWithCast evaluates whether a subtitle payload is a quality,
+// speaker-attributed track (ASS/SRT/VTT with real character names). Tracks without
+// character attribution or with only dubber nicknames return -1.
+func ScoreSubtitleQualityWithCast(text, expectedLang string, castNames []string) float64 {
 	if expectedLang == "ru" {
 		cyrCount, latCount := 0, 0
 		for _, r := range text {
@@ -226,19 +288,73 @@ func scoreDownloadedSubtitleQuality(text, expectedLang string) float64 {
 		}
 	}
 
-	score := min(80.0, float64(cueCount)*0.4)
+	parsed, err := subtitles.Parse([]byte(text), "auto")
+	if err != nil {
+		return -1
+	}
+	cueCount := len(parsed.Cues)
+	if cueCount < 3 {
+		return -1
+	}
+
+	exactKeys, phoneticKeys, tokenKeys := buildCastLookupSets(castNames)
+	nonDubberSpeakers := make(map[string]struct{})
+	dubberSpeakers := make(map[string]struct{})
+	attributedLines := 0
+	dubberLines := 0
+	matchedCast := 0
+
+	for _, cue := range parsed.Cues {
+		speaker := strings.TrimSpace(cue.Speaker)
+		if speaker == "" {
+			continue
+		}
+		cleanSp, _, isGeneric := subtitles.CleanSpeakerLabel(speaker)
+		if cleanSp == "" {
+			continue
+		}
+		isCastMatch := speakerMatchesCastSets(cleanSp, exactKeys, phoneticKeys, tokenKeys)
+		if !isCastMatch && subtitles.IsKnownDubberNickname(cleanSp) {
+			dubberSpeakers[strings.ToLower(cleanSp)] = struct{}{}
+			dubberLines++
+			continue
+		}
+		attributedLines++
+		if isCastMatch {
+			matchedCast++
+		}
+		if !isGeneric {
+			nonDubberSpeakers[strings.ToLower(cleanSp)] = struct{}{}
+		}
+	}
+
+	dubberCount := len(dubberSpeakers)
+	hasRealChars := attributedLines >= 2 && (matchedCast >= 1 ||
+		(len(nonDubberSpeakers) >= 2 && attributedLines*4 >= cueCount && (dubberCount < 2 || len(nonDubberSpeakers) > dubberCount)))
+	if !hasRealChars {
+		return -1
+	}
+
+	assLines := len(reAssDialogueLine.FindAllStringIndex(text, -1))
+	score := min(52.0, float64(cueCount)*0.3)
 	if cueCount >= 35 {
-		score += 25
+		score += 12
 	}
 	if cueCount >= 90 {
-		score += 8
+		score += 4
 	}
 	if assLines >= 20 {
-		score += 18
+		score += 8
 	}
-	if reAssNamedSpeaker.MatchString(text) {
+	if matchedCast >= 1 {
+		score += 24
+	} else {
 		score += 16
 	}
+	if dubberCount >= 2 && matchedCast == 0 && dubberLines >= 3 {
+		score -= 16
+	}
+
 	// Credit reliable structure but penalize ad/sync banners from subtitle farms.
 	if ads := len(reSubtitleAdLine.FindAllString(text, -1)); ads > 0 {
 		score -= min(24, float64(ads)*2)
@@ -247,7 +363,9 @@ func scoreDownloadedSubtitleQuality(text, expectedLang string) float64 {
 }
 
 var (
-	reSubEpExplicit = regexp.MustCompile(`(?i)(?:\bS\d{1,2}E(\d{1,4})\b|\bE(\d{1,4})\b|(?:\s-\s)(\d{1,4})(?:\s|\[|\(|$))`)
+	reSubSEExplicit = regexp.MustCompile(`(?i)(?:\bS(\d{1,2})[._\-\s]*E(\d{1,4})\b|\b(\d{1,2})x(\d{1,4})\b)`)
+	reSubEpExplicit = regexp.MustCompile(`(?i)(?:\bE(\d{1,4})\b|\bEp\.?\s*(\d{1,4})\b|\bEpisode\s*(\d{1,4})\b|(?:\s-\s)(\d{1,4})(?:\s|\[|\(|v\d|$)|серия\s*(\d{1,4})|\[(\d{1,3})\])`)
+	reSubSeasonOnly = regexp.MustCompile(`(?i)(?:\bSeason\s*(\d{1,2})\b|\bS(\d{1,2})\b|(\d{1,2})\s*сезон)`)
 	reSubTimeStamp  = regexp.MustCompile(`(\d{1,2}):(\d{2}):(\d{2})[.,](\d{2,3})`)
 	reSubCRGroup    = regexp.MustCompile(`(?i)crunchyroll|subsplease|erai[-\s]?raws|\bcr\b`)
 )
@@ -255,25 +373,103 @@ var (
 // SubtitleTrackMatchesEpisode returns false when the candidate filename explicitly
 // names a different episode number than requested.
 func SubtitleTrackMatchesEpisode(filename string, episode int) bool {
-	if episode <= 0 || strings.TrimSpace(filename) == "" {
+	return SubtitleTrackMatchesSeasonEpisode(filename, 0, episode)
+}
+
+// SubtitleTrackMatchesSeasonEpisode returns false when the candidate filename explicitly
+// names a different season or episode number than requested.
+func SubtitleTrackMatchesSeasonEpisode(filename string, season, episode int) bool {
+	if episode <= 0 && season <= 0 {
 		return true
 	}
-	matches := reSubEpExplicit.FindAllStringSubmatch(filename, -1)
-	if len(matches) == 0 {
+	cleaned := strings.TrimSpace(filename)
+	if cleaned == "" {
 		return true
 	}
-	for _, m := range matches {
-		for _, grp := range m[1:] {
-			if grp == "" {
-				continue
+	cleaned = reHashTag.ReplaceAllString(cleaned, " ")
+	cleaned = reYearTag.ReplaceAllString(cleaned, " ")
+	cleaned = reTechTokens.ReplaceAllString(cleaned, " ")
+
+	if seMatches := reSubSEExplicit.FindAllStringSubmatch(cleaned, -1); len(seMatches) > 0 {
+		for _, m := range seMatches {
+			var sStr, eStr string
+			if m[1] != "" {
+				sStr, eStr = m[1], m[2]
+			} else {
+				sStr, eStr = m[3], m[4]
 			}
-			var epNum int
-			if _, err := fmt.Sscanf(grp, "%d", &epNum); err == nil && epNum == episode {
+			var sNum, epNum int
+			_, _ = fmt.Sscanf(sStr, "%d", &sNum)
+			_, _ = fmt.Sscanf(eStr, "%d", &epNum)
+			epOK := episode <= 0 || epNum == episode
+			sOK := season <= 0 || sNum == season
+			if epOK && sOK {
 				return true
 			}
 		}
+		return false
 	}
-	return false
+
+	if season > 0 {
+		for _, m := range reSubSeasonOnly.FindAllStringSubmatch(cleaned, -1) {
+			for _, grp := range m[1:] {
+				if grp == "" {
+					continue
+				}
+				var sNum int
+				if _, err := fmt.Sscanf(grp, "%d", &sNum); err == nil && sNum != season {
+					return false
+				}
+			}
+		}
+	}
+
+	if episode > 0 {
+		matches := reSubEpExplicit.FindAllStringSubmatch(cleaned, -1)
+		if len(matches) == 0 {
+			return true
+		}
+		for _, m := range matches {
+			for _, grp := range m[1:] {
+				if grp == "" {
+					continue
+				}
+				var epNum int
+				if _, err := fmt.Sscanf(grp, "%d", &epNum); err == nil && epNum == episode {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return true
+}
+
+// SubtitleTrackMatchesTitle rejects subtitle filenames containing unexpected sequel/spin-off words
+// relative to targetTitles (e.g. "Horimiya - Piece" when searching for "Horimiya").
+func SubtitleTrackMatchesTitle(filename string, targetTitles []string) bool {
+	if len(targetTitles) == 0 || strings.TrimSpace(filename) == "" {
+		return true
+	}
+	titlePart := ExtractReleaseTitlePortion(filename)
+	if titlePart == "" {
+		return true
+	}
+	hasAlpha := false
+	for _, w := range strings.Fields(catalog.NormalizeTitle(titlePart)) {
+		if len([]rune(w)) < 2 || reDigitsOnlyToken.MatchString(w) || reIMDbToken.MatchString(w) {
+			continue
+		}
+		if _, stop := releaseTitleStopwords[w]; stop {
+			continue
+		}
+		hasAlpha = true
+		break
+	}
+	if !hasAlpha {
+		return true
+	}
+	return !HasUnexpectedSequelWords(filename, targetTitles)
 }
 
 // estimateSubtitleMaxEndMs scans ASS/SRT/VTT timestamps to find the latest cue time in ms.

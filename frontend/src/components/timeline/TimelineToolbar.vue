@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AlertTriangle, AudioLines, Clock, Globe, Maximize2, Plus, Upload, ZoomIn, ZoomOut } from '@lucide/vue';
+import { AlertTriangle, AudioLines, Clock, Globe, Maximize2, Plus, Upload, Wand2, ZoomIn, ZoomOut } from '@lucide/vue';
 import type { TimelineMode } from './timelineRenderer';
 
 const props = defineProps<{
@@ -10,6 +10,9 @@ const props = defineProps<{
   showWaveform: boolean;
   autoFollow: boolean;
   zoomPxPerSec: number;
+  canAutoBalance?: boolean;
+  unassignedCueCount?: number;
+  balancing?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -17,6 +20,7 @@ const emit = defineEmits<{
   (e: 'add-cue'): void;
   (e: 'trigger-audio-upload'): void;
   (e: 'open-online-audio'): void;
+  (e: 'auto-balance'): void;
   (e: 'seek', sec: number): void;
   (e: 'shift-cues', deltaMs: number): void;
   (e: 'toggle-waveform'): void;
@@ -81,6 +85,27 @@ const emit = defineEmits<{
     </div>
 
     <div class="flex shrink-0 items-center gap-1.5 text-[11px]">
+      <button
+        v-if="props.canAutoBalance"
+        type="button"
+        :disabled="props.balancing"
+        title="Автоматически распределить роли без актёра"
+        data-testid="timeline-autobalance-btn"
+        class="inline-flex items-center gap-1 rounded border border-teal/50 bg-elevated px-2 py-0.5 font-medium text-teal hover:bg-hover disabled:opacity-50"
+        @click="emit('auto-balance')"
+      >
+        <Wand2 class="h-3 w-3 shrink-0" />
+        <span>
+          {{
+            props.balancing
+              ? 'Подбор...'
+              : props.unassignedCueCount
+                ? `Автоподбор (${props.unassignedCueCount})`
+                : 'Автоподбор'
+          }}
+        </span>
+      </button>
+
       <button
         v-if="props.conflictCount > 0"
         type="button"

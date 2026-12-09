@@ -26,6 +26,7 @@ import {
 } from './catalog/characterMatching';
 import { useCharacterEnrichment } from './catalog/useCharacterEnrichment';
 import { useEpisodeOpen } from './catalog/useEpisodeOpen';
+import { useKinopoiskMirrors, type KinopoiskMirrorSource } from './catalog/useKinopoiskMirrors';
 import { useTorrentCatalog, type TorrentSearchItem, type TorrentVideoFile } from './catalog/useTorrentCatalog';
 import { useProjectStore } from './project';
 import { useRoomStore } from './room';
@@ -45,6 +46,7 @@ export {
   type SortedCatalogEpisode,
   type TorrentSearchItem,
   type TorrentVideoFile,
+  type KinopoiskMirrorSource,
 };
 
 export const useCatalogStore = defineStore('catalog', () => {
@@ -191,6 +193,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     getAdjacentEpisode,
     fetchDetailsFor,
     syncEpisodeCharacters: charEnrichment.syncEpisodeCharacters,
+    enrichMissingCharacterAvatars: charEnrichment.enrichMissingCharacterAvatars,
   });
 
   const torrent = useTorrentCatalog({
@@ -198,6 +201,8 @@ export const useCatalogStore = defineStore('catalog', () => {
     toastStore,
     getDetailsItem: () => details.value?.item,
   });
+
+  const kinopoiskMirrors = useKinopoiskMirrors({ projectStore, toastStore });
 
   return {
     query,
@@ -212,11 +217,13 @@ export const useCatalogStore = defineStore('catalog', () => {
     selectedEpisode,
     detailsLoading,
     charactersLoading: charEnrichment.charactersLoading,
+    characterSyncInfo: charEnrichment.characterSyncInfo,
     details,
     matchingDetails,
     episodeList,
     episodePrep,
     ...torrent,
+    ...kinopoiskMirrors,
     runSearch,
     inspectItem,
     ...episodeOpen,

@@ -179,9 +179,11 @@ export function useTorrentCatalog(opts: {
         toastStore.success(
           `Субтитры синхронизированы: ${subRes.primary_filename || subRes.primary_lang} (${subRes.count} репл.)`
         );
+      } else {
+        toastStore.info('Субтитры с указанием персонажей (RU/EN) не найдены');
       }
     } catch {
-      // Non-fatal if torrent is pure raw without external matching subs
+      toastStore.info('Субтитры с указанием персонажей (RU/EN) не найдены');
     }
   }
 

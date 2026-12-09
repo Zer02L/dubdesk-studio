@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/subtitles"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -489,4 +492,134 @@ func FuzzRewriteHLSAndDASH(f *testing.F) {
 		_, _ = convertDASHToHLS(data, dashBase, "video")
 		_, _ = convertDASHToHLS(data, dashBase, "audio")
 	})
+}
+
+func TestAnimeJoyMirrorMediaAllowlistAndReferer(t *testing.T) {
+	t.Setenv("DUBDESK_ANIMEJOY_MIRRORS", "animejoy.ru,animejoya.ru,custom-joy.example")
+
+	for _, raw := range []string{
+		"https://animejoy.ru/video.mp4",
+		"https://animejoya.ru/video.mp4",
+		"https://animejoy.su/video.mp4",
+		"https://ajsub.ru/video.mp4",
+		"https://ajsubs.ru/video.mp4",
+		"https://custom-joy.example/video.mp4",
+	} {
+		if _, err := validateAllowedMediaURL(raw); err != nil {
+			t.Fatalf("expected %s to be allowed by media SSRF allowlist: %v", raw, err)
+		}
+	}
+
+	if got := deriveMediaReferer("animejoya.ru"); got != "https://animejoya.ru/" {
+		t.Fatalf("unexpected referer for animejoya.ru: %q", got)
+	}
+	if got := deriveMediaReferer("custom-joy.example"); got != "https://custom-joy.example/" {
+		t.Fatalf("unexpected referer for custom-joy.example: %q", got)
+	}
+	if got := deriveMediaReferer("cdnjoyka.ru"); got != "https://otakujoy.fun/" {
+		t.Fatalf("unexpected referer for cdnjoyka.ru: %q", got)
+	}
+}
+
+func TestCheckVideoSourcesAvailability(t *testing.T) {
+	origTransport := streamCheckHTTPClient.Transport
+	t.Cleanup(func() { streamCheckHTTPClient.Transport = origTransport })
+
+	streamCheckHTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/dead.m3u8":
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Body:       io.NopCloser(strings.NewReader("not found")),
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		case "/html.mp4":
+			h := make(http.Header)
+			h.Set("Content-Type", "text/html; charset=utf-8")
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("<!doctype html><html>blocked</html>")),
+				Header:     h,
+				Request:    r,
+			}, nil
+		case "/ok.m3u8":
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("#EXTM3U\n#EXT-X-VERSION:3\n")),
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		default:
+			return &http.Response{
+				StatusCode: http.StatusPartialContent,
+				Body:       io.NopCloser(strings.NewReader("mp4bytes")),
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		}
+	})
+
+	srv := &Server{}
+	sources := []catalog.OnlineVideoSource{
+		{ID: "dead", StreamURL: "https://ru.yummyani.me/dead.m3u8", StreamType: "hls"},
+		{ID: "html", StreamURL: "https://anisub.tv/html.mp4", StreamType: "mp4"},
+		{ID: "blocked", StreamURL: "http://127.0.0.1/bad.mp4", StreamType: "mp4"},
+		{ID: "ok-hls", StreamURL: "https://ru.yummyani.me/ok.m3u8", StreamType: "hls"},
+		{ID: "ok-mp4", StreamURL: "https://yummyanime.tv/ok.mp4", StreamType: "mp4"},
+	}
+
+	got := srv.checkVideoSourcesAvailability(context.Background(), sources)
+	if len(got) != 5 {
+		t.Fatalf("expected 5 sources, got %d", len(got))
+	}
+	if got[0].ID != "ok-hls" || got[0].Availability != videoAvailabilityAvailable {
+		t.Fatalf("expected ok-hls first and available, got %+v", got[0])
+	}
+	if got[1].ID != "ok-mp4" || got[1].Availability != videoAvailabilityAvailable {
+		t.Fatalf("expected ok-mp4 second and available, got %+v", got[1])
+	}
+	if got[2].ID != "dead" || got[2].Availability != videoAvailabilityUnavailable || got[2].AvailabilityError != "HTTP 404" {
+		t.Fatalf("expected dead unavailable with HTTP 404, got %+v", got[2])
+	}
+	if got[3].ID != "html" || got[3].Availability != videoAvailabilityUnavailable || got[3].AvailabilityError != "HTML вместо потока" {
+		t.Fatalf("expected html unavailable with HTML error, got %+v", got[3])
+	}
+	if got[4].ID != "blocked" || got[4].Availability != videoAvailabilityUnavailable || got[4].AvailabilityError != "URL не разрешён" {
+		t.Fatalf("expected blocked unavailable, got %+v", got[4])
+	}
+}
+
+func TestExtractEpisodeCharactersFromSubtitles(t *testing.T) {
+	ass := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:02.00,Default,Фрирен,0,0,0,,Пошли дальше.",
+		"Dialogue: 0,0:00:02.00,0:00:03.00,Default,Фрирен,0,0,0,,Это гримуар.",
+		"Dialogue: 0,0:00:03.00,0:00:04.00,Default,Ферн,0,0,0,,Госпожа Фрирен!",
+		"Dialogue: 0,0:00:04.00,0:00:05.00,Default,Аура,0,0,0,,Склонитесь передо мной.",
+		"Dialogue: 0,0:00:05.00,0:00:06.00,Default,Стражник 1,0,0,0,,Стой!",
+	}, "\n")
+	parsed, err := subtitles.Parse([]byte(ass), "auto")
+	if err != nil {
+		t.Fatalf("parse ASS: %v", err)
+	}
+	catalogCast := []catalog.CatalogCharacter{
+		{ID: "c1", Name: "Фрирен", Role: "Main", Gender: "female", Avatar: "https://ex/frieren.jpg", Aliases: []string{"Frieren"}},
+		{ID: "c2", Name: "Ферн", Role: "Main", Gender: "female", Avatar: "https://ex/fern.jpg"},
+		{ID: "c3", Name: "Химмель", Role: "Main", Gender: "male", Avatar: "https://ex/himmel.jpg"},
+	}
+
+	got := extractEpisodeCharactersFromSubtitles(parsed, catalogCast)
+	if len(got) != 3 {
+		t.Fatalf("expected 3 episode characters (Фрирен, Ферн, Аура; excluding Химмель & generic Стражник 1), got %d: %+v", len(got), got)
+	}
+	if got[0].Name != "Фрирен" || got[0].Avatar != "https://ex/frieren.jpg" {
+		t.Fatalf("expected Фрирен first with catalog avatar, got %+v", got[0])
+	}
+	if got[1].Name != "Аура" || got[2].Name != "Ферн" {
+		t.Fatalf("unexpected episode characters order/names: %+v", got)
+	}
 }

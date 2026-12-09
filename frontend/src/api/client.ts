@@ -43,6 +43,10 @@ export type OnlineAudioTrack = components['schemas']['OnlineAudioTrack'];
 export type AudioTracksResponse = NonNullArrays<components['schemas']['AudioTracksResponse']>;
 export type CharacterSearchResult = NonNullArrays<components['schemas']['CharacterSearchResult']>;
 export type CharacterSearchResponse = NonNullArrays<components['schemas']['CharacterSearchResponse']>;
+export type KPMirrorItem = components['schemas']['KPMirrorItem'];
+export type KPMirrorPlayerOption = components['schemas']['KPMirrorPlayerOption'];
+export type KPMirrorSearchResponse = NonNullArrays<components['schemas']['KPMirrorSearchResponse']>;
+export type KPMirrorStreamResponse = NonNullArrays<components['schemas']['KPMirrorStreamResponse']>;
 export type AIJobStatus = components['schemas']['JobStatus'];
 
 export function normalizeCharacterDTO(c: components['schemas']['CharacterDTO']): CharacterDTO {
@@ -125,6 +129,27 @@ export function normalizeCharacterSearchResponse(
   return {
     ...raw,
     characters: (raw.characters || []).map((c) => ({ ...c, aliases: c.aliases || [], avatars: c.avatars || [] })),
+  };
+}
+
+export function normalizeKPMirrorSearchResponse(
+  raw: components['schemas']['KPMirrorSearchResponse']
+): KPMirrorSearchResponse {
+  return {
+    mirrors: raw.mirrors || [],
+    items: raw.items || [],
+    statuses: raw.statuses || [],
+  };
+}
+
+export function normalizeKPMirrorStreamResponse(
+  raw: components['schemas']['KPMirrorStreamResponse']
+): KPMirrorStreamResponse {
+  return {
+    sources: (raw.sources || []).map((s) => ({ ...s, tracks: s.tracks || [] })),
+    subtitles: raw.subtitles || [],
+    players: raw.players || [],
+    statuses: raw.statuses || [],
   };
 }
 

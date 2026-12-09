@@ -43,9 +43,52 @@ const toastStore = useToastStore();
 const transport = useTransportStore();
 
 const stageContainerEl = ref<HTMLElement | null>(null);
+const videoStageEl = ref<HTMLElement | null>(null);
 const videoEl = ref<HTMLVideoElement | null>(null);
 const uploadInputEl = ref<HTMLInputElement | null>(null);
 const syncplayInputEl = ref<HTMLInputElement | null>(null);
+
+const stageWidth = ref(0);
+const stageHeight = ref(0);
+const videoAspect = ref(0);
+let stageResizeObserver: ResizeObserver | null = null;
+
+function updateStageMetrics(): void {
+  const el = videoStageEl.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  if (rect.width > 0) stageWidth.value = rect.width;
+  if (rect.height > 0) stageHeight.value = rect.height;
+}
+
+function handleStageLoadedMetadata(): void {
+  const v = videoEl.value;
+  if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+    videoAspect.value = v.videoWidth / v.videoHeight;
+  }
+  videoTransport.handleLoadedMetadata();
+}
+
+watch(
+  videoStageEl,
+  (el) => {
+    stageResizeObserver?.disconnect();
+    stageResizeObserver = null;
+    if (!el) return;
+    updateStageMetrics();
+    if (typeof ResizeObserver !== 'undefined') {
+      stageResizeObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const { width, height } = entry.contentRect;
+          if (width > 0) stageWidth.value = width;
+          if (height > 0) stageHeight.value = height;
+        }
+      });
+      stageResizeObserver.observe(el);
+    }
+  },
+  { immediate: true }
+);
 
 const uploadBusy = ref(false);
 const uploadStatus = ref('');
@@ -59,6 +102,12 @@ const resolvedPlaybackUrl = computed(() => {
     return proxiedMediaUrl(raw, 'stream');
   }
   return raw;
+});
+
+watch(resolvedPlaybackUrl, (next) => {
+  if (!next) {
+    videoAspect.value = 0;
+  }
 });
 
 const storyboardFrame = computed(() => pickStoryboardFrame(transport.currentTimeSec * 1000));
@@ -214,6 +263,8 @@ async function handleSyncplayLocalFile(e: Event): Promise<void> {
 }
 
 onBeforeUnmount(() => {
+  stageResizeObserver?.disconnect();
+  stageResizeObserver = null;
   if (localObjectUrl) URL.revokeObjectURL(localObjectUrl);
 });
 </script>
@@ -243,6 +294,7 @@ onBeforeUnmount(() => {
 
     <!-- Video Theater Stage -->
     <div
+      ref="videoStageEl"
       class="relative flex min-h-[180px] flex-1 items-center justify-center overflow-hidden bg-black select-none sm:min-h-[220px]"
       @dragover.prevent="dragOver = true"
       @dragleave="dragOver = false"
@@ -266,8 +318,8 @@ onBeforeUnmount(() => {
         @ended="videoTransport.handleEnded"
         @waiting="videoTransport.handleWaiting"
         @canplay="videoTransport.handleCanPlay"
-        @loadedmetadata="videoTransport.handleLoadedMetadata"
-        @durationchange="videoTransport.handleLoadedMetadata"
+        @loadedmetadata="handleStageLoadedMetadata"
+        @durationchange="handleStageLoadedMetadata"
         @error="videoTransport.handleVideoError"
       />
 
@@ -293,6 +345,9 @@ onBeforeUnmount(() => {
         :style-spec="projectStore.activeSubtitleStyle"
         :visible="transport.showSubtitles && (!jassubActive || !resolvedPlaybackUrl)"
         :show-secondary="transport.showSecondaryText"
+        :stage-width="stageWidth"
+        :stage-height="stageHeight"
+        :video-aspect="videoAspect"
       />
     </div>
 

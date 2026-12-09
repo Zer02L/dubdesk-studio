@@ -26,12 +26,16 @@ const {
   selectedEpisode,
   onlyNoSubtitles,
   videosLoading,
+  videosChecking,
   videoStatuses,
   subsLoading,
   subtitles,
   subStatuses,
   importingSub,
   charsPulling,
+  episodeCharsLoading,
+  episodeCharsSource,
+  episodeSubtitleFilename,
   applyingAll,
   item,
   isMovie,
@@ -45,12 +49,14 @@ const {
   selectSeason,
   onEpisodeChange,
   loadVideos,
+  checkVideosAvailability,
   loadSubtitles,
   openStudio,
   loadVideoIntoMonitor,
   importSingleSubtitle,
   autoImportBestSubtitles,
   pullDetailsCharacters,
+  loadEpisodeCharactersFromSubtitles,
   importCharactersToCast,
 } = useEpisodeDetails({
   getDetails: () => props.details,
@@ -260,8 +266,10 @@ const {
           :videos="filteredVideos"
           :statuses="videoStatuses"
           :loading="videosLoading"
+          :checking-availability="videosChecking"
           :selection-tag="selectionTag"
           @reload="loadVideos"
+          @check-availability="checkVideosAvailability"
           @open-torrents="emit('open-torrents', item?.title_en || item?.title_romaji || item?.title_ru || '')"
           @play-video="loadVideoIntoMonitor"
         />
@@ -282,7 +290,12 @@ const {
           v-else-if="tab === 'characters'"
           :characters="characters"
           :pulling="charsPulling"
+          :parsing-subtitles="episodeCharsLoading"
+          :cast-source="episodeCharsSource"
+          :subtitle-filename="episodeSubtitleFilename"
+          :selection-tag="selectionTag"
           @pull="pullDetailsCharacters"
+          @parse-subtitles="loadEpisodeCharactersFromSubtitles(true)"
           @import-all="importCharactersToCast"
         />
       </div>

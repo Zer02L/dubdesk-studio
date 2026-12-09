@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { Check, Plus, Subtitles, Trash2, Upload } from '@lucide/vue';
-import { apiClient, normalizeSnapshot, uploadSubtitlesMultipart, type SubtitleStyle } from '../api/client';
+import { Check, Download, Loader2, Plus, RefreshCw, Subtitles, Trash2, Upload } from '@lucide/vue';
+import {
+  apiClient,
+  normalizeSnapshot,
+  normalizeSubtitlesResponse,
+  uploadSubtitlesMultipart,
+  type SubtitleStyle,
+  type SubtitleTrack,
+} from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
 import {
@@ -22,6 +29,11 @@ const savingStyle = ref(false);
 const extractingStream = ref<number | null>(null);
 const newPresetName = ref('');
 const creatingPreset = ref(false);
+const teamSubs = ref<SubtitleTrack[]>([]);
+const teamSubsLoading = ref(false);
+const importingTeamSub = ref(false);
+const selectedTeamSubUrl = ref('');
+let teamSubsSeq = 0;
 
 const activeRecord = computed(() => {
   const list = projectStore.snapshot?.subtitle_styles || [];
@@ -201,6 +213,82 @@ async function removePreset(styleId: string): Promise<void> {
   }
 }
 
+async function loadTeamSubtitles(): Promise<void> {
+  const snap = projectStore.snapshot;
+  if (!snap) return;
+  const ep = snap.episode;
+  const titleEn = snap.project.title_en || '';
+  const titleRu = snap.project.title_ru || '';
+  if (!titleEn && !titleRu && !ep?.mal_id && !ep?.imdb_id) return;
+
+  const seq = ++teamSubsSeq;
+  teamSubsLoading.value = true;
+  try {
+    const isMovie = ep?.media_type === 'movie' || (!ep?.season && !ep?.episode_num && !ep?.mal_id);
+    const { data } = await apiClient.GET('/api/catalog/subtitles', {
+      params: {
+        query: {
+          title: titleEn || titleRu,
+          title_en: titleEn || undefined,
+          title_ru: titleRu || undefined,
+          imdb_id: ep?.imdb_id || undefined,
+          type: ep?.media_type || 'anime',
+          mal_id: ep?.mal_id || undefined,
+          anilibria_id: ep?.anilibria_id || undefined,
+          season: isMovie ? 0 : ep?.season || 1,
+          episode: isMovie ? 0 : ep?.episode_num || 1,
+        },
+      },
+    });
+    if (seq !== teamSubsSeq) return;
+    if (data) {
+      const tracks = normalizeSubtitlesResponse(data).tracks;
+      teamSubs.value = tracks;
+      if (!tracks.some((t) => t.url === selectedTeamSubUrl.value)) {
+        selectedTeamSubUrl.value = tracks[0]?.url || '';
+      }
+    }
+  } finally {
+    if (seq === teamSubsSeq) {
+      teamSubsLoading.value = false;
+    }
+  }
+}
+
+watch(
+  () =>
+    [
+      projectStore.projectId,
+      projectStore.snapshot?.episode?.mal_id || 0,
+      projectStore.snapshot?.episode?.season || 0,
+      projectStore.snapshot?.episode?.episode_num || 0,
+    ].join(':'),
+  () => {
+    teamSubs.value = [];
+    selectedTeamSubUrl.value = '';
+    void loadTeamSubtitles();
+  },
+  { immediate: true }
+);
+
+async function importSelectedTeamSubtitle(): Promise<void> {
+  if (!selectedTeamSubUrl.value || importingTeamSub.value) return;
+  importingTeamSub.value = true;
+  try {
+    const ok = await projectStore.importSubtitlesFromUrl(selectedTeamSubUrl.value, importMode.value === 'secondary');
+    if (!ok) {
+      toastStore.error('Не удалось загрузить выбранную дорожку (источник недоступен)');
+      return;
+    }
+    const chosen = teamSubs.value.find((t) => t.url === selectedTeamSubUrl.value);
+    toastStore.success(`Субтитры загружены: ${chosen?.source || chosen?.filename || 'дорожка команды'}`);
+  } catch (err) {
+    toastStore.error(err instanceof Error ? err.message : 'Ошибка загрузки субтитров команды');
+  } finally {
+    importingTeamSub.value = false;
+  }
+}
+
 onBeforeUnmount(() => {
   if (autoSaveTimer !== null) {
     clearTimeout(autoSaveTimer);
@@ -247,6 +335,51 @@ onBeforeUnmount(() => {
         <span>Файл ASS / SRT / VTT</span>
         <input type="file" accept=".ass,.ssa,.srt,.vtt,.csv,.txt" class="sr-only" @change="handleSubtitleFile" />
       </label>
+    </div>
+
+    <!-- Online subtitle tracks from different dub / fansub teams -->
+    <div class="space-y-1.5 rounded border border-hairline bg-elevated/60 p-2">
+      <div class="flex items-center justify-between gap-1.5 text-[11px]">
+        <span class="font-medium text-ink-muted">
+          Субтитры команд
+          <span v-if="teamSubs.length > 0" class="font-mono-tabular text-[10px] text-teal">
+            ({{ teamSubs.length }})
+          </span>
+        </span>
+        <button
+          type="button"
+          :disabled="teamSubsLoading"
+          title="Обновить список субтитров разных команд"
+          class="flex items-center gap-1 rounded border border-hairline bg-canvas px-1.5 py-0.5 text-[10px] text-ink-muted hover:border-amber/50 hover:text-ink disabled:opacity-50"
+          @click="loadTeamSubtitles"
+        >
+          <RefreshCw class="h-2.5 w-2.5" :class="teamSubsLoading ? 'animate-spin' : ''" />
+          <span>{{ teamSubsLoading ? 'Поиск...' : 'Обновить' }}</span>
+        </button>
+      </div>
+
+      <div v-if="teamSubs.length > 0" class="flex items-center gap-1.5">
+        <select
+          v-model="selectedTeamSubUrl"
+          aria-label="Выбор субтитров команды"
+          class="min-w-0 flex-1 rounded border border-hairline bg-canvas px-2 py-1 text-[11px] text-ink"
+        >
+          <option v-for="tr in teamSubs" :key="tr.id" :value="tr.url">
+            [{{ (tr.lang || 'ru').toUpperCase() }} · {{ tr.format || 'SUB' }}] {{ tr.source || tr.filename }}
+          </option>
+        </select>
+        <button
+          type="button"
+          :disabled="importingTeamSub || !selectedTeamSubUrl"
+          class="flex shrink-0 items-center gap-1 rounded bg-teal/20 px-2 py-1 text-[11px] font-semibold text-teal hover:bg-teal/30 disabled:opacity-50"
+          @click="importSelectedTeamSubtitle"
+        >
+          <Loader2 v-if="importingTeamSub" class="h-3 w-3 animate-spin" />
+          <Download v-else class="h-3 w-3" />
+          <span>{{ importingTeamSub ? '...' : 'Выбрать' }}</span>
+        </button>
+      </div>
+      <p v-else-if="!teamSubsLoading" class="text-[10px] text-ink-subtle">Дорожки команд для серии не найдены.</p>
     </div>
 
     <!-- Embedded MKV subtitle tracks -->

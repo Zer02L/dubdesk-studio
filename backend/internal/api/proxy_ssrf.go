@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog/providers"
 )
 
 const proxyBrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
@@ -56,6 +58,9 @@ var allowedMediaHosts = []string{
 	"cdnjoyka.ru",
 	"incvideo1.online",
 	"animejoya.ru",
+	"animejoy.su",
+	"ajsub.ru",
+	"ajsubs.ru",
 	"otakujoy.fun",
 	"animejoy.ru",
 	"solodcdn.com",
@@ -72,6 +77,13 @@ var allowedMediaHosts = []string{
 	"anisub.tv",
 	"rtbcdn.ru",
 	"jutsu.tv",
+	"interkh.com",
+	"stravers.live",
+	"datavex.ws",
+	"obrut.show",
+	"kurolesya.link",
+	"fbphdplay.top",
+	"fbcdnplayer.com",
 }
 
 func validatedMediaCheckRedirect(req *http.Request, via []*http.Request) error {
@@ -184,7 +196,10 @@ func validateProxyURL(rawURL string) (*url.URL, error) {
 }
 
 func validateAllowedMediaURL(rawURL string) (*url.URL, error) {
-	return validateHTTPSHostAllowlist(rawURL, allowedMediaHosts, "media")
+	if u, err := validateHTTPSHostAllowlist(rawURL, allowedMediaHosts, "media"); err == nil {
+		return u, nil
+	}
+	return validateHTTPSHostAllowlist(rawURL, providers.AnimeJoyMirrorHosts(), "media")
 }
 
 func deriveMediaReferer(host string) string {
@@ -194,15 +209,31 @@ func deriveMediaReferer(host string) string {
 		return "https://anisub.tv/"
 	case h == "solodcdn.com" || strings.HasSuffix(h, ".solodcdn.com") || h == "kodik-cdn.com" || strings.HasSuffix(h, ".kodik-cdn.com") || h == "kodik-storage.com" || strings.HasSuffix(h, ".kodik-storage.com"):
 		return "https://kodikplayer.com/"
-	case h == "cdnjoyka.ru" || strings.HasSuffix(h, ".cdnjoyka.ru") || h == "incvideo1.online" || strings.HasSuffix(h, ".incvideo1.online") || h == "animejoya.ru" || strings.HasSuffix(h, ".animejoya.ru"):
+	case h == "cdnjoyka.ru" || strings.HasSuffix(h, ".cdnjoyka.ru") || h == "incvideo1.online" || strings.HasSuffix(h, ".incvideo1.online"):
 		return "https://otakujoy.fun/"
+	case isAnimeJoyMirrorHost(h):
+		return "https://" + h + "/"
 	case h == "rutube.ru" || strings.HasSuffix(h, ".rutube.ru") || h == "rtbcdn.ru" || strings.HasSuffix(h, ".rtbcdn.ru"):
 		return "https://rutube.ru/"
 	case h == "tut-video.net" || strings.HasSuffix(h, ".tut-video.net") || h == "aksor.tv" || strings.HasSuffix(h, ".aksor.tv"):
 		return "https://player.aksor.tv/"
 	case h == "ru.yummyani.me" || h == "yummyani.me" || strings.HasSuffix(h, ".yummyani.me"):
 		return "https://ru.yummyani.me/"
+	case h == "interkh.com" || strings.HasSuffix(h, ".interkh.com"):
+		return "https://api.datavex.ws/"
+	case h == "stravers.live" || strings.HasSuffix(h, ".stravers.live") || h == "datavex.ws" || strings.HasSuffix(h, ".datavex.ws") ||
+		h == "obrut.show" || strings.HasSuffix(h, ".obrut.show") || h == "kurolesya.link" || strings.HasSuffix(h, ".kurolesya.link"):
+		return "https://fbphdplay.top/"
 	default:
 		return ""
 	}
+}
+
+func isAnimeJoyMirrorHost(host string) bool {
+	for _, mirror := range providers.AnimeJoyMirrorHosts() {
+		if host == mirror || strings.HasSuffix(host, "."+mirror) {
+			return true
+		}
+	}
+	return host == "animejoy.ru" || host == "animejoya.ru" || host == "animejoy.su" || host == "ajsub.ru" || host == "ajsubs.ru"
 }

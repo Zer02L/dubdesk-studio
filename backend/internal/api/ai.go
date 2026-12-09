@@ -98,7 +98,9 @@ func (s *Server) registerAIRoutes() {
 		Path:        "/api/ai/jobs/{jobId}",
 		Summary:     "Poll optional ai-worker job status",
 		Tags:        []string{"AI"},
-	}, func(ctx context.Context, in *struct{ JobID string `path:"jobId"` }) (*AIJobOut, error) {
+	}, func(ctx context.Context, in *struct {
+		JobID string `path:"jobId"`
+	}) (*AIJobOut, error) {
 		if s.deps.AI == nil {
 			return nil, humaBadRequest(ai.ErrWorkerUnavailable)
 		}

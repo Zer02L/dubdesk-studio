@@ -26,7 +26,7 @@ Vue 3 + TypeScript + Vite 8 + Tailwind CSS v4 frontend package, OpenAPI type gen
 
 - `cd frontend && pnpm run typecheck` (`vue-tsc --noEmit`)
 - `cd frontend && pnpm run lint && pnpm run fmt:check && pnpm run knip` (`oxlint`, `oxfmt`, `knip`)
-- `cd frontend && pnpm run test` (`vitest run`, `happy-dom`, 8 suites / 51 tests)
+- `cd frontend && pnpm run test` (`vitest run`, `happy-dom`, 9 suites / 58 tests)
 - `cd frontend && pnpm run test:coverage` (`vitest run --coverage`, V8 coverage)
 - `cd frontend && pnpm run build && pnpm run check:bundle`
 - `mise run test:e2e` (Playwright Chromium smoke suite in `e2e/studio.spec.ts` against `./backend/dist/dubdesk`)

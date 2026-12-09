@@ -18,6 +18,8 @@ export interface EpisodePrepState {
   videoStatus: 'loading' | 'clean' | 'subbed' | 'dub' | 'none';
   videoLabel: string;
   videoSourceSite: string;
+  subtitleStatus?: 'loading' | 'ready' | 'none';
+  subtitleLang?: string;
   subtitlesCount: number;
   charactersCount: number;
 }

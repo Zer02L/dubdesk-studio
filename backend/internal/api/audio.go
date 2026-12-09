@@ -249,7 +249,9 @@ func (s *Server) registerAudioRoutes() {
 		Path:        "/api/audio-tracks/{trackId}",
 		Summary:     "Delete an audio track",
 		Tags:        []string{"Audio"},
-	}, func(ctx context.Context, in *struct{ TrackID string `path:"trackId"` }) (*struct{}, error) {
+	}, func(ctx context.Context, in *struct {
+		TrackID string `path:"trackId"`
+	}) (*struct{}, error) {
 		if err := s.deps.DB.WriteQ.DeleteAudioTrack(ctx, in.TrackID); err != nil {
 			return nil, humaInternal(err)
 		}

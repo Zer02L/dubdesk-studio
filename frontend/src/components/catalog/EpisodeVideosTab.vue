@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { Loader2, Play } from '@lucide/vue';
+import { computed } from 'vue';
+import { Loader2, Play, ShieldCheck } from '@lucide/vue';
 import type { OnlineVideoSource, ProviderStatus } from '../../api/client';
-import { formatVideoSourceSite, isPriorityVideoSource } from '../../utils/studioConstants';
+import { formatVideoSourceSite, isPriorityVideoSource, streamAvailabilityBadge } from '../../utils/studioConstants';
 
-defineProps<{
+const props = defineProps<{
   videos: OnlineVideoSource[];
   statuses: ProviderStatus[];
   loading: boolean;
+  checkingAvailability?: boolean;
   onlyNoSubtitles: boolean;
   selectionTag: string;
 }>();
@@ -14,9 +16,13 @@ defineProps<{
 const emit = defineEmits<{
   (e: 'update:onlyNoSubtitles', val: boolean): void;
   (e: 'reload'): void;
+  (e: 'check-availability'): void;
   (e: 'open-torrents'): void;
   (e: 'play-video', src: OnlineVideoSource): void;
 }>();
+
+const availableCount = computed(() => props.videos.filter((v) => v.availability === 'available').length);
+const unavailableCount = computed(() => props.videos.filter((v) => v.availability === 'unavailable').length);
 
 function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string } {
   if (src.is_original_audio) {
@@ -59,6 +65,26 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
           {{ loading ? 'Поиск...' : 'Искать потоки' }}
         </button>
         <button
+          v-if="videos.length > 0"
+          type="button"
+          :disabled="loading || checkingAvailability"
+          class="inline-flex items-center gap-1 rounded border border-hairline bg-surface px-2.5 py-1 font-medium text-ink hover:border-ready/60 disabled:opacity-50"
+          @click="emit('check-availability')"
+        >
+          <Loader2 v-if="checkingAvailability" class="h-3 w-3 animate-spin text-ready" />
+          <ShieldCheck v-else class="h-3 w-3 text-ready" />
+          <span>{{ checkingAvailability ? 'Проверка...' : 'Проверить' }}</span>
+        </button>
+        <span
+          v-if="videos.length > 0"
+          class="rounded border border-hairline bg-canvas px-2 py-1 font-mono-tabular text-[10px] text-ink-muted"
+        >
+          Доступно: <strong class="text-ready">{{ availableCount }}</strong> / {{ videos.length
+          }}<template v-if="unavailableCount > 0">
+            · Недоступно: <strong class="text-record">{{ unavailableCount }}</strong></template
+          >
+        </span>
+        <button
           type="button"
           class="rounded border border-border-strong bg-surface px-2.5 py-1 font-medium text-ink-muted hover:text-ink"
           @click="emit('open-torrents')"
@@ -85,7 +111,7 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
 
     <div v-if="loading" class="flex items-center justify-center gap-2 py-10 text-ink-muted">
       <Loader2 class="h-4 w-4 animate-spin text-amber" />
-      <span>Поиск на nyaa.si, anisub.tv, ru.yummyani.me, yummyanime.tv, jutsu.tv (оригинал ≥720p)...</span>
+      <span>Поиск на ru.yummyani.me, yummyanime.tv, nyaa.si, anisub.tv, jutsu.tv (оригинал ≥720p)...</span>
     </div>
     <div
       v-else-if="videos.length === 0"
@@ -98,9 +124,18 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
         v-for="src in videos"
         :key="src.id"
         class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-hairline bg-surface p-3 hover:border-amber/50"
+        :class="src.availability === 'unavailable' ? 'opacity-65' : ''"
       >
         <div class="min-w-0 flex-1 space-y-1">
           <div class="flex flex-wrap items-center gap-1.5">
+            <span
+              class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold"
+              :class="streamAvailabilityBadge(src).cls"
+              :title="streamAvailabilityBadge(src).title"
+            >
+              <span class="h-1.5 w-1.5 rounded-full" :class="streamAvailabilityBadge(src).dotCls" />
+              {{ streamAvailabilityBadge(src).label }}
+            </span>
             <span
               class="rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber"
             >

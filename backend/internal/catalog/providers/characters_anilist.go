@@ -296,62 +296,16 @@ func MatchAniListMeta(engName string, anilistChars []AniListCharacterMeta) *AniL
 	if engName == "" || len(anilistChars) == 0 {
 		return nil
 	}
-	flipped := flipCommaName(engName)
-	targetKeys := []string{catalog.NormalizeCharNameKey(engName)}
-	if flipped != "" {
-		targetKeys = append(targetKeys, catalog.NormalizeCharNameKey(flipped))
+	targetNames := []string{engName}
+	if flipped := flipCommaName(engName); flipped != "" {
+		targetNames = append(targetNames, flipped)
 	}
-	targetTokens := catalog.TokenizeTitle(engName)
-	if len(targetTokens) == 0 {
-		return nil
-	}
-
-	var best *AniListCharacterMeta
-	bestScore := 0.0
 	for i := range anilistChars {
 		cand := &anilistChars[i]
-		allAliases := append([]string{cand.FullName}, cand.Aliases...)
-		for _, alias := range allAliases {
-			ak := catalog.NormalizeCharNameKey(alias)
-			for _, tk := range targetKeys {
-				if ak != "" && ak == tk {
-					return cand
-				}
-			}
-			aliasTokens := catalog.TokenizeTitle(alias)
-			if len(aliasTokens) == 0 {
-				continue
-			}
-			setA := make(map[string]struct{}, len(aliasTokens))
-			for _, t := range aliasTokens {
-				setA[t] = struct{}{}
-			}
-			hits := 0
-			for _, t := range targetTokens {
-				if _, ok := setA[t]; ok {
-					hits++
-				}
-			}
-			if hits == 0 {
-				continue
-			}
-			if hits >= 2 || (hits == 1 && len(targetTokens) == 1 && len(aliasTokens) == 1) {
-				containment := float64(hits) / float64(min(len(targetTokens), len(aliasTokens)))
-				denom := float64(len(targetTokens)+len(aliasTokens)) - float64(hits)
-				jaccard := 0.0
-				if denom > 0 {
-					jaccard = float64(hits) / denom
-				}
-				score := containment*0.65 + jaccard*0.35
-				if score > bestScore {
-					bestScore = score
-					best = cand
-				}
-			}
+		allAliases := append([]string{cand.FullName, cand.NativeName}, cand.Aliases...)
+		if characterNamesMatch(targetNames, allAliases) {
+			return cand
 		}
-	}
-	if bestScore >= 0.6 {
-		return best
 	}
 	return nil
 }

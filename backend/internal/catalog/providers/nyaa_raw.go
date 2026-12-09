@@ -138,6 +138,9 @@ func ScoreNyaaRawItem(item NyaaItem, coreTerms []string, titleJa string, season,
 	if !nyaaMatchesTitle(item.Title, coreTerms, titleJa) {
 		return 0, false
 	}
+	if HasUnexpectedSequelWords(item.Title, coreTerms) {
+		return 0, false
+	}
 	if requireCleanGroup && !reNyaaCleanWebGroup.MatchString(item.Title) {
 		return 0, false
 	}

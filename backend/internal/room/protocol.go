@@ -10,15 +10,15 @@ type Envelope struct {
 
 // AnchorState represents the authoritative room playback clock anchor.
 type AnchorState struct {
-	Revision            int64   `json:"revision"`
-	State               string  `json:"state"` // "paused" | "playing" | "arming" | "recording" | "waiting_for"
-	AnchorMediaSec      float64 `json:"anchorMediaSec"`
-	AnchorServerUtcMs   int64   `json:"anchorServerUtcMs"`
-	Rate                float64 `json:"rate"`
-	BufferingPolicy     string  `json:"bufferingPolicy"`   // "strict" | "free_run"
+	Revision            int64    `json:"revision"`
+	State               string   `json:"state"` // "paused" | "playing" | "arming" | "recording" | "waiting_for"
+	AnchorMediaSec      float64  `json:"anchorMediaSec"`
+	AnchorServerUtcMs   int64    `json:"anchorServerUtcMs"`
+	Rate                float64  `json:"rate"`
+	BufferingPolicy     string   `json:"bufferingPolicy"` // "strict" | "free_run"
 	WaitingFor          []string `json:"waitingFor,omitempty"`
-	VideoDeliveryMode   string  `json:"videoDeliveryMode"` // "hub_hls" | "direct_cdn" | "syncplay"
-	HostFileFingerprint string  `json:"hostFileFingerprint,omitempty"`
+	VideoDeliveryMode   string   `json:"videoDeliveryMode"` // "hub_hls" | "direct_cdn" | "syncplay"
+	HostFileFingerprint string   `json:"hostFileFingerprint,omitempty"`
 }
 
 // Participant describes a connected member of a studio room.
@@ -89,9 +89,9 @@ type ReadyAckPayload struct {
 
 // StartCountdownPayload instructs all clients to start synchronized 3-2-1 countdown & worklet capture.
 type StartCountdownPayload struct {
-	SessionID              string  `json:"sessionId"`
-	CountdownStartServerMs int64   `json:"countdownStartServerMs"`
-	PreRollMs              int64   `json:"preRollMs"`
-	RecordStartMediaSec    float64 `json:"recordStartMediaSec"`
+	SessionID              string   `json:"sessionId"`
+	CountdownStartServerMs int64    `json:"countdownStartServerMs"`
+	PreRollMs              int64    `json:"preRollMs"`
+	RecordStartMediaSec    float64  `json:"recordStartMediaSec"`
 	TimedOutActors         []string `json:"timedOutActors,omitempty"`
 }

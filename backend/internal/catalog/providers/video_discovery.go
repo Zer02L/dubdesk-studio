@@ -182,60 +182,66 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 		})
 	}
 
-	// 3 & 4. OtakuJoy & AnimeJoy
+	// 3 & 4. OtakuJoy & AnimeJoy (with mirror fan-out)
 	if isAnime && (titleRu != "" || titleEn != "" || titleRomaji != "") {
-		for _, site := range []struct {
-			key  string
-			host string
-			name string
-		}{
-			{"otakujoy", "otakujoy.fun", "OtakuJoy"},
-			{"animejoy", "animejoy.ru", "AnimeJoy"},
-		} {
-			s := site
-			runs = append(runs, providerRun{
-				name:    s.key,
-				timeout: 6 * time.Second,
-				fn: func(pctx context.Context) []RankedVideoCandidate {
-					list := SearchJoySiteEpisodes(pctx, v.Client, s.host, s.name, titleEn, titleRomaji, titleRu, season, episode, isAnime)
-					out := make([]RankedVideoCandidate, 0, len(list))
-					for _, item := range list {
-						fmtBadge := item.Quality + " " + strings.ToUpper(item.Kind)
-						if strings.EqualFold(item.Quality, item.Kind) {
-							fmtBadge = strings.ToUpper(item.Kind)
-						}
-						codec := "H.264"
-						if item.Kind == "hls" {
-							codec = "HLS"
-						}
-						out = append(out, RankedVideoCandidate{
-							Rank: item.TierRank,
-							Source: catalog.OnlineVideoSource{
-								ID:              item.ID,
-								Title:           fmt.Sprintf("RU субтитры · Оригинал JP (%s) · %s", fmtBadge, item.PlayerLabel),
-								Provider:        s.key,
-								SourceSite:      s.host,
-								SourceLabel:     fmt.Sprintf("%s (Оригинал JP + RU субт.)", s.host),
-								StreamURL:       item.URL,
-								StreamType:      item.Kind,
-								Quality:         item.Quality,
-								AudioType:       "original",
-								AudioLabel:      "Оригинал JP",
-								Language:        "jp",
-								SubtitleMode:    "ru",
-								Referer:         "https://" + s.host + "/",
-								Codec:           codec,
-								ExactMatch:      true,
-								IsOriginalAudio: true,
-								HasSubtitles:    true,
-								ProxyRequired:   true,
-							},
-						})
-					}
-					return out
-				},
-			})
+		joyListToCandidates := func(providerKey, defaultSite string, list []JoySiteEpisodeResult) []RankedVideoCandidate {
+			out := make([]RankedVideoCandidate, 0, len(list))
+			for _, item := range list {
+				siteHost := item.SiteHost
+				if siteHost == "" {
+					siteHost = defaultSite
+				}
+				fmtBadge := item.Quality + " " + strings.ToUpper(item.Kind)
+				if strings.EqualFold(item.Quality, item.Kind) {
+					fmtBadge = strings.ToUpper(item.Kind)
+				}
+				codec := "H.264"
+				if item.Kind == "hls" {
+					codec = "HLS"
+				}
+				out = append(out, RankedVideoCandidate{
+					Rank: item.TierRank,
+					Source: catalog.OnlineVideoSource{
+						ID:              item.ID,
+						Title:           fmt.Sprintf("RU субтитры · Оригинал JP (%s) · %s", fmtBadge, item.PlayerLabel),
+						Provider:        providerKey,
+						SourceSite:      siteHost,
+						SourceLabel:     fmt.Sprintf("%s (Оригинал JP + RU субт.)", siteHost),
+						StreamURL:       item.URL,
+						StreamType:      item.Kind,
+						Quality:         item.Quality,
+						AudioType:       "original",
+						AudioLabel:      "Оригинал JP",
+						Language:        "jp",
+						SubtitleMode:    "ru",
+						Referer:         "https://" + siteHost + "/",
+						Codec:           codec,
+						ExactMatch:      true,
+						IsOriginalAudio: true,
+						HasSubtitles:    true,
+						ProxyRequired:   true,
+					},
+				})
+			}
+			return out
 		}
+
+		runs = append(runs, providerRun{
+			name:    "otakujoy",
+			timeout: 6 * time.Second,
+			fn: func(pctx context.Context) []RankedVideoCandidate {
+				list := SearchJoySiteEpisodes(pctx, v.Client, "otakujoy.fun", "OtakuJoy", titleEn, titleRomaji, titleRu, season, episode, isAnime)
+				return joyListToCandidates("otakujoy", "otakujoy.fun", list)
+			},
+		})
+		runs = append(runs, providerRun{
+			name:    "animejoy",
+			timeout: 6 * time.Second,
+			fn: func(pctx context.Context) []RankedVideoCandidate {
+				list := SearchAnimeJoyMirrorsEpisodes(pctx, v.Client, titleEn, titleRomaji, titleRu, season, episode, isAnime)
+				return joyListToCandidates("animejoy", "animejoy.ru", list)
+			},
+		})
 	}
 
 	// 5. ru.yummyani.me (Aksor 1080p DASH->HLS & Kodik 720p+ HLS)

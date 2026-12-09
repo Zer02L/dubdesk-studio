@@ -215,67 +215,116 @@ func (d *DetailsEnrichmentService) enrichMALAnime(ctx context.Context, det *cata
 	det.Characters = MergeAnimeCast(alChars, shikiChars, det.Characters, anidbChars, 30)
 }
 
-func characterNamesMatch(namesA, namesB []string) bool {
-	for _, a := range namesA {
-		ka := catalog.NormalizeCharNameKey(a)
-		pa := catalog.PhoneticCharKey(a)
-		fa := flipCommaName(a)
-		kfa := catalog.NormalizeCharNameKey(fa)
-		pfa := catalog.PhoneticCharKey(fa)
-		for _, b := range namesB {
-			kb := catalog.NormalizeCharNameKey(b)
-			if kb == "" {
-				continue
+func tokensPhoneticallyEqual(a, b string) bool {
+	if a == b {
+		return true
+	}
+	pa := catalog.PhoneticCharKey(a)
+	pb := catalog.PhoneticCharKey(b)
+	if len(pa) < 3 || len(pb) < 3 {
+		return false
+	}
+	if pa == pb {
+		return true
+	}
+	return false
+}
+
+func allTokensMatchUnordered(ta, tb []string) bool {
+	if len(ta) == 0 || len(ta) != len(tb) {
+		return false
+	}
+	used := make([]bool, len(tb))
+	for _, a := range ta {
+		matched := false
+		for j, b := range tb {
+			if !used[j] && tokensPhoneticallyEqual(a, b) {
+				used[j] = true
+				matched = true
+				break
 			}
-			if (ka != "" && ka == kb) || (kfa != "" && kfa == kb) {
-				return true
-			}
-			pb := catalog.PhoneticCharKey(b)
-			if len(pb) >= 3 && ((len(pa) >= 3 && catalog.HasCyrillic(a) != catalog.HasCyrillic(b) && pa == pb) || (len(pfa) >= 3 && catalog.HasCyrillic(fa) != catalog.HasCyrillic(b) && pfa == pb)) {
-				return true
-			}
-			if fb := flipCommaName(b); fb != "" {
-				kfb := catalog.NormalizeCharNameKey(fb)
-				if (ka != "" && ka == kfb) || (kfa != "" && kfa == kfb) {
-					return true
-				}
-				pfb := catalog.PhoneticCharKey(fb)
-				if len(pfb) >= 3 && ((len(pa) >= 3 && catalog.HasCyrillic(a) != catalog.HasCyrillic(fb) && pa == pfb) || (len(pfa) >= 3 && catalog.HasCyrillic(fa) != catalog.HasCyrillic(fb) && pfa == pfb)) {
-					return true
-				}
-			}
+		}
+		if !matched {
+			return false
 		}
 	}
-	// Fallback token containment/jaccard matching (e.g. "Edward Wong" vs "Edward Wong Hau Pepelu Tivrusky IV")
-	for _, a := range namesA {
-		ta := catalog.TokenizeTitle(a)
-		if len(ta) < 2 {
+	return true
+}
+
+func singleCharNameVariantMatch(a, b string) bool {
+	ka := catalog.NormalizeCharNameKey(a)
+	kb := catalog.NormalizeCharNameKey(b)
+	if ka == "" || kb == "" {
+		return false
+	}
+	if ka == kb {
+		return true
+	}
+
+	ta := strings.Fields(catalog.NormalizeTitle(a))
+	tb := strings.Fields(catalog.NormalizeTitle(b))
+	if len(ta) <= 1 && len(tb) <= 1 {
+		pa := catalog.PhoneticCharKey(a)
+		pb := catalog.PhoneticCharKey(b)
+		if len(pa) >= 3 && pa == pb {
+			if catalog.HasCyrillic(a) != catalog.HasCyrillic(b) || len(pa) >= 4 {
+				return true
+			}
+		}
+		return false
+	}
+
+	if len(ta) >= 2 && len(ta) == len(tb) {
+		return allTokensMatchUnordered(ta, tb)
+	}
+
+	// Strict subset containment (e.g. "Edward Wong" inside "Edward Wong Hau Pepelu Tivrusky IV").
+	// Never merge two names when each carries differing tokens (e.g. "Sagiri Yamada Asaemon" vs "Shion Yamada Asaemon").
+	if len(ta) >= 2 && len(tb) >= 2 {
+		shorter, longer := ta, tb
+		if len(tb) < len(ta) {
+			shorter, longer = tb, ta
+		}
+		used := make([]bool, len(longer))
+		for _, st := range shorter {
+			found := false
+			for j, lt := range longer {
+				if !used[j] && tokensPhoneticallyEqual(st, lt) {
+					used[j] = true
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func characterNamesMatch(namesA, namesB []string) bool {
+	expand := func(raw string) []string {
+		if fb := flipCommaName(raw); fb != "" {
+			return []string{raw, fb}
+		}
+		return []string{raw}
+	}
+	for _, rawA := range namesA {
+		if strings.TrimSpace(rawA) == "" {
 			continue
 		}
-		setA := make(map[string]struct{}, len(ta))
-		for _, tok := range ta {
-			setA[tok] = struct{}{}
-		}
-		for _, b := range namesB {
-			tb := catalog.TokenizeTitle(b)
-			if len(tb) < 2 {
+		altsA := expand(rawA)
+		for _, rawB := range namesB {
+			if strings.TrimSpace(rawB) == "" {
 				continue
 			}
-			hits := 0
-			for _, tok := range tb {
-				if _, ok := setA[tok]; ok {
-					hits++
-				}
-			}
-			if hits >= 2 {
-				containment := float64(hits) / float64(min(len(ta), len(tb)))
-				denom := float64(len(ta)+len(tb)) - float64(hits)
-				jaccard := 0.0
-				if denom > 0 {
-					jaccard = float64(hits) / denom
-				}
-				if containment*0.65+jaccard*0.35 >= 0.6 {
-					return true
+			for _, a := range altsA {
+				for _, b := range expand(rawB) {
+					if singleCharNameVariantMatch(a, b) {
+						return true
+					}
 				}
 			}
 		}

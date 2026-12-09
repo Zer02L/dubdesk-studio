@@ -4,6 +4,8 @@ import { filterVisibleCues, formatTimecodeSec } from '../../utils/timelineMath';
 
 export type TimelineMode = 'characters' | 'actors' | 'audio';
 
+export const UNASSIGNED_LANE_ID = '__unassigned__';
+
 export const TIMELINE_LAYOUT = {
   laneLabelWidth: 176,
   rulerHeight: 24,
@@ -23,7 +25,7 @@ export interface TimelineLane {
   color: string;
   muted: boolean;
   solo: boolean;
-  kind: 'char' | 'actor' | 'audio';
+  kind: 'char' | 'actor' | 'audio' | 'unassigned';
 }
 
 export type TimelineDragAction =
@@ -36,6 +38,9 @@ export type TimelineDragAction =
       downSec: number;
       curStartMs: number;
       curEndMs: number;
+      origLaneIdx?: number;
+      curLaneIdx?: number;
+      targetLaneId?: string;
     };
 
 export interface TimelineCueHit {
@@ -112,7 +117,8 @@ function drawLaneBackgrounds(
   width: number,
   labelW: number,
   trackAreaW: number,
-  lanes: TimelineLane[]
+  lanes: TimelineLane[],
+  highlightLaneIdx?: number
 ): Map<string, number> {
   const { rulerHeight, laneHeight } = TIMELINE_LAYOUT;
   const laneIdxById = new Map<string, number>();
@@ -123,7 +129,21 @@ function drawLaneBackgrounds(
     ctx.fillStyle = idx % 2 === 0 ? '#11141A' : '#0F1217';
     ctx.fillRect(labelW, y, trackAreaW, laneHeight);
 
+    if (highlightLaneIdx === idx) {
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+      ctx.fillRect(labelW, y, trackAreaW, laneHeight);
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(labelW, y + 0.5);
+      ctx.lineTo(width, y + 0.5);
+      ctx.moveTo(labelW, y + laneHeight - 0.5);
+      ctx.lineTo(width, y + laneHeight - 0.5);
+      ctx.stroke();
+    }
+
     ctx.strokeStyle = '#1E232E';
+    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, y + laneHeight);
     ctx.lineTo(width, y + laneHeight);
@@ -131,6 +151,26 @@ function drawLaneBackgrounds(
   });
 
   return laneIdxById;
+}
+
+function resolveCueLaneId(
+  cue: CueDTO,
+  mode: TimelineMode,
+  charToActor: Map<string, string>,
+  knownLaneIds: { has: (id: string) => boolean }
+): string {
+  if (mode === 'actors') {
+    const actorId = charToActor.get(cue.character_id || '') || '';
+    if (actorId && knownLaneIds.has(actorId)) {
+      return actorId;
+    }
+    return knownLaneIds.has(UNASSIGNED_LANE_ID) ? UNASSIGNED_LANE_ID : '';
+  }
+  const charId = cue.character_id || '';
+  if (charId && knownLaneIds.has(charId)) {
+    return charId;
+  }
+  return knownLaneIds.has(UNASSIGNED_LANE_ID) ? UNASSIGNED_LANE_ID : '';
 }
 
 function drawCueBlocks(
@@ -147,11 +187,8 @@ function drawCueBlocks(
   const visibleCues = filterVisibleCues(state.sortedCues, viewStartSec * 1000, viewEndSec * 1000);
 
   for (const cue of visibleCues) {
-    let laneId = cue.character_id || '';
-    if (state.mode === 'actors') {
-      laneId = state.charToActor.get(cue.character_id || '') || '';
-    }
-    const laneIdx = laneIdxById.get(laneId);
+    const laneId = resolveCueLaneId(cue, state.mode, state.charToActor, laneIdxById);
+    let laneIdx = laneIdxById.get(laneId);
     if (laneIdx === undefined) continue;
 
     let startMs = cue.start_ms;
@@ -159,6 +196,14 @@ function drawCueBlocks(
     if (state.dragState && state.dragState.kind !== 'scrub' && state.dragState.cueId === cue.id) {
       startMs = state.dragState.curStartMs;
       endMs = state.dragState.curEndMs;
+      if (
+        state.dragState.kind === 'cue-move' &&
+        state.dragState.curLaneIdx !== undefined &&
+        state.dragState.curLaneIdx >= 0 &&
+        state.dragState.curLaneIdx < state.lanes.length
+      ) {
+        laneIdx = state.dragState.curLaneIdx;
+      }
     }
 
     const x1 = labelW + (startMs / 1000 - viewStartSec) * pxPerSec;
@@ -343,7 +388,15 @@ export function drawTimelineCanvas(
   const viewEndSec = viewStartSec + trackAreaW / pxPerSec;
 
   drawRuler(ctx, width, height, labelW, viewStartSec, viewEndSec, pxPerSec);
-  const laneIdxById = drawLaneBackgrounds(ctx, width, labelW, trackAreaW, state.lanes);
+  const highlightLaneIdx =
+    state.dragState &&
+    state.dragState.kind === 'cue-move' &&
+    state.dragState.curLaneIdx !== undefined &&
+    state.dragState.curLaneIdx !== state.dragState.origLaneIdx &&
+    state.lanes[state.dragState.curLaneIdx]?.kind !== 'unassigned'
+      ? state.dragState.curLaneIdx
+      : undefined;
+  const laneIdxById = drawLaneBackgrounds(ctx, width, labelW, trackAreaW, state.lanes, highlightLaneIdx);
 
   if (state.hasSnapshot && state.mode !== 'audio') {
     drawCueBlocks(ctx, width, labelW, viewStartSec, viewEndSec, pxPerSec, laneIdxById, state);
@@ -371,14 +424,11 @@ export function hitTestTimelineCue(x: number, y: number, state: TimelineHitTestS
   const lane = state.lanes[laneIdx];
   if (!lane) return null;
 
+  const laneIds = new Set(state.lanes.map((l) => l.id));
   const padSec = Math.max(0.5, 8 / Math.max(1, pxPerSec));
   const candidates = filterVisibleCues(state.sortedCues, Math.max(0, (sec - padSec) * 1000), (sec + padSec) * 1000);
   for (const cue of candidates) {
-    const matchesLane =
-      state.mode === 'characters'
-        ? cue.character_id === lane.id
-        : state.charToActor.get(cue.character_id || '') === lane.id;
-    if (!matchesLane) continue;
+    if (resolveCueLaneId(cue, state.mode, state.charToActor, laneIds) !== lane.id) continue;
     const x1 = labelW + (cue.start_ms / 1000 - state.scrollStartSec) * pxPerSec;
     const x2 = labelW + (cue.end_ms / 1000 - state.scrollStartSec) * pxPerSec;
     if (x >= x1 - 4 && x <= x2 + 4) {

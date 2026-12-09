@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Clapperboard, Film, Radio, Search, Users } from '@lucide/vue';
-import { charactersInCurrentEpisode, useProjectStore } from '../stores/project';
+import { effectiveCastCharacters, useProjectStore } from '../stores/project';
 import { useRoomStore } from '../stores/room';
 import type { StudioTab } from './TopBar.vue';
 
@@ -17,7 +17,7 @@ const projectStore = useProjectStore();
 const roomStore = useRoomStore();
 
 const conflictCount = computed(() => projectStore.workload?.all_conflicts.length || 0);
-const episodeCast = computed(() => charactersInCurrentEpisode(projectStore.snapshot));
+const episodeCast = computed(() => effectiveCastCharacters(projectStore.snapshot));
 const charCount = computed(() => episodeCast.value.length);
 const assignedCharCount = computed(() => episodeCast.value.filter((c) => Boolean(c.actor_id)).length);
 const participantCount = computed(() => roomStore.participants.length);

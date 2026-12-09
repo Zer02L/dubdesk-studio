@@ -7,7 +7,7 @@ import {
   type OnlineVideoSource,
 } from '../../api/client';
 import { formatVideoSourceSite, resolveStreamKind } from '../../utils/studioConstants';
-import type { useProjectStore } from '../project';
+import { charactersInCurrentEpisode, type useProjectStore } from '../project';
 import type { useRoomStore } from '../room';
 import type { useToastStore } from '../toast';
 import type { useTransportStore } from '../transport';
@@ -48,6 +48,7 @@ export function useEpisodeOpen(deps: {
     initialCharacters: SyncCharacterInput[];
     isStale: () => boolean;
   }) => Promise<void>;
+  enrichMissingCharacterAvatars?: () => Promise<number>;
 }) {
   const {
     projectStore,
@@ -63,6 +64,7 @@ export function useEpisodeOpen(deps: {
     getAdjacentEpisode,
     fetchDetailsFor,
     syncEpisodeCharacters,
+    enrichMissingCharacterAvatars,
   } = deps;
 
   let loadSeq = 0;
@@ -186,6 +188,8 @@ export function useEpisodeOpen(deps: {
       videoSourceSite: activeSrc
         ? formatVideoSourceSite(activeSrc.provider, activeSrc.source_site, activeSrc.stream_url)
         : '',
+      subtitleStatus: 'loading',
+      subtitleLang: '',
       subtitlesCount: 0,
       charactersCount: 0,
     };
@@ -299,14 +303,14 @@ export function useEpisodeOpen(deps: {
         title_ru: resolvedTitle,
         title_en: resolvedItem.title_en,
         duration_ms: epObj?.duration_sec ? epObj.duration_sec * 1000 : undefined,
-        mal_id: resolvedItem.mal_id || undefined,
-        imdb_id: resolvedItem.imdb_id || undefined,
-        anilibria_id: resolvedItem.anilibria_id || undefined,
-        anidb_id: resolvedItem.anidb_id || undefined,
+        mal_id: resolvedItem.mal_id || 0,
+        imdb_id: resolvedItem.imdb_id || '',
+        anilibria_id: resolvedItem.anilibria_id || 0,
+        anidb_id: resolvedItem.anidb_id || 0,
         season: resolvedSeason,
         episode_num: resolvedEpNum,
         episode_title: resolvedIsMovie ? resolvedTitle : epObj?.title || `Серия ${resolvedEpNum}`,
-        poster_url: resolvedItem.poster || undefined,
+        poster_url: resolvedItem.poster || '',
         media_type: normalizedMediaType,
       });
       if (isStale()) return;
@@ -340,12 +344,23 @@ export function useEpisodeOpen(deps: {
         });
         if (isStale()) return;
         if (episodePrep.value) {
+          episodePrep.value.subtitleStatus = subRes.count > 0 ? 'ready' : 'none';
+          episodePrep.value.subtitleLang = subRes.primary_lang || '';
           episodePrep.value.subtitlesCount = subRes.count;
+          const epChars = charactersInCurrentEpisode(projectStore.snapshot);
           episodePrep.value.charactersCount =
-            projectStore.snapshot?.characters.length || episodePrep.value.charactersCount;
+            epChars.length || projectStore.snapshot?.characters.length || episodePrep.value.charactersCount;
+        }
+        if (subRes.count > 0 && enrichMissingCharacterAvatars) {
+          void enrichMissingCharacterAvatars();
         }
       } catch {
-        // Optional if no external subs found for rare episodes
+        if (episodePrep.value) {
+          episodePrep.value.subtitleStatus = 'none';
+          episodePrep.value.subtitleLang = '';
+          episodePrep.value.subtitlesCount = 0;
+        }
+        toastStore.info('Субтитры с указанием персонажей (RU/EN) не найдены');
       }
     } finally {
       if (!isStale()) {

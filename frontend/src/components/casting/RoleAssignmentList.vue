@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Loader2, Plus, RefreshCw, Search, Sparkles, UserPlus, Wand2 } from '@lucide/vue';
+import { AlertCircle, CheckCircle2, Loader2, Plus, RefreshCw, Search, Sparkles, UserPlus, Wand2 } from '@lucide/vue';
 import type { CharacterDTO } from '../../api/client';
 import AnidbCharacterSearchPanel from './AnidbCharacterSearchPanel.vue';
 import CharacterAvatarGalleryModal from './CharacterAvatarGalleryModal.vue';
@@ -41,6 +41,7 @@ const {
   cueCountByChar,
   inEpisodeCount,
   unassignedCharsCount,
+  characterSyncStatus,
   filteredCharacters,
   mainCharacters,
   supportingCharacters,
@@ -62,10 +63,33 @@ const {
   <div class="flex h-full min-h-0 flex-col space-y-2.5 text-xs">
     <!-- Action toolbar -->
     <div class="flex flex-wrap items-center justify-between gap-1.5">
-      <div class="flex items-center gap-1.5">
+      <div class="flex flex-wrap items-center gap-1.5">
         <span class="font-display text-xs font-bold tracking-wide text-ink uppercase">
           Персонажи серии ({{ characters.length }})
         </span>
+        <component
+          :is="characterSyncStatus.actionable ? 'button' : 'span'"
+          :type="characterSyncStatus.actionable ? 'button' : undefined"
+          :title="characterSyncStatus.title"
+          data-testid="characters-sync-indicator"
+          :data-sync-state="characterSyncStatus.state"
+          class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors"
+          :class="
+            characterSyncStatus.state === 'actual'
+              ? 'border-ready/40 bg-ready/15 text-ready'
+              : characterSyncStatus.state === 'loading'
+                ? 'border-teal/40 bg-teal/15 text-teal'
+                : characterSyncStatus.state === 'unverified'
+                  ? 'border-hairline bg-elevated text-ink-muted hover:border-teal/50 hover:text-teal'
+                  : 'border-amber/45 bg-amber/15 text-amber hover:bg-amber/25'
+          "
+          @click="characterSyncStatus.actionable ? pullCharacters() : undefined"
+        >
+          <Loader2 v-if="characterSyncStatus.state === 'loading'" class="h-2.5 w-2.5 shrink-0 animate-spin" />
+          <CheckCircle2 v-else-if="characterSyncStatus.state === 'actual'" class="h-2.5 w-2.5 shrink-0" />
+          <AlertCircle v-else class="h-2.5 w-2.5 shrink-0" />
+          <span>{{ props.compact ? characterSyncStatus.compactLabel : characterSyncStatus.label }}</span>
+        </component>
       </div>
 
       <div class="flex flex-wrap items-center gap-1">
@@ -203,7 +227,7 @@ const {
       >
         Все ({{ allCharacters.length }})
       </button>
-      <span v-if="hiddenCount > 0" class="ml-auto text-[10px] text-ink-subtle">
+      <span v-if="hiddenCount > 0 && inEpisodeCount > 0" class="ml-auto text-[10px] text-ink-subtle">
         Вне серии: {{ hiddenCount }} (не распределяются)
       </span>
     </div>

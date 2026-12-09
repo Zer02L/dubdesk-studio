@@ -344,6 +344,18 @@ export function useProjectMutations(deps: {
     return data;
   }
 
+  async function importSubtitlesFromUrl(url: string, asSecondary = false): Promise<boolean> {
+    if (!projectId.value) throw new Error('Нет активного проекта');
+    const { data, error } = await apiClient.POST('/api/projects/{id}/catalog/import-subtitles', {
+      params: { path: { id: projectId.value } },
+      body: { url, as_secondary: asSecondary },
+    });
+    if (error || !data) return false;
+    applySnapshot(normalizeSnapshot(data));
+    await refreshWorkload();
+    return true;
+  }
+
   async function updateTrack(trackId: string, patch: Partial<AudioTrackDTO>): Promise<void> {
     const { data } = await apiClient.PATCH('/api/audio-tracks/{trackId}', {
       params: { path: { trackId } },
@@ -390,6 +402,7 @@ export function useProjectMutations(deps: {
     deleteCueTake,
     importAudioFromUrl,
     importBestSubtitles,
+    importSubtitlesFromUrl,
     updateTrack,
     trackStreamUrl,
   };

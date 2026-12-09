@@ -163,8 +163,14 @@ func charactersWithCues(cues []Cue, characters []Character) []Character {
 }
 
 // ComputeWorkloads calculates workload and conflict metrics for the current episode's cast.
+// When no characters have cues linked yet (e.g. subtitles without speaker prefixes),
+// it falls back to all project characters so manual/auto assignments still appear on actor cards.
 func ComputeWorkloads(cues []Cue, characters []Character, actors []Actor) WorkloadReport {
 	episodeChars := charactersWithCues(cues, characters)
+	scopedChars := episodeChars
+	if len(scopedChars) == 0 {
+		scopedChars = characters
+	}
 	allConflicts := DetectConflicts(cues, characters, actors, ConflictMinGapMs)
 	charMap := make(map[string]Character, len(episodeChars))
 	for _, c := range episodeChars {
@@ -193,7 +199,7 @@ func ComputeWorkloads(cues []Cue, characters []Character, actors []Actor) Worklo
 	for _, actor := range actors {
 		actorChars := make([]Character, 0)
 		charIDSet := make(map[string]struct{})
-		for _, ch := range episodeChars {
+		for _, ch := range scopedChars {
 			if ch.ActorID == actor.ID {
 				actorChars = append(actorChars, ch)
 				charIDSet[ch.ID] = struct{}{}
@@ -282,19 +288,23 @@ func AutoBalance(cues []Cue, characters []Character, actors []Actor, minGapMs in
 		actorGenders[i] = InferActorGender(a)
 	}
 
-	// Only characters with lines in this episode are distributed. Characters
-	// imported from the whole-title cast keep their existing assignment and are
-	// never reassigned, even with reassignAll.
+	// Only characters with lines in this episode are distributed when at least one
+	// character has cues. When no characters have cues linked yet (e.g. subtitles
+	// without speaker names), fall back to distributing all characters evenly.
 	var speakingIndices []int
 	for i := range out {
 		if len(cuesByChar[out[i].ID]) > 0 {
 			speakingIndices = append(speakingIndices, i)
 		}
 	}
-	nSpeak := len(speakingIndices)
-	if nSpeak == 0 {
-		return out
+	noEpisodeCues := len(speakingIndices) == 0
+	if noEpisodeCues {
+		speakingIndices = make([]int, len(out))
+		for i := range out {
+			speakingIndices[i] = i
+		}
 	}
+	nSpeak := len(speakingIndices)
 
 	charGenders := make([]string, nSpeak)
 	charDursMs := make([]int64, nSpeak)
@@ -305,6 +315,9 @@ func AutoBalance(cues []Cue, characters []Character, actors []Actor, minGapMs in
 		ch := &out[idx]
 		charGenders[s] = InferCharacterGender(*ch, cuesByChar[ch.ID])
 		charDursMs[s] = durByChar[ch.ID]
+		if noEpisodeCues {
+			charDursMs[s] = 1000
+		}
 		charIsMain[s] = strings.EqualFold(strings.TrimSpace(ch.Role), "MAIN")
 		if reassignAll {
 			ch.ActorID = ""

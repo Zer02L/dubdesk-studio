@@ -46,10 +46,16 @@ func doGetBytes(ctx context.Context, client *http.Client, reqURL string, headers
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := client.Do(req)
+	release, err := AcquireHostRequest(ctx, reqURL)
 	if err != nil {
 		return nil, nil, err
 	}
+	resp, err := client.Do(req)
+	if err != nil {
+		release(0, nil)
+		return nil, nil, err
+	}
+	release(resp.StatusCode, resp.Header)
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -73,10 +79,16 @@ func doPostFormText(ctx context.Context, client *http.Client, reqURL string, for
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := client.Do(req)
+	release, err := AcquireHostRequest(ctx, reqURL)
 	if err != nil {
 		return "", err
 	}
+	resp, err := client.Do(req)
+	if err != nil {
+		release(0, nil)
+		return "", err
+	}
+	release(resp.StatusCode, resp.Header)
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
@@ -104,10 +116,16 @@ func doPostJSON(ctx context.Context, client *http.Client, reqURL string, payload
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := client.Do(req)
+	release, err := AcquireHostRequest(ctx, reqURL)
 	if err != nil {
 		return err
 	}
+	resp, err := client.Do(req)
+	if err != nil {
+		release(0, nil)
+		return err
+	}
+	release(resp.StatusCode, resp.Header)
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))

@@ -14,11 +14,11 @@ import (
 
 // HealthStatus reports whether the optional local Python ai-worker is online.
 type HealthStatus struct {
-	Available bool   `json:"available"`
-	URL       string `json:"url"`
-	Device    string `json:"device,omitempty"`
+	Available bool     `json:"available"`
+	URL       string   `json:"url"`
+	Device    string   `json:"device,omitempty"`
 	Models    []string `json:"models,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Error     string   `json:"error,omitempty"`
 }
 
 // JobStatus represents an asynchronous task on ai-worker.

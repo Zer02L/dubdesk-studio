@@ -116,12 +116,28 @@ func (s *Server) registerCastingCharacterRoutes() {
 		// Collapse duplicates before insert: one character per normalized
 		// name/alias, keeping the variant with an avatar and merging aliases.
 		ordered := make([]BatchCharItem, 0, len(in.Body.Characters))
-		indexByKey := make(map[string]int, len(in.Body.Characters)*2)
+		indexByKey := make(map[string]int, len(in.Body.Characters)*6)
 		keysOf := func(c BatchCharItem) []string {
-			keys := make([]string, 0, 1+len(c.Aliases))
-			keys = append(keys, catalog.NormalizeCharNameKey(c.Name))
-			for _, al := range c.Aliases {
-				keys = append(keys, catalog.NormalizeCharNameKey(al))
+			raws := make([]string, 0, 1+len(c.Aliases))
+			raws = append(raws, c.Name)
+			raws = append(raws, c.Aliases...)
+			keys := make([]string, 0, len(raws)*4)
+			for _, raw := range raws {
+				if nk := catalog.NormalizeCharNameKey(raw); nk != "" {
+					keys = append(keys, nk)
+				}
+				if tk := sortedCharTokenKey(raw); tk != "" {
+					keys = append(keys, tk)
+				}
+				fields := strings.Fields(catalog.NormalizeTitle(raw))
+				if len(fields) == 1 {
+					if pk := catalog.PhoneticCharKey(raw); len(pk) >= 4 {
+						keys = append(keys, "p:"+pk)
+					}
+				}
+				if ptk := sortedPhoneticTokenKey(raw); ptk != "" {
+					keys = append(keys, "pt:"+ptk)
+				}
 			}
 			return keys
 		}
@@ -131,6 +147,9 @@ func (s *Server) registerCastingCharacterRoutes() {
 			}
 			target := -1
 			for _, k := range keysOf(item) {
+				if k == "" {
+					continue
+				}
 				if idx, ok := indexByKey[k]; ok {
 					target = idx
 					break
@@ -153,7 +172,11 @@ func (s *Server) registerCastingCharacterRoutes() {
 				if prev.Note == "" {
 					prev.Note = item.Note
 				}
-				prev.Aliases = mergeBatchAliases(prev.Aliases, item.Aliases)
+				mergedAliases := item.Aliases
+				if !strings.EqualFold(strings.TrimSpace(item.Name), strings.TrimSpace(prev.Name)) {
+					mergedAliases = append([]string{item.Name}, mergedAliases...)
+				}
+				prev.Aliases = mergeBatchAliases(prev.Aliases, mergedAliases)
 			}
 			for _, k := range keysOf(ordered[target]) {
 				if k != "" {
@@ -178,7 +201,7 @@ func (s *Server) registerCastingCharacterRoutes() {
 				if name == "" {
 					continue
 				}
-				hit := known.find(name, item.Aliases...)
+				hit := known.findExactOrPhonetic(name, item.Aliases...)
 				if hit != nil {
 					// Re-importing a character with a better candidate upgrades
 					// the avatar instead of creating a near-duplicate entry.

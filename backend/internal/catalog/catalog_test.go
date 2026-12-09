@@ -296,3 +296,23 @@ func TestDedupeAndRankCatalogItems_TitleEnMergeAndRomajiRank(t *testing.T) {
 		t.Fatalf("expected merged score sources from TitleEn dedup, got %+v", got[0].ScoreSources)
 	}
 }
+
+func TestPhoneticCombiningMarksAndTranslitVariants(t *testing.T) {
+	if got := catalog.NormalizeTitle("Минэ́ Я́цка"); got != "минэ яцка" {
+		t.Fatalf("expected stripped combining stress marks, got %q", got)
+	}
+	pairs := [][2]string{
+		{"Тоширо", "Тосиро"},
+		{"Toshirou", "Тосиро"},
+		{"Toushirou", "Тосиро"},
+		{"Toshirou Kamiya", "Тосиро Камия"},
+		{"Чихиро", "Тихиро"},
+		{"Ичиго", "Итиго"},
+	}
+	for _, pair := range pairs {
+		ka, kb := catalog.PhoneticCharKey(pair[0]), catalog.PhoneticCharKey(pair[1])
+		if ka == "" || ka != kb {
+			t.Fatalf("expected matching PhoneticCharKey for %q and %q, got %q != %q", pair[0], pair[1], ka, kb)
+		}
+	}
+}

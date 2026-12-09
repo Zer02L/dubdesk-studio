@@ -2,13 +2,17 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/casting"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog/providers"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/media"
@@ -17,6 +21,7 @@ import (
 )
 
 func (s *Server) registerCatalogImportRoutes() {
+	s.registerEpisodeCharactersRoute()
 	type ImportRemoteSubIn struct {
 		ProjectID string `path:"id"`
 		Body      struct {
@@ -83,15 +88,29 @@ func (s *Server) registerCatalogImportRoutes() {
 			return nil, humaNotFound("project not found")
 		}
 
+		if len(in.Body.CastNames) == 0 {
+			if existingChars, cerr := s.deps.DB.ReadQ.ListCharactersByProject(ctx, proj.ID); cerr == nil {
+				for _, ch := range existingChars {
+					if strings.TrimSpace(ch.Name) != "" {
+						in.Body.CastNames = append(in.Body.CastNames, ch.Name)
+					}
+					in.Body.CastNames = append(in.Body.CastNames, decodeAliasesJSON(ch.AliasesJson)...)
+				}
+			}
+		}
+
 		mkvRes := s.probeAndExtractMKVSubtitles(ctx, proj, &in.Body)
-		if mkvRes.ruRaw != nil {
+		mkvRUQuality := len(mkvRes.ruRaw) > 0 && providers.ScoreSubtitleQualityWithCast(string(mkvRes.ruRaw), "ru", in.Body.CastNames) >= 0
+		mkvENQuality := len(mkvRes.enRaw) > 0 && providers.ScoreSubtitleQualityWithCast(string(mkvRes.enRaw), "en", in.Body.CastNames) >= 0
+
+		if mkvRUQuality {
 			parsedRU, perr := subtitles.Parse(mkvRes.ruRaw, "auto")
 			if perr == nil && len(parsedRU.Cues) > 0 {
 				if ierr := s.importParsedSubtitles(ctx, proj, parsedRU, mkvRes.ruRaw, false); ierr != nil {
 					return nil, humaInternal(ierr)
 				}
 				secLang, secFile := "", ""
-				if mkvRes.enRaw != nil {
+				if mkvENQuality {
 					if parsedEN, serr := subtitles.Parse(mkvRes.enRaw, "auto"); serr == nil && len(parsedEN.Cues) > 0 {
 						if ierr := s.importParsedSubtitles(ctx, proj, parsedEN, mkvRes.enRaw, true); ierr == nil {
 							secLang = "en"
@@ -116,7 +135,7 @@ func (s *Server) registerCatalogImportRoutes() {
 
 		best, err := s.deps.Catalog.FetchBestSubtitles(ctx, in.Body)
 		if err != nil {
-			if mkvRes.enRaw != nil {
+			if mkvENQuality {
 				if parsedEN, perr := subtitles.Parse(mkvRes.enRaw, "auto"); perr == nil && len(parsedEN.Cues) > 0 {
 					if ierr := s.importParsedSubtitles(ctx, proj, parsedEN, mkvRes.enRaw, false); ierr != nil {
 						return nil, humaInternal(ierr)
@@ -133,6 +152,23 @@ func (s *Server) registerCatalogImportRoutes() {
 					return &out, nil
 				}
 			}
+			// Fallback to the ranked "team subtitles" list (same source as Субтитры команд -> Выбрать)
+			// so episodes with SRT/VTT or non-ASS tracks still import and resolve characters via speaker_resolver.
+			if teamTrack, teamRaw, teamParsed, terr := s.downloadTeamSubtitleFallback(ctx, in.Body); terr == nil {
+				if ierr := s.importParsedSubtitles(ctx, proj, teamParsed, teamRaw, false); ierr != nil {
+					return nil, humaInternal(ierr)
+				}
+				snap, serr := s.loadProjectSnapshot(ctx, proj.ID)
+				if serr != nil {
+					return nil, humaInternal(serr)
+				}
+				var out ImportBestSubsOut
+				out.Body.PrimaryLang = teamTrack.Lang
+				out.Body.PrimaryFilename = teamTrack.Filename
+				out.Body.Count = len(teamParsed.Cues)
+				out.Body.Snapshot = *snap
+				return &out, nil
+			}
 			return nil, humaBadRequest(err)
 		}
 
@@ -144,7 +180,7 @@ func (s *Server) registerCatalogImportRoutes() {
 			return nil, humaInternal(err)
 		}
 		secLang, secFile := "", ""
-		if mkvRes.enRaw != nil && best.PrimaryLang == "ru" {
+		if mkvENQuality && best.PrimaryLang == "ru" {
 			if parsedEN, serr := subtitles.Parse(mkvRes.enRaw, "auto"); serr == nil && len(parsedEN.Cues) > 0 {
 				if ierr := s.importParsedSubtitles(ctx, proj, parsedEN, mkvRes.enRaw, true); ierr == nil {
 					secLang = "en"
@@ -204,6 +240,20 @@ func (s *Server) probeAndExtractMKVSubtitles(ctx context.Context, proj sqlc.Proj
 			q.VideoFilename = onlineAsset.RelPath + " " + onlineAsset.CodecInfoJson
 		} else {
 			q.VideoFilename = origAsset.RelPath
+		}
+	}
+	if useOnline && q.Type != "movie" {
+		if !providers.SubtitleTrackMatchesSeasonEpisode(onlineAsset.RelPath, q.Season, q.Episode) {
+			return res
+		}
+		var targetTitles []string
+		for _, t := range []string{q.TitleEn, q.Title, q.TitleRu} {
+			if strings.TrimSpace(t) != "" {
+				targetTitles = append(targetTitles, t)
+			}
+		}
+		if !providers.SubtitleTrackMatchesTitle(onlineAsset.RelPath, targetTitles) {
+			return res
 		}
 	}
 	if s.deps.MediaEnv == nil {
@@ -277,4 +327,302 @@ func (s *Server) probeAndExtractMKVSubtitles(ctx context.Context, proj sqlc.Proj
 	res.ruRaw = extractToBytes(ruIdx, "extracted_ru.ass")
 	res.enRaw = extractToBytes(enIdx, "extracted_en.ass")
 	return res
+}
+
+type episodeCharactersRequest struct {
+	Title       string                     `json:"title,omitempty"`
+	TitleEn     string                     `json:"title_en,omitempty"`
+	TitleRu     string                     `json:"title_ru,omitempty"`
+	IMDbID      string                     `json:"imdb_id,omitempty"`
+	Type        string                     `json:"type,omitempty"`
+	MALID       int64                      `json:"mal_id,omitempty"`
+	AniLibriaID int64                      `json:"anilibria_id,omitempty"`
+	Season      int                        `json:"season,omitempty"`
+	Episode     int                        `json:"episode,omitempty"`
+	Cast        []catalog.CatalogCharacter `json:"cast,omitempty"`
+}
+
+type episodeCharactersResponse struct {
+	Characters       []catalog.CatalogCharacter `json:"characters"`
+	Source           string                     `json:"source"` // "subtitles-episode" | "catalog-fallback"
+	SubtitleFilename string                     `json:"subtitle_filename,omitempty"`
+	SubtitleLang     string                     `json:"subtitle_lang,omitempty"`
+}
+
+func (s *Server) registerEpisodeCharactersRoute() {
+	type EpisodeCharsIn struct {
+		Body episodeCharactersRequest
+	}
+	type EpisodeCharsOut struct {
+		Body episodeCharactersResponse
+	}
+	huma.Register(s.huma, huma.Operation{
+		OperationID: "parse-catalog-episode-characters",
+		Method:      http.MethodPost,
+		Path:        "/api/catalog/episode-characters",
+		Summary:     "Parse character cast for a specific episode from online subtitles",
+		Tags:        []string{"Catalog"},
+	}, func(ctx context.Context, in *EpisodeCharsIn) (*EpisodeCharsOut, error) {
+		fallback := in.Body.Cast
+		if fallback == nil {
+			fallback = []catalog.CatalogCharacter{}
+		}
+		if s.deps.Catalog == nil {
+			return &EpisodeCharsOut{Body: episodeCharactersResponse{
+				Characters: fallback,
+				Source:     "catalog-fallback",
+			}}, nil
+		}
+
+		subQ := catalog.SubtitleQuery{
+			Title:       in.Body.Title,
+			TitleEn:     in.Body.TitleEn,
+			TitleRu:     in.Body.TitleRu,
+			IMDbID:      in.Body.IMDbID,
+			Type:        in.Body.Type,
+			MALID:       in.Body.MALID,
+			AniLibriaID: in.Body.AniLibriaID,
+			Season:      in.Body.Season,
+			Episode:     in.Body.Episode,
+		}
+		for _, ch := range fallback {
+			if strings.TrimSpace(ch.Name) != "" {
+				subQ.CastNames = append(subQ.CastNames, ch.Name)
+			}
+			subQ.CastNames = append(subQ.CastNames, ch.Aliases...)
+		}
+
+		best, err := s.deps.Catalog.FetchBestSubtitles(ctx, subQ)
+		if err == nil && best != nil {
+			primaryName := ""
+			if best.Primary != nil {
+				primaryName = best.Primary.Filename
+			}
+			secondaryName := ""
+			if best.Secondary != nil {
+				secondaryName = best.Secondary.Filename
+			}
+			bestCandidates := []struct {
+				raw      []byte
+				lang     string
+				filename string
+			}{
+				{best.PrimaryRaw, best.PrimaryLang, primaryName},
+				{best.SecondaryRaw, best.SecondaryLang, secondaryName},
+			}
+			for _, cand := range bestCandidates {
+				if len(cand.raw) == 0 {
+					continue
+				}
+				parsed, perr := subtitles.Parse(cand.raw, "auto")
+				if perr != nil || len(parsed.Cues) == 0 {
+					continue
+				}
+				chars := extractEpisodeCharactersFromSubtitles(parsed, fallback)
+				if len(chars) > 0 {
+					return &EpisodeCharsOut{Body: episodeCharactersResponse{
+						Characters:       chars,
+						Source:           "subtitles-episode",
+						SubtitleFilename: cand.filename,
+						SubtitleLang:     cand.lang,
+					}}, nil
+				}
+			}
+		}
+
+		if teamTrack, _, teamParsed, terr := s.downloadTeamSubtitleFallback(ctx, subQ); terr == nil {
+			if chars := extractEpisodeCharactersFromSubtitles(teamParsed, fallback); len(chars) > 0 {
+				return &EpisodeCharsOut{Body: episodeCharactersResponse{
+					Characters:       chars,
+					Source:           "subtitles-episode",
+					SubtitleFilename: teamTrack.Filename,
+					SubtitleLang:     teamTrack.Lang,
+				}}, nil
+			}
+		}
+
+		return &EpisodeCharsOut{Body: episodeCharactersResponse{
+			Characters: fallback,
+			Source:     "catalog-fallback",
+		}}, nil
+	})
+}
+
+func (s *Server) downloadTeamSubtitleFallback(ctx context.Context, q catalog.SubtitleQuery) (catalog.SubtitleTrack, []byte, subtitles.ParseResult, error) {
+	if s.deps.Catalog == nil {
+		return catalog.SubtitleTrack{}, nil, subtitles.ParseResult{}, errors.New("catalog disabled")
+	}
+	subsResp := s.deps.Catalog.Subtitles(ctx, q)
+	if len(subsResp.Tracks) == 0 {
+		return catalog.SubtitleTrack{}, nil, subtitles.ParseResult{}, errors.New("no team subtitle tracks found")
+	}
+	client := &http.Client{Timeout: 12 * time.Second}
+	tried := 0
+	for _, tr := range subsResp.Tracks {
+		if strings.TrimSpace(tr.URL) == "" {
+			continue
+		}
+		if tried >= 4 {
+			break
+		}
+		tried++
+		raw, err := providers.DownloadOnlineSubtitle(ctx, client, tr.URL)
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		parsed, err := subtitles.Parse(raw, "auto")
+		if err != nil || len(parsed.Cues) == 0 {
+			continue
+		}
+		return tr, raw, parsed, nil
+	}
+	return catalog.SubtitleTrack{}, nil, subtitles.ParseResult{}, errors.New("failed to download team subtitle tracks")
+}
+
+func extractEpisodeCharactersFromSubtitles(parsed subtitles.ParseResult, catalogCast []catalog.CatalogCharacter) []catalog.CatalogCharacter {
+	type speakerGroup struct {
+		raw        string
+		clean      string
+		genderHint string
+		isGeneric  bool
+		cues       []casting.Cue
+	}
+
+	groups := make(map[string]*speakerGroup)
+	for _, c := range parsed.Cues {
+		if strings.TrimSpace(c.Speaker) == "" {
+			continue
+		}
+		cleanSp, genderHint, isGeneric := subtitles.CleanSpeakerLabel(c.Speaker)
+		name := cleanSp
+		if name == "" {
+			name = strings.TrimSpace(c.Speaker)
+		}
+		if name == "" {
+			continue
+		}
+		key := strings.ToLower(name)
+		g, ok := groups[key]
+		if !ok {
+			g = &speakerGroup{
+				raw:        strings.TrimSpace(c.Speaker),
+				clean:      name,
+				genderHint: genderHint,
+				isGeneric:  isGeneric,
+			}
+			groups[key] = g
+		}
+		if g.genderHint == "" && genderHint != "" {
+			g.genderHint = genderHint
+		}
+		g.cues = append(g.cues, casting.Cue{
+			StartMs: c.StartMs,
+			EndMs:   c.EndMs,
+			Text:    c.Text,
+		})
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+
+	ordered := make([]*speakerGroup, 0, len(groups))
+	hasNamed := false
+	for _, g := range groups {
+		if !g.isGeneric && !subtitles.IsKnownDubberNickname(g.clean) {
+			hasNamed = true
+		}
+		ordered = append(ordered, g)
+	}
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if len(ordered[i].cues) != len(ordered[j].cues) {
+			return len(ordered[i].cues) > len(ordered[j].cues)
+		}
+		return ordered[i].clean < ordered[j].clean
+	})
+
+	matcher := newCharNameMatcher(len(catalogCast))
+	tempChars := make([]sqlc.Character, len(catalogCast))
+	castByID := make(map[string]catalog.CatalogCharacter, len(catalogCast))
+	for i, ch := range catalogCast {
+		cid := ch.ID
+		if cid == "" {
+			cid = "cat-" + strconv.Itoa(i+1)
+		}
+		aliasesRaw, _ := json.Marshal(ch.Aliases)
+		tempChars[i] = sqlc.Character{
+			ID:          cid,
+			Name:        ch.Name,
+			AliasesJson: string(aliasesRaw),
+		}
+		chCopy := ch
+		chCopy.ID = cid
+		castByID[cid] = chCopy
+		matcher.register(&tempChars[i], ch.Aliases)
+	}
+
+	totalCues := len(parsed.Cues)
+	seenMatchedID := make(map[string]int)
+	out := make([]catalog.CatalogCharacter, 0, len(ordered))
+
+	for _, g := range ordered {
+		if hasNamed && subtitles.IsKnownDubberNickname(g.clean) {
+			continue
+		}
+		hit := matcher.find(g.raw)
+		if hit == nil && g.clean != g.raw {
+			hit = matcher.find(g.clean)
+		}
+		if hit == nil {
+			hit = resolveCompoundSpeaker(g.raw, matcher)
+		}
+
+		isMain := !g.isGeneric && (len(g.cues) >= 12 || (len(g.cues) >= 5 && len(g.cues)*12 >= totalCues))
+		if hit != nil {
+			if idx, dup := seenMatchedID[hit.ID]; dup {
+				if isMain {
+					out[idx].Role = "Main"
+				}
+				continue
+			}
+			base := castByID[hit.ID]
+			if base.Gender == "" || base.Gender == "neutral" {
+				inferred := casting.InferCharacterGender(casting.Character{Name: base.Name}, g.cues)
+				if (inferred == "" || inferred == "neutral") && g.genderHint != "" {
+					inferred = g.genderHint
+				}
+				if inferred != "" {
+					base.Gender = inferred
+				}
+			}
+			if isMain {
+				base.Role = "Main"
+			} else if base.Role == "" {
+				base.Role = "Supporting"
+			}
+			seenMatchedID[hit.ID] = len(out)
+			out = append(out, base)
+			continue
+		}
+
+		if g.isGeneric {
+			continue
+		}
+
+		role := "Supporting"
+		if isMain {
+			role = "Main"
+		}
+		gender := casting.InferCharacterGender(casting.Character{Name: g.clean}, g.cues)
+		if (gender == "" || gender == "neutral") && g.genderHint != "" {
+			gender = g.genderHint
+		}
+		out = append(out, catalog.CatalogCharacter{
+			ID:     "sub-ep-" + strconv.Itoa(len(out)+1),
+			Name:   g.clean,
+			Role:   role,
+			Gender: gender,
+		})
+	}
+
+	return out
 }

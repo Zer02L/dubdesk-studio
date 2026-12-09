@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -153,8 +154,29 @@ func (s *SubtitleDiscoveryService) SearchExtraSubtitles(ctx context.Context, q c
 		}()
 	}
 
-	// 2. AniSub.tv VTT synced subtitles
+	// 1d. AnimeTosho standalone ASS/SRT attachments from fansub/WEB-DL releases
 	isAnimeSubTarget := q.Type == "anime" || q.MALID > 0 || q.AniLibriaID > 0
+	if isAnimeSubTarget && (cleanTitle != "" || titleRu != "") {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			started := time.Now()
+			tracks := FetchAnimeToshoSubtitles(ctx, s.Client, cleanTitle, titleRu, season, episode, isMovie)
+			mu.Lock()
+			for _, t := range tracks {
+				pushTrack(t)
+			}
+			statuses = append(statuses, catalog.ProviderStatus{
+				Provider:  "animetosho_subtitles",
+				OK:        true,
+				LatencyMs: time.Since(started).Milliseconds(),
+				Count:     len(tracks),
+			})
+			mu.Unlock()
+		}()
+	}
+
+	// 2. AniSub.tv VTT synced subtitles
 	if isAnimeSubTarget && (cleanTitle != "" || titleRu != "") {
 		wg.Add(1)
 		go func() {
@@ -277,6 +299,45 @@ func (s *SubtitleDiscoveryService) SearchExtraSubtitles(ctx context.Context, q c
 				})
 			}
 		}()
+	} else if cleanTitle != "" {
+		// Title-based OpenSubtitles REST fallback for anime lacking an IMDb ID.
+		var exactEpRe *regexp.Regexp
+		if !isMovie && episode > 0 {
+			exactEpRe = regexp.MustCompile(fmt.Sprintf(`(?i)(?:s0?%d[._\-\s]*e0?%d(?:$|[^\d])|(?:^|[^a-z0-9])e0?%d(?:$|[^\d])|\b0?%d\b)`, season, episode, episode, episode))
+		}
+		runOSTitleQuery := func(pathSuffix, expectedLang string) {
+			cands := fetchOpenSubtitlesRest(ctx, s.Client, pathSuffix, expectedLang, cleanTitle, "", season, episode, exactEpRe, true)
+			if len(cands) == 0 {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for _, cand := range cands {
+				if _, dup := seenFileKeys[cand.fileKey]; dup {
+					continue
+				}
+				seenFileKeys[cand.fileKey] = struct{}{}
+				rt := cand.ranked
+				rt.track.ID = fmt.Sprintf("osrest-%s-%d", cand.idSubtitleFile, len(collected))
+				pushTrack(rt)
+			}
+		}
+		escTitle := url.PathEscape(strings.ToLower(cleanTitle))
+		ruPath := fmt.Sprintf("query-%s/sublanguageid-rus", escTitle)
+		enPath := fmt.Sprintf("query-%s/sublanguageid-eng", escTitle)
+		if !isMovie && episode > 0 {
+			ruPath = fmt.Sprintf("episode-%d/query-%s/season-%d/sublanguageid-rus", episode, escTitle, season)
+			enPath = fmt.Sprintf("episode-%d/query-%s/season-%d/sublanguageid-eng", episode, escTitle, season)
+		}
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			runOSTitleQuery(ruPath, "ru")
+		}()
+		go func() {
+			defer wg.Done()
+			runOSTitleQuery(enPath, "en")
+		}()
 	}
 
 	wg.Wait()
@@ -306,6 +367,13 @@ func (s *SubtitleDiscoveryService) SearchExtraSubtitles(ctx context.Context, q c
 		}
 	}
 
+	var targetTitles []string
+	for _, t := range []string{cleanTitle, strings.TrimSpace(q.Title), strings.TrimSpace(q.TitleEn), titleRu} {
+		if strings.TrimSpace(t) != "" {
+			targetTitles = append(targetTitles, t)
+		}
+	}
+
 	sort.SliceStable(collected, func(i, j int) bool {
 		if collected[i].priority != collected[j].priority {
 			return collected[i].priority < collected[j].priority
@@ -315,13 +383,19 @@ func (s *SubtitleDiscoveryService) SearchExtraSubtitles(ctx context.Context, q c
 
 	var ruTracks, enTracks, otherTracks []catalog.SubtitleTrack
 	for _, rt := range collected {
+		if !isMovie && !SubtitleTrackMatchesSeasonEpisode(rt.track.Filename, season, episode) {
+			continue
+		}
+		if !SubtitleTrackMatchesTitle(rt.track.Filename, targetTitles) {
+			continue
+		}
 		switch rt.track.Lang {
 		case "ru":
-			if len(ruTracks) < 15 {
+			if len(ruTracks) < 25 {
 				ruTracks = append(ruTracks, rt.track)
 			}
 		case "en":
-			if len(enTracks) < 10 {
+			if len(enTracks) < 15 {
 				enTracks = append(enTracks, rt.track)
 			}
 		default:
@@ -343,22 +417,43 @@ func (s *SubtitleDiscoveryService) FetchBestSubtitles(ctx context.Context, q cat
 		return nil, errors.New("no online subtitle tracks found")
 	}
 
+	isMovie := q.Type == "movie" || (q.Season <= 0 && q.Episode <= 0 && q.MALID == 0 && q.AniLibriaID == 0)
+	season := 0
+	episode := 0
+	if !isMovie {
+		titleHint := strings.TrimSpace(q.TitleEn)
+		if titleHint == "" {
+			titleHint = strings.TrimSpace(q.Title)
+		}
+		season = detectSeasonFromSubtitleTitle(titleHint+" "+q.TitleRu, q.Season)
+		episode = max(1, q.Episode)
+	}
+	var targetTitles []string
+	for _, t := range []string{q.TitleEn, q.Title, q.TitleRu} {
+		if strings.TrimSpace(t) != "" {
+			targetTitles = append(targetTitles, t)
+		}
+	}
+
 	var ruCands, enCands, otherCands []catalog.SubtitleTrack
 	for _, tr := range tracks {
-		if !SubtitleTrackMatchesEpisode(tr.Filename, q.Episode) {
+		if !isMovie && !SubtitleTrackMatchesSeasonEpisode(tr.Filename, season, episode) {
+			continue
+		}
+		if !SubtitleTrackMatchesTitle(tr.Filename, targetTitles) {
 			continue
 		}
 		switch tr.Lang {
 		case "ru":
-			if len(ruCands) < 8 {
+			if len(ruCands) < 25 {
 				ruCands = append(ruCands, tr)
 			}
 		case "en":
-			if len(enCands) < 6 {
+			if len(enCands) < 15 {
 				enCands = append(enCands, tr)
 			}
 		default:
-			if len(otherCands) < 3 {
+			if len(otherCands) < 4 {
 				otherCands = append(otherCands, tr)
 			}
 		}
@@ -370,21 +465,23 @@ func (s *SubtitleDiscoveryService) FetchBestSubtitles(ctx context.Context, q cat
 		var bestRaw []byte
 		bestScore := -1.0
 		seenContent := make(map[string]struct{}, len(list))
-		// Candidates arrive best-first; cap downloads to keep auto-import within
-		// the 15s FetchBestSubtitles budget even when many sources respond.
-		attempts := min(len(list), 5)
-		for _, tr := range list[:attempts] {
+		// Candidates arrive best-first; allow up to 20 HTTP attempts so upstream 404s
+		// or unattributed tracks do not starve working tracks, while stopping after 5 valid payloads.
+		maxAttempts := min(len(list), 20)
+		validDownloaded := 0
+		for _, tr := range list[:maxAttempts] {
 			raw, err := DownloadOnlineSubtitle(ctx, s.Client, tr.URL)
 			if err != nil {
 				continue
 			}
+			validDownloaded++
 			// Same cues re-uploaded to several aggregators should not win twice.
 			hash := SubtitleContentHash(raw)
 			if _, dup := seenContent[hash]; dup {
 				continue
 			}
 			seenContent[hash] = struct{}{}
-			contentScore := scoreDownloadedSubtitleQuality(string(raw), expectedLang)
+			contentScore := scoreDownloadedSubtitleQualityWithCast(string(raw), expectedLang, q.CastNames)
 			if contentScore < 0 {
 				continue
 			}
@@ -393,9 +490,18 @@ func (s *SubtitleDiscoveryService) FetchBestSubtitles(ctx context.Context, q cat
 			}
 			// Combine the downloaded text quality with source reputation: a short
 			// dump from a subtitle farm must not outrank a clean ASS from a fansub.
+			// Crunchyroll tracks always take priority when present.
 			combined := 0.55*contentScore + 0.45*SubtitleCandidateScore(tr)
-			if videoIsCR && (reSubCRGroup.MatchString(tr.Filename) || reSubCRGroup.MatchString(tr.Source)) {
-				combined = min(100, combined+12)
+			lowerMeta := strings.ToLower(tr.Filename + " " + tr.Source)
+			isExplicitCR := strings.Contains(lowerMeta, "crunchyroll")
+			isCRGroup := isExplicitCR || reSubCRGroup.MatchString(tr.Filename) || reSubCRGroup.MatchString(tr.Source)
+			if isExplicitCR {
+				combined += 25
+			} else if isCRGroup {
+				combined += 15
+			}
+			if videoIsCR && isCRGroup {
+				combined += 8
 			}
 			trCopy := tr
 			if combined > bestScore {
@@ -403,7 +509,7 @@ func (s *SubtitleDiscoveryService) FetchBestSubtitles(ctx context.Context, q cat
 				bestTrack = &trCopy
 				bestRaw = raw
 			}
-			if combined >= 92 {
+			if (isCRGroup && combined >= 95) || validDownloaded >= 5 {
 				break
 			}
 		}
@@ -442,13 +548,7 @@ func (s *SubtitleDiscoveryService) FetchBestSubtitles(ctx context.Context, q cat
 		res.PrimaryLang = "en"
 		return res, nil
 	}
-	if otherTrack, otherRaw := tryBest(otherCands, "other"); otherTrack != nil {
-		res.Primary = otherTrack
-		res.PrimaryRaw = otherRaw
-		res.PrimaryLang = otherTrack.Lang
-		return res, nil
-	}
-	return nil, errors.New("failed to download a valid subtitle track")
+	return nil, errors.New("no quality subtitles with character attribution found")
 }
 
 func errString(err error) string {

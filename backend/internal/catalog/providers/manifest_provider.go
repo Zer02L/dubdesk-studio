@@ -16,16 +16,16 @@ import (
 // ManifestProviderConfig defines a pluggable JSON catalog provider loaded from providers/*.json
 // so mirror domains or JSON field paths can be updated without recompiling the binary.
 type ManifestProviderConfig struct {
-	Name        string            `json:"name"`
-	SearchURL   string            `json:"search_url"` // supports {{query}} and {{limit}}
-	Headers     map[string]string `json:"headers,omitempty"`
-	ItemsKey    string            `json:"items_key,omitempty"`
-	IDField     string            `json:"id_field"`
-	TitleField  string            `json:"title_field"`
-	TitleRuField string           `json:"title_ru_field,omitempty"`
-	PosterField string            `json:"poster_field,omitempty"`
-	YearField   string            `json:"year_field,omitempty"`
-	MediaType   string            `json:"media_type,omitempty"`
+	Name         string            `json:"name"`
+	SearchURL    string            `json:"search_url"` // supports {{query}} and {{limit}}
+	Headers      map[string]string `json:"headers,omitempty"`
+	ItemsKey     string            `json:"items_key,omitempty"`
+	IDField      string            `json:"id_field"`
+	TitleField   string            `json:"title_field"`
+	TitleRuField string            `json:"title_ru_field,omitempty"`
+	PosterField  string            `json:"poster_field,omitempty"`
+	YearField    string            `json:"year_field,omitempty"`
+	MediaType    string            `json:"media_type,omitempty"`
 }
 
 // ManifestProvider executes searches described by a ManifestProviderConfig.

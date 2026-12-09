@@ -43,16 +43,16 @@ type ChunkMeta struct {
 
 // FinalizedStem describes a stem assembled from a recording session.
 type FinalizedStem struct {
-	ActorID       string  `json:"actor_id"`
-	SessionID     string  `json:"session_id"`
-	WAVRelPath    string  `json:"wav_rel_path"`
-	OpusRelPath   string  `json:"opus_rel_path,omitempty"`
-	PeaksRelPath  string  `json:"peaks_rel_path"`
-	StartMs       int64   `json:"start_ms"`
-	DurationMs    int64   `json:"duration_ms"`
-	SampleRate    int     `json:"sample_rate"`
-	DriftMs       int64   `json:"drift_ms"`
-	DriftApplied  bool    `json:"drift_applied"`
+	ActorID      string `json:"actor_id"`
+	SessionID    string `json:"session_id"`
+	WAVRelPath   string `json:"wav_rel_path"`
+	OpusRelPath  string `json:"opus_rel_path,omitempty"`
+	PeaksRelPath string `json:"peaks_rel_path"`
+	StartMs      int64  `json:"start_ms"`
+	DurationMs   int64  `json:"duration_ms"`
+	SampleRate   int    `json:"sample_rate"`
+	DriftMs      int64  `json:"drift_ms"`
+	DriftApplied bool   `json:"drift_applied"`
 }
 
 // ChunkStore defines the crash-resilient Double-Ender chunk storage & finalization contract.

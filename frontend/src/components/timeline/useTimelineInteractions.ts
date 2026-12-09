@@ -4,6 +4,7 @@ import {
   getTimelineLabelWidth,
   hitTestTimelineCue,
   TIMELINE_LAYOUT,
+  UNASSIGNED_LANE_ID,
   type TimelineDragAction,
   type TimelineLane,
   type TimelineMode,
@@ -24,6 +25,7 @@ interface UseTimelineInteractionsOptions {
   setScrollStartSec: (v: number) => void;
   onSelectCue: (cueId: string) => void;
   onUpdateCueTiming: (cueId: string, startMs: number, endMs: number) => Promise<void>;
+  onMoveCueToLane?: (cueId: string, targetLane: TimelineLane, startMs: number, endMs: number) => Promise<void>;
   onToggleLaneMute: (lane: TimelineLane) => void;
   onSeek: (sec: number) => void;
   scheduleDraw: () => void;
@@ -37,6 +39,7 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
 
   let dragState: TimelineDragAction | null = null;
   let pointerDownX = 0;
+  let pointerDownY = 0;
   let pointerDragged = false;
   let cachedCanvasRect: DOMRect | null = null;
   let resizeObs: ResizeObserver | null = null;
@@ -96,13 +99,18 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
     }
 
     pointerDownX = e.clientX;
+    pointerDownY = e.clientY;
     pointerDragged = false;
-    canvas.setPointerCapture(e.pointerId);
+    canvas.setPointerCapture?.(e.pointerId);
 
     const hit = hitTestEvent(e, rect);
     if (hit && y >= rulerHeight) {
       opts.onSelectCue(hit.cue.id);
       const kind = hit.zone === 'left' ? 'cue-resize-left' : hit.zone === 'right' ? 'cue-resize-right' : 'cue-move';
+      const origLaneIdx =
+        kind === 'cue-move' && opts.lanes.value.length > 0
+          ? Math.max(0, Math.min(opts.lanes.value.length - 1, Math.floor((y - rulerHeight) / laneHeight)))
+          : undefined;
       dragState = {
         kind,
         cueId: hit.cue.id,
@@ -111,6 +119,9 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
         downSec: hit.sec,
         curStartMs: hit.cue.start_ms,
         curEndMs: hit.cue.end_ms,
+        origLaneIdx,
+        curLaneIdx: origLaneIdx,
+        targetLaneId: origLaneIdx !== undefined ? opts.lanes.value[origLaneIdx]?.id : undefined,
       };
       opts.scheduleDraw();
       return;
@@ -142,7 +153,7 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
       return;
     }
 
-    if (Math.abs(e.clientX - pointerDownX) > 3) {
+    if (Math.abs(e.clientX - pointerDownX) > 3 || Math.abs(e.clientY - pointerDownY) > 6) {
       pointerDragged = true;
     }
 
@@ -160,6 +171,14 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
     if (dragState.kind === 'cue-move') {
       dragState.curStartMs = Math.max(0, dragState.origStartMs + deltaMs);
       dragState.curEndMs = dragState.curStartMs + dur;
+      if (opts.lanes.value.length > 0) {
+        const { rulerHeight, laneHeight } = TIMELINE_LAYOUT;
+        const y = e.clientY - rect.top;
+        const hoverIdx = Math.max(0, Math.min(opts.lanes.value.length - 1, Math.floor((y - rulerHeight) / laneHeight)));
+        dragState.curLaneIdx = hoverIdx;
+        dragState.targetLaneId = opts.lanes.value[hoverIdx]?.id;
+      }
+      cursorStyle.value = 'grabbing';
     } else if (dragState.kind === 'cue-resize-left') {
       dragState.curStartMs = Math.max(0, Math.min(dragState.origEndMs - 150, dragState.origStartMs + deltaMs));
     } else if (dragState.kind === 'cue-resize-right') {
@@ -173,15 +192,27 @@ export function useTimelineInteractions(opts: UseTimelineInteractionsOptions) {
     if (!dragState) return;
     const finalState = dragState;
     dragState = null;
-    if (canvas?.hasPointerCapture(e.pointerId)) {
-      canvas.releasePointerCapture(e.pointerId);
+    if (canvas?.hasPointerCapture?.(e.pointerId)) {
+      canvas.releasePointerCapture?.(e.pointerId);
     }
 
     if (finalState.kind !== 'scrub') {
-      if (
-        pointerDragged &&
-        (finalState.curStartMs !== finalState.origStartMs || finalState.curEndMs !== finalState.origEndMs)
-      ) {
+      const laneChanged =
+        finalState.kind === 'cue-move' &&
+        finalState.curLaneIdx !== undefined &&
+        finalState.origLaneIdx !== undefined &&
+        finalState.curLaneIdx !== finalState.origLaneIdx;
+      const timingChanged =
+        finalState.curStartMs !== finalState.origStartMs || finalState.curEndMs !== finalState.origEndMs;
+
+      if (pointerDragged && laneChanged && opts.onMoveCueToLane) {
+        const targetLane = opts.lanes.value[finalState.curLaneIdx!];
+        if (targetLane && targetLane.id !== UNASSIGNED_LANE_ID) {
+          await opts.onMoveCueToLane(finalState.cueId, targetLane, finalState.curStartMs, finalState.curEndMs);
+        } else if (timingChanged) {
+          await opts.onUpdateCueTiming(finalState.cueId, finalState.curStartMs, finalState.curEndMs);
+        }
+      } else if (pointerDragged && timingChanged) {
         await opts.onUpdateCueTiming(finalState.cueId, finalState.curStartMs, finalState.curEndMs);
       } else if (!pointerDragged) {
         opts.onSeek(finalState.origStartMs / 1000);

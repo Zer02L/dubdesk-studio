@@ -18,14 +18,15 @@ type ParseResult struct {
 }
 
 var (
-	assTagRe        = regexp.MustCompile(`\{\\[^}]*\}`)
-	htmlTagRe       = regexp.MustCompile(`<[^>]+>`)
-	timingLineRe    = regexp.MustCompile(`^((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)`)
-	microDvdRe      = regexp.MustCompile(`^\{(\d+)\}\{(\d+)\}(.+)$`)
-	speakerColonRe  = regexp.MustCompile(`(?s)^([A-Za-zА-Яа-яЁё0-9 _.-]{2,26}):\s+(.+)$`)
-	speakerBrackRe  = regexp.MustCompile(`(?s)^\[([A-Za-zА-Яа-яЁё0-9 _.-]{2,26})\]\s*(.+)$`)
-	subAdRe         = regexp.MustCompile(`(?i)(opensubtitles\.(org|com)|tryray\.app|advertise your product|support us and become vip|sync and corrections by|subtitles by\s+www\.|api\.opensubtitles)`)
-	digitsOnlyRe    = regexp.MustCompile(`^\d+$`)
+	assTagRe       = regexp.MustCompile(`\{\\[^}]*\}`)
+	assDrawingRe   = regexp.MustCompile(`\{[^}]*\\p[1-9](?:[^a-zA-Z]|$)`)
+	htmlTagRe      = regexp.MustCompile(`<[^>]+>`)
+	timingLineRe   = regexp.MustCompile(`^((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)`)
+	microDvdRe     = regexp.MustCompile(`^\{(\d+)\}\{(\d+)\}(.+)$`)
+	speakerColonRe = regexp.MustCompile(`(?s)^([A-Za-zА-Яа-яЁё0-9 _.-]{2,26}):\s+(.+)$`)
+	speakerBrackRe = regexp.MustCompile(`(?s)^\[([A-Za-zА-Яа-яЁё0-9 _.-]{2,26})\]\s*(.+)$`)
+	subAdRe        = regexp.MustCompile(`(?i)(opensubtitles\.(org|com)|tryray\.app|advertise your product|support us and become vip|sync and corrections by|subtitles by\s+www\.|api\.opensubtitles)`)
+	digitsOnlyRe   = regexp.MustCompile(`^\d+$`)
 )
 
 // Parse decodes raw subtitle bytes (auto-detecting UTF-8, UTF-16, or Windows-1251)
@@ -140,14 +141,18 @@ func parseASS(content string) []Cue {
 
 			speaker := ""
 			if nameIdx >= 0 && nameIdx < len(parts) {
-				speaker = strings.TrimSpace(parts[nameIdx])
-				if strings.EqualFold(speaker, "default") {
+				speaker = strings.Join(strings.Fields(parts[nameIdx]), " ")
+				if strings.EqualFold(speaker, "default") || strings.EqualFold(speaker, "*default") {
 					speaker = ""
 				}
 			}
 			styleName := ""
 			if styleIdx >= 0 && styleIdx < len(parts) {
 				styleName = strings.TrimSpace(parts[styleIdx])
+			}
+
+			if assDrawingRe.MatchString(parts[textIdx]) || IsNonSpeechSpeaker(speaker) || IsNonSpeechStyle(styleName) {
+				continue
 			}
 
 			text := stripSubtitleMarkup(parts[textIdx])

@@ -19,7 +19,7 @@ import {
   X,
 } from '@lucide/vue';
 import { useDismissible } from '../composables/useDismissible';
-import { charactersInCurrentEpisode, useProjectStore } from '../stores/project';
+import { effectiveCastCharacters, useProjectStore } from '../stores/project';
 import { useRoomStore } from '../stores/room';
 import { useSystemStore } from '../stores/system';
 import { useToastStore } from '../stores/toast';
@@ -66,7 +66,7 @@ useDismissible(mobileToolsOpen, [mobileToolsBtnRef, mobileToolsElRef], () => {
 
 const conflictCount = computed(() => projectStore.workload?.all_conflicts.length || 0);
 const cueCount = computed(() => projectStore.snapshot?.cues.length || 0);
-const episodeCast = computed(() => charactersInCurrentEpisode(projectStore.snapshot));
+const episodeCast = computed(() => effectiveCastCharacters(projectStore.snapshot));
 const charCount = computed(() => episodeCast.value.length);
 const assignedCharCount = computed(() => episodeCast.value.filter((c) => Boolean(c.actor_id)).length);
 const participantCount = computed(() => roomStore.participants.length);

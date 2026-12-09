@@ -11,19 +11,20 @@ type SearchQuery struct {
 
 // SubtitleQuery requests RU/EN subtitle tracks for a title/episode.
 type SubtitleQuery struct {
-	Title          string `json:"title,omitempty"`
-	TitleEn        string `json:"title_en,omitempty"`
-	TitleRu        string `json:"title_ru,omitempty"`
-	IMDbID         string `json:"imdb_id,omitempty"`
-	Type           string `json:"type,omitempty"`
-	MALID          int64  `json:"mal_id,omitempty"`
-	AniLibriaID    int64  `json:"anilibria_id,omitempty"`
-	Season          int    `json:"season,omitempty"`
-	Episode         int    `json:"episode,omitempty"`
-	PreferredLang   string `json:"preferred_lang,omitempty"`
-	PreferOriginal  bool   `json:"prefer_original,omitempty"`
-	VideoDurationMs int64  `json:"video_duration_ms,omitempty"`
-	VideoFilename   string `json:"video_filename,omitempty"`
+	Title           string   `json:"title,omitempty"`
+	TitleEn         string   `json:"title_en,omitempty"`
+	TitleRu         string   `json:"title_ru,omitempty"`
+	IMDbID          string   `json:"imdb_id,omitempty"`
+	Type            string   `json:"type,omitempty"`
+	MALID           int64    `json:"mal_id,omitempty"`
+	AniLibriaID     int64    `json:"anilibria_id,omitempty"`
+	Season          int      `json:"season,omitempty"`
+	Episode         int      `json:"episode,omitempty"`
+	PreferredLang   string   `json:"preferred_lang,omitempty"`
+	PreferOriginal  bool     `json:"prefer_original,omitempty"`
+	VideoDurationMs int64    `json:"video_duration_ms,omitempty"`
+	VideoFilename   string   `json:"video_filename,omitempty"`
+	CastNames       []string `json:"-"`
 }
 
 // CatalogScoreSource identifies a rating provider and its score for a catalog item.
@@ -120,16 +121,16 @@ type CharacterSearchQuery struct {
 
 // CharacterSearchResult describes an online character entry ready for project casting import.
 type CharacterSearchResult struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	NativeName string   `json:"native_name,omitempty"`
-	Role       string   `json:"role"`
-	Gender     string   `json:"gender,omitempty"`
-	Avatar     string   `json:"avatar,omitempty"`
-	Avatars    []string `json:"avatars,omitempty"`
-	Source     string   `json:"source"`
-	AnimeTitle string   `json:"anime_title,omitempty"`
-	Note       string   `json:"note,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	NativeName  string   `json:"native_name,omitempty"`
+	Role        string   `json:"role"`
+	Gender      string   `json:"gender,omitempty"`
+	Avatar      string   `json:"avatar,omitempty"`
+	Avatars     []string `json:"avatars,omitempty"`
+	Source      string   `json:"source"`
+	AnimeTitle  string   `json:"anime_title,omitempty"`
+	Note        string   `json:"note,omitempty"`
 	Aliases     []string `json:"aliases,omitempty"`
 	AniDBID     int64    `json:"anidb_id,omitempty"`
 	MALID       int64    `json:"mal_id,omitempty"`
@@ -163,30 +164,32 @@ type VideoQuery struct {
 
 // OnlineVideoSource represents a discovered HLS/MP4/embed video candidate.
 type OnlineVideoSource struct {
-	ID              string   `json:"id"`
-	Title           string   `json:"title"`
-	Provider        string   `json:"provider"`
-	SourceSite      string   `json:"source_site,omitempty"`
-	SourceLabel     string   `json:"source_label"`
-	StreamURL       string   `json:"stream_url"`
-	StreamType      string   `json:"stream_type"` // "hls" | "mp4" | "youtube"
-	Quality         string   `json:"quality,omitempty"`
-	AudioType       string   `json:"audio_type,omitempty"` // "original" | "dub" | "dual" | "unknown"
-	AudioLabel      string   `json:"audio_label,omitempty"`
-	Language        string   `json:"language,omitempty"` // "jp" | "en" | "ru" | "unknown"
-	SubtitleMode    string   `json:"subtitle_mode,omitempty"` // "none" | "ru" | "en"
-	SubtitleURL     string   `json:"subtitle_url,omitempty"`
-	EmbedURL        string   `json:"embed_url,omitempty"`
-	Referer         string   `json:"referer,omitempty"`
-	Codec           string   `json:"codec,omitempty"`
-	ExactMatch      bool     `json:"exact_match,omitempty"`
-	IsOriginalAudio bool     `json:"is_original_audio"`
-	HasRussianDub   bool     `json:"has_russian_dub"`
-	HasSubtitles    bool     `json:"has_subtitles"`
-	ProxyRequired   bool     `json:"proxy_required"`
-	Score           int      `json:"score"`
-	DurationSec     int      `json:"duration_sec,omitempty"`
-	Tracks          []string `json:"tracks,omitempty"`
+	ID                string   `json:"id"`
+	Title             string   `json:"title"`
+	Provider          string   `json:"provider"`
+	SourceSite        string   `json:"source_site,omitempty"`
+	SourceLabel       string   `json:"source_label"`
+	StreamURL         string   `json:"stream_url"`
+	StreamType        string   `json:"stream_type"` // "hls" | "mp4" | "youtube"
+	Quality           string   `json:"quality,omitempty"`
+	AudioType         string   `json:"audio_type,omitempty"` // "original" | "dub" | "dual" | "unknown"
+	AudioLabel        string   `json:"audio_label,omitempty"`
+	Language          string   `json:"language,omitempty"`      // "jp" | "en" | "ru" | "unknown"
+	SubtitleMode      string   `json:"subtitle_mode,omitempty"` // "none" | "ru" | "en"
+	SubtitleURL       string   `json:"subtitle_url,omitempty"`
+	EmbedURL          string   `json:"embed_url,omitempty"`
+	Referer           string   `json:"referer,omitempty"`
+	Codec             string   `json:"codec,omitempty"`
+	ExactMatch        bool     `json:"exact_match,omitempty"`
+	IsOriginalAudio   bool     `json:"is_original_audio"`
+	HasRussianDub     bool     `json:"has_russian_dub"`
+	HasSubtitles      bool     `json:"has_subtitles"`
+	ProxyRequired     bool     `json:"proxy_required"`
+	Score             int      `json:"score"`
+	DurationSec       int      `json:"duration_sec,omitempty"`
+	Tracks            []string `json:"tracks,omitempty"`
+	Availability      string   `json:"availability,omitempty"`       // "available" | "unavailable" | "unknown"
+	AvailabilityError string   `json:"availability_error,omitempty"` // short reason when unavailable/unknown
 }
 
 // VideosResponse aggregates discovered video sources with per-provider status.
@@ -215,7 +218,7 @@ type OnlineAudioTrack struct {
 	SourceLabel   string `json:"source_label"`
 	AudioURL      string `json:"audio_url"`
 	Format        string `json:"format"`
-	Kind          string `json:"kind"` // "audio" | "video-audio"
+	Kind          string `json:"kind"`     // "audio" | "video-audio"
 	Language      string `json:"language"` // "jp" | "en" | "ru" | "unknown"
 	Quality       string `json:"quality,omitempty"`
 	DurationSec   int    `json:"duration_sec,omitempty"`
@@ -231,13 +234,13 @@ type AudioTracksResponse struct {
 
 // BestSubtitlesResult bundles auto-selected RU primary and EN secondary downloaded subtitle files.
 type BestSubtitlesResult struct {
-	Primary      *SubtitleTrack  `json:"primary,omitempty"`
-	PrimaryRaw   []byte          `json:"-"`
-	PrimaryLang  string          `json:"primary_lang,omitempty"`
-	Secondary    *SubtitleTrack  `json:"secondary,omitempty"`
-	SecondaryRaw []byte          `json:"-"`
-	SecondaryLang string         `json:"secondary_lang,omitempty"`
-	Candidates   []SubtitleTrack `json:"candidates"`
+	Primary       *SubtitleTrack  `json:"primary,omitempty"`
+	PrimaryRaw    []byte          `json:"-"`
+	PrimaryLang   string          `json:"primary_lang,omitempty"`
+	Secondary     *SubtitleTrack  `json:"secondary,omitempty"`
+	SecondaryRaw  []byte          `json:"-"`
+	SecondaryLang string          `json:"secondary_lang,omitempty"`
+	Candidates    []SubtitleTrack `json:"candidates"`
 }
 
 // CatalogProvider is the isolated contract every external catalog adapter implements.

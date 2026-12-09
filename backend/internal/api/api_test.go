@@ -726,3 +726,194 @@ func TestBatchCharactersDedupeAndAvatarPriority(t *testing.T) {
 		t.Fatalf("unexpected second character: %+v", out.Characters[1])
 	}
 }
+
+func TestBatchCharDedupAndDubberClusterResolution(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	cRes, err := http.Post(ts.URL+"/api/projects", "application/json", strings.NewReader(`{"title_ru":"Ночь дурака","title_en":"Fool Night"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projSnap api.ProjectSnapshotDTO
+	if err := json.NewDecoder(cRes.Body).Decode(&projSnap); err != nil {
+		t.Fatal(err)
+	}
+	_ = cRes.Body.Close()
+	pid := projSnap.Project.ID
+
+	// 1. Batch character dedup: Toshirou Kamiya + Тосиро Камия merge, while
+	// Минэ Яцука vs Акира Яцука and Персонаж З vs Персонаж С stay separate.
+	batchPayload := `{
+		"replace": true,
+		"characters": [
+			{"name": "Toshirou Kamiya", "role": "Main", "gender": "male", "aliases": ["Тосиро Камия"]},
+			{"name": "Тосиро Камия", "role": "Main", "gender": "male", "aliases": ["Toushirou Kamiya"]},
+			{"name": "Ё Кунибэ", "role": "Main", "gender": "male", "aliases": ["Yoh Kunibe"]},
+			{"name": "Минэ Яцука", "role": "Supporting", "gender": "female"},
+			{"name": "Акира Яцука", "role": "Supporting", "gender": "male"},
+			{"name": "Ёмико", "role": "Supporting", "gender": "female"},
+			{"name": "Персонаж З", "role": "Supporting", "gender": "neutral"},
+			{"name": "Персонаж С", "role": "Supporting", "gender": "neutral"}
+		]
+	}`
+	bRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/characters/batch", "application/json", strings.NewReader(batchPayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var batchOut struct {
+		Characters []api.CharacterDTO `json:"characters"`
+	}
+	if err := json.NewDecoder(bRes.Body).Decode(&batchOut); err != nil {
+		t.Fatal(err)
+	}
+	_ = bRes.Body.Close()
+	if bRes.StatusCode != http.StatusOK || len(batchOut.Characters) != 7 {
+		t.Fatalf("expected 7 deduplicated characters (Toshirou/Тосиро merged, family/single-letter separate), got %d (status=%d): %+v", len(batchOut.Characters), bRes.StatusCode, batchOut.Characters)
+	}
+
+	// 2. Dubber-nickname ASS with self-intros, vocatives, generic roles, and non-speech signs.
+	dubberASS := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Oform,,0,0,0,,Фоновая надпись",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Default,Стакан,0,0,0,,Меня зовут Ё Куни́бэ",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Default,Рени,0,0,0,,Меня зовут Минэ́ Я́цка",
+		"Dialogue: 0,0:00:10.00,0:00:12.00,Default,Эйб,0,0,0,,Не умирай, Ёмико!",
+		"Dialogue: 0,0:00:13.00,0:00:15.00,Default,Гусь,0,0,0,,Держись, я помогу тебе!",
+		"Dialogue: 0,0:00:16.00,0:00:18.00,Default,Эйб,0,0,0,,Я пошёл проверять архив",
+		"Dialogue: 0,0:00:19.00,0:00:21.00,Default,Эйб,0,0,0,,Всё в порядке, я успел",
+		"Dialogue: 0,0:00:22.00,0:00:24.00,Default,растение м,0,0,0,,Шшш...",
+		"Dialogue: 0,0:00:25.00,0:00:27.00,Default,охранник1,0,0,0,,Стой! Предъявите пропуск!",
+	}, "\n")
+
+	iRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/subtitles/import?encoding=utf-8", "text/plain", strings.NewReader(dubberASS))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var impOut struct {
+		Count    int                    `json:"count"`
+		Snapshot api.ProjectSnapshotDTO `json:"snapshot"`
+	}
+	if err := json.NewDecoder(iRes.Body).Decode(&impOut); err != nil {
+		t.Fatal(err)
+	}
+	_ = iRes.Body.Close()
+	if iRes.StatusCode != http.StatusOK || impOut.Count != 8 {
+		t.Fatalf("expected 8 speech cues (Oform dropped), got count=%d status=%d", impOut.Count, iRes.StatusCode)
+	}
+
+	charByID := make(map[string]api.CharacterDTO, len(impOut.Snapshot.Characters))
+	for _, ch := range impOut.Snapshot.Characters {
+		charByID[ch.ID] = ch
+		switch strings.ToLower(ch.Name) {
+		case "стакан", "рени", "эйб", "гусь":
+			t.Fatalf("dubber nickname leaked into character cast: %+v", ch)
+		}
+	}
+
+	if len(impOut.Snapshot.Cues) != 8 {
+		t.Fatalf("expected 8 cues, got %d", len(impOut.Snapshot.Cues))
+	}
+	if got := charByID[impOut.Snapshot.Cues[0].CharacterID].Name; got != "Ё Кунибэ" {
+		t.Fatalf("expected Стакан self-intro mapped to Ё Кунибэ, got %q", got)
+	}
+	if got := charByID[impOut.Snapshot.Cues[1].CharacterID].Name; got != "Минэ Яцука" {
+		t.Fatalf("expected Рени self-intro mapped to Минэ Яцука, got %q", got)
+	}
+	if got := charByID[impOut.Snapshot.Cues[3].CharacterID].Name; got != "Ёмико" {
+		t.Fatalf("expected Гусь responding to vocative 'Не умирай, Ёмико!' mapped to Ёмико, got %q", got)
+	}
+	if got := charByID[impOut.Snapshot.Cues[6].CharacterID]; got.Name != "Растение (М)" || got.Gender != "male" {
+		t.Fatalf("expected cleaned generic character 'Растение (М)' (male), got %+v", got)
+	}
+	if got := charByID[impOut.Snapshot.Cues[7].CharacterID].Name; got != "Охранник 1" {
+		t.Fatalf("expected cleaned generic character 'Охранник 1', got %q", got)
+	}
+}
+
+func TestUnnamedCuesEpisodePoolCompoundAndTypoSpeakers(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	cRes, err := http.Post(ts.URL+"/api/projects", "application/json", strings.NewReader(`{"title_ru":"Блич"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projSnap api.ProjectSnapshotDTO
+	if err := json.NewDecoder(cRes.Body).Decode(&projSnap); err != nil {
+		t.Fatal(err)
+	}
+	_ = cRes.Body.Close()
+	pid := projSnap.Project.ID
+
+	batchPayload := `{
+		"replace": true,
+		"characters": [
+			{"name": "Ичиго Куросаки", "role": "Main", "gender": "male"},
+			{"name": "Рукия Кучики", "role": "Main", "gender": "female"},
+			{"name": "Хирагиси", "role": "Supporting", "gender": "male"},
+			{"name": "Неупомянутый массовка", "role": "Supporting", "gender": "neutral"}
+		]
+	}`
+	bRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/characters/batch", "application/json", strings.NewReader(batchPayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = bRes.Body.Close()
+
+	ass := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Меня зовут Ичиго Куросаки.",
+		"Dialogue: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,Я пришла забрать твою силу, Ичиго!",
+		"Dialogue: 0,0:00:09.00,0:00:11.00,Default,Храгиши,0,0,0,,Проверь датчик!",
+		"Dialogue: 0,0:00:12.00,0:00:14.00,Default,Ичиго Куросаки; Рукия Кучики,0,0,0,,Берегись!",
+	}, "\n")
+
+	iRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/subtitles/import?encoding=utf-8", "text/plain", strings.NewReader(ass))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var impOut struct {
+		Count    int                    `json:"count"`
+		Snapshot api.ProjectSnapshotDTO `json:"snapshot"`
+	}
+	if err := json.NewDecoder(iRes.Body).Decode(&impOut); err != nil {
+		t.Fatal(err)
+	}
+	_ = iRes.Body.Close()
+	if iRes.StatusCode != http.StatusOK || len(impOut.Snapshot.Cues) != 4 {
+		t.Fatalf("unexpected import response status=%d count=%d", iRes.StatusCode, len(impOut.Snapshot.Cues))
+	}
+	if len(impOut.Snapshot.Characters) != 4 {
+		t.Fatalf("expected 1-edit typo 'Храгиси' and compound 'Ичиго Куросаки; Рукия Кучики' to reuse existing 4 characters, got %d: %+v", len(impOut.Snapshot.Characters), impOut.Snapshot.Characters)
+	}
+
+	charByID := make(map[string]string, len(impOut.Snapshot.Characters))
+	for _, ch := range impOut.Snapshot.Characters {
+		charByID[ch.ID] = ch.Name
+	}
+	if charByID[impOut.Snapshot.Cues[0].CharacterID] != "Ичиго Куросаки" {
+		t.Fatalf("expected cue 0 self-intro -> Ичиго Куросаки, got %q", charByID[impOut.Snapshot.Cues[0].CharacterID])
+	}
+	if charByID[impOut.Snapshot.Cues[1].CharacterID] != "Рукия Кучики" {
+		t.Fatalf("expected cue 1 female verb ('пришла') -> Рукия Кучики, got %q", charByID[impOut.Snapshot.Cues[1].CharacterID])
+	}
+	if charByID[impOut.Snapshot.Cues[2].CharacterID] != "Хирагиси" {
+		t.Fatalf("expected 1-edit typo 'Храгиши' -> Хирагиси, got %q", charByID[impOut.Snapshot.Cues[2].CharacterID])
+	}
+	if charByID[impOut.Snapshot.Cues[3].CharacterID] != "Ичиго Куросаки" {
+		t.Fatalf("expected compound speaker -> Ичиго Куросаки, got %q", charByID[impOut.Snapshot.Cues[3].CharacterID])
+	}
+}

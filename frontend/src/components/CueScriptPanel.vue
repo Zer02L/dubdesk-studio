@@ -414,7 +414,15 @@ async function handleSwapLanguages(): Promise<void> {
       <div v-if="visibleSlice.bottomPx > 0" :style="{ height: `${visibleSlice.bottomPx}px` }" aria-hidden="true" />
 
       <div v-if="filteredCues.length === 0" class="py-10 text-center text-xs text-ink-subtle">
-        Нет реплик по выбранному фильтру
+        <div
+          v-if="(projectStore.snapshot?.cues || []).length === 0"
+          data-testid="no-subtitles-banner"
+          class="mx-auto max-w-sm rounded-lg border border-record/40 bg-record/10 px-3 py-2.5 text-[11px] text-record"
+        >
+          <strong>Субтитров нет.</strong> Качественные субтитры с указанием персонажей (RU или EN) не найдены.
+          Импортируйте файл субтитров (.ass / .srt) кнопкой выше.
+        </div>
+        <span v-else>Нет реплик по выбранному фильтру</span>
       </div>
     </div>
   </div>

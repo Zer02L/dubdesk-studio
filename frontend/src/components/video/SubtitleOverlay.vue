@@ -15,7 +15,21 @@ const props = defineProps<{
   styleSpec: SubtitleStyle | null;
   visible: boolean;
   showSecondary?: boolean;
+  stageWidth?: number;
+  stageHeight?: number;
+  videoAspect?: number;
 }>();
+
+const REFERENCE_PLAYER_HEIGHT = 1080;
+
+const playerScale = computed(() => {
+  const h = props.stageHeight ?? 0;
+  const w = props.stageWidth ?? 0;
+  if (h <= 0) return 0.45;
+  const aspect = props.videoAspect && props.videoAspect > 0 ? props.videoAspect : 16 / 9;
+  const effectiveHeight = w > 0 ? Math.min(h, w / aspect) : h;
+  return Math.max(0.18, Math.min(2, effectiveHeight / REFERENCE_PLAYER_HEIGHT));
+});
 
 const character = computed(() =>
   props.cue?.character_id ? props.characters.find((c) => c.id === props.cue?.character_id) || null : null
@@ -39,27 +53,39 @@ const containerBottom = computed(() => {
   return `${pct}%`;
 });
 
+const containerStyle = computed(() => ({
+  bottom: containerBottom.value,
+  paddingLeft: `${Math.max(8, Math.round(48 * playerScale.value))}px`,
+  paddingRight: `${Math.max(8, Math.round(48 * playerScale.value))}px`,
+}));
+
 const bgMode = computed(() => normalizeSubtitleBgMode(props.styleSpec?.bgMode));
+
+const scaledFontSizePx = computed(() => {
+  const raw = props.styleSpec?.fontSize ?? 28;
+  return Math.max(10, Math.round(raw * 1.8 * playerScale.value));
+});
 
 const baseTypography = computed(() => {
   const st = props.styleSpec;
+  const s = playerScale.value;
   const fontFamilyName = normalizeSubtitleFontFamily(st?.fontFamily);
-  const fontSizePx = Math.max(12, Math.min(44, Math.round((st?.fontSize ?? 28) * 0.56)));
+  const fontSizePx = scaledFontSizePx.value;
   const primaryColor = st?.textColorFromActor && actorColor.value ? actorColor.value : st?.textColor || '#FFFFFF';
   const outlineColor = st?.outlineColor || '#000000';
-  const outlineW = st?.outlineEnabled !== false ? Math.max(0, Math.min(4.5, (st?.outlineWidth ?? 2.2) * 0.72)) : 0;
+  const outlineW = st?.outlineEnabled !== false ? Math.max(0, (st?.outlineWidth ?? 2.2) * 1.15 * s) : 0;
   const shadowColorRaw = st?.shadowColorFromActor && actorColor.value ? actorColor.value : st?.shadowColor || '#000000';
   const shadowOpacity = st?.shadowOpacity ?? 0.9;
   const shadowColor = hexToRgba(shadowColorRaw, shadowOpacity);
   const shadowEnabled = st?.shadowEnabled !== false;
-  const shadowOffX = shadowEnabled ? (st?.shadowOffsetX ?? 0) : 0;
-  const shadowOffY = shadowEnabled ? (st?.shadowOffsetY ?? 2) : 0;
-  const shadowBlur = shadowEnabled ? (st?.shadowBlur ?? 4) * 1.1 : 0;
+  const shadowOffX = shadowEnabled ? (st?.shadowOffsetX ?? 0) * 1.5 * s : 0;
+  const shadowOffY = shadowEnabled ? (st?.shadowOffsetY ?? 2) * 1.5 * s : 0;
+  const shadowBlur = shadowEnabled ? (st?.shadowBlur ?? 4) * 1.5 * s : 0;
 
   const shadows: string[] = [];
   if (outlineW > 0) {
-    const o = `${outlineW.toFixed(1)}px`;
-    const no = `-${outlineW.toFixed(1)}px`;
+    const o = `${outlineW.toFixed(2)}px`;
+    const no = `-${outlineW.toFixed(2)}px`;
     shadows.push(
       `${o} 0 0 ${outlineColor}`,
       `${no} 0 0 ${outlineColor}`,
@@ -72,14 +98,14 @@ const baseTypography = computed(() => {
     );
   }
   if (shadowEnabled && (shadowOffY !== 0 || shadowOffX !== 0 || shadowBlur > 0)) {
-    shadows.push(`${shadowOffX.toFixed(1)}px ${shadowOffY.toFixed(1)}px ${shadowBlur.toFixed(1)}px ${shadowColor}`);
+    shadows.push(`${shadowOffX.toFixed(2)}px ${shadowOffY.toFixed(2)}px ${shadowBlur.toFixed(2)}px ${shadowColor}`);
   }
 
   return {
     fontFamily: `'${fontFamilyName}', system-ui, sans-serif`,
     fontSize: `${fontSizePx}px`,
     fontWeight: String(st?.fontWeight || 600),
-    letterSpacing: `${st?.letterSpacing ?? 0}px`,
+    letterSpacing: `${((st?.letterSpacing ?? 0) * 1.5 * s).toFixed(2)}px`,
     lineHeight: String(st?.lineHeight ?? 1.3),
     maxWidth: `${st?.maxWidthPercent ?? 84}%`,
     color: primaryColor,
@@ -93,28 +119,58 @@ const boxStyle = computed(() => {
   if (bgMode.value !== 'box') {
     return base;
   }
+  const s = playerScale.value;
   const bg = hexToRgba(st?.bgColor || '#0B0D12', st?.bgOpacity ?? 0.72);
-  const blur = Math.max(0, Math.min(16, st?.bgBlur ?? 2));
+  const blur = Math.max(0, Math.min(24, (st?.bgBlur ?? 2) * 1.5 * s));
+  const padY = Math.max(2, Math.round((st?.bgPaddingY ?? 6) * 1.5 * s));
+  const padX = Math.max(4, Math.round((st?.bgPaddingX ?? 14) * 1.5 * s));
+  const radius = Math.max(1, Math.round((st?.bgRadius ?? 6) * 1.5 * s));
   return {
     ...base,
     backgroundColor: bg,
-    borderRadius: `${st?.bgRadius ?? 6}px`,
-    padding: `${st?.bgPaddingY ?? 6}px ${st?.bgPaddingX ?? 14}px`,
-    backdropFilter: blur > 0 ? `blur(${blur}px)` : undefined,
+    borderRadius: `${radius}px`,
+    padding: `${padY}px ${padX}px`,
+    backdropFilter: blur > 0 ? `blur(${blur.toFixed(1)}px)` : undefined,
   };
 });
 
 const perLineBgStyle = computed(() => {
   const st = props.styleSpec;
   if (bgMode.value !== 'per-line') return undefined;
+  const s = playerScale.value;
   const bg = hexToRgba(st?.bgColor || '#090B0E', st?.bgOpacity ?? 0.78);
+  const padY = Math.max(1, Math.round((st?.bgPaddingY ?? 4) * 0.75 * s));
+  const padX = Math.max(3, Math.round((st?.bgPaddingX ?? 10) * 1.5 * s));
+  const radius = Math.max(1, Math.round((st?.bgRadius ?? 4) * 1.5 * s));
   return {
     backgroundColor: bg,
-    borderRadius: `${st?.bgRadius ?? 4}px`,
-    padding: `${Math.max(2, Math.round((st?.bgPaddingY ?? 4) * 0.5))}px ${st?.bgPaddingX ?? 10}px`,
+    borderRadius: `${radius}px`,
+    padding: `${padY}px ${padX}px`,
     boxDecorationBreak: 'clone' as const,
   };
 });
+
+const speakerRowStyle = computed(() => {
+  const fs = scaledFontSizePx.value;
+  return {
+    fontSize: `${Math.max(9, Math.round(fs * 0.58))}px`,
+    marginBottom: `${Math.max(2, Math.round(fs * 0.14))}px`,
+    gap: `${Math.max(4, Math.round(fs * 0.25))}px`,
+  };
+});
+
+const speakerDotStyle = computed(() => {
+  const size = Math.max(5, Math.round(scaledFontSizePx.value * 0.35));
+  return {
+    width: `${size}px`,
+    height: `${size}px`,
+    backgroundColor: character.value?.color_hex || '#F59E0B',
+  };
+});
+
+const actorLabelStyle = computed(() => ({
+  fontSize: `${Math.max(8, Math.round(scaledFontSizePx.value * 0.52))}px`,
+}));
 
 const primaryLines = computed(() => (props.cue?.text || '').split('\n'));
 </script>
@@ -122,14 +178,15 @@ const primaryLines = computed(() => (props.cue?.text || '').split('\n'));
 <template>
   <div
     v-if="visible && cue"
-    class="pointer-events-none absolute inset-x-0 z-20 flex px-6 transition-opacity duration-100"
+    class="pointer-events-none absolute inset-x-0 z-20 flex transition-opacity duration-100"
     :class="alignClass"
-    :style="{ bottom: containerBottom }"
+    :style="containerStyle"
   >
     <div :style="boxStyle">
       <div
         v-if="character && styleSpec?.showSpeakerName !== false"
-        class="mb-0.5 flex items-center gap-1.5 text-[11px] font-bold tracking-wide"
+        class="flex items-center font-bold tracking-wide"
+        :style="speakerRowStyle"
         :class="
           styleSpec?.textAlign === 'left'
             ? 'justify-start'
@@ -138,10 +195,7 @@ const primaryLines = computed(() => (props.cue?.text || '').split('\n'));
               : 'justify-center'
         "
       >
-        <span
-          class="inline-block h-2 w-2 rounded-full"
-          :style="{ backgroundColor: character.color_hex || '#F59E0B' }"
-        />
+        <span class="inline-block shrink-0 rounded-full" :style="speakerDotStyle" />
         <span
           :style="{
             color: styleSpec?.speakerColorFromTrack ? character.color_hex || '#F59E0B' : 'rgba(255,255,255,0.92)',
@@ -149,7 +203,7 @@ const primaryLines = computed(() => (props.cue?.text || '').split('\n'));
         >
           {{ character.name }}
         </span>
-        <span v-if="actor" class="text-[10px] font-medium text-amber-300/90">({{ actor.name }})</span>
+        <span v-if="actor" class="font-medium text-amber-300/90" :style="actorLabelStyle">({{ actor.name }})</span>
       </div>
 
       <div v-if="bgMode === 'per-line'" class="space-y-1">

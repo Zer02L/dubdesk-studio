@@ -173,7 +173,7 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 	}
 
 	for _, al := range alChars {
-		if ex := findMatch(al.Aliases); ex != nil {
+		if ex := findMatch([]string{al.FullName, al.NativeName}); ex != nil {
 			if ex.Gender == "" {
 				ex.Gender = al.Gender
 			}
@@ -357,8 +357,8 @@ func filterAnimeCastByEpisode(cast []catalog.CharacterSearchResult, episodeMap m
 
 func animeCastResponse(cast []catalog.CharacterSearchResult, episodeMap map[string]map[int]bool, warning string, episode int, anidbID int64) *catalog.CharacterSearchResponse {
 	filtered, applied := filterAnimeCastByEpisode(cast, episodeMap, episode)
-	if !applied && len(filtered) > 30 {
-		filtered = filtered[:30]
+	if !applied && len(filtered) > 80 {
+		filtered = filtered[:80]
 	}
 	source := "anime-cast"
 	if applied {

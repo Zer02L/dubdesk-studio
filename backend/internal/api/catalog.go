@@ -145,7 +145,31 @@ func (s *Server) registerCatalogRoutes() {
 			Episode:      in.Episode,
 			OriginalOnly: in.OriginalOnly,
 		})
+		resp.Sources = s.checkVideoSourcesAvailability(ctx, resp.Sources)
 		return &VideoSearchOut{Body: resp}, nil
+	})
+
+	type VideoAvailabilityCheckIn struct {
+		Body struct {
+			Sources []catalog.OnlineVideoSource `json:"sources"`
+		}
+	}
+	type VideoAvailabilityCheckOut struct {
+		Body struct {
+			Sources []catalog.OnlineVideoSource `json:"sources"`
+		}
+	}
+	huma.Register(s.huma, huma.Operation{
+		OperationID: "check-catalog-videos",
+		Method:      http.MethodPost,
+		Path:        "/api/catalog/videos/check",
+		Summary:     "Check availability of candidate online video streams",
+		Tags:        []string{"Catalog"},
+	}, func(ctx context.Context, in *VideoAvailabilityCheckIn) (*VideoAvailabilityCheckOut, error) {
+		checked := s.checkVideoSourcesAvailability(ctx, in.Body.Sources)
+		var out VideoAvailabilityCheckOut
+		out.Body.Sources = checked
+		return &out, nil
 	})
 
 	type AudioSearchIn struct {
@@ -223,6 +247,7 @@ func (s *Server) registerCatalogRoutes() {
 	})
 
 	s.registerCatalogImportRoutes()
+	s.registerKinopoiskMirrorRoutes()
 
 	type TorrentSearchIn struct {
 		Query       string `query:"q"`

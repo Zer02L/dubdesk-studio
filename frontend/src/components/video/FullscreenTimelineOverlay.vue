@@ -232,6 +232,15 @@ function onPointerLeave(): void {
         <span class="shrink-0 text-xs font-medium text-ink-muted">
           {{ mode === 'actors' ? `Таймлайн актёров (${lanes.length})` : `Таймлайн персонажей (${lanes.length})` }}
         </span>
+        <button
+          v-if="mode === 'actors' && lanes.length === 1 && lanes[0]?.id === '__unassigned__'"
+          type="button"
+          data-testid="fullscreen-switch-to-characters"
+          class="shrink-0 rounded border border-amber/40 bg-overlay-well px-2 py-0.5 text-[11px] font-medium text-amber hover:border-amber"
+          @click="emit('update:mode', 'characters')"
+        >
+          Показать персонажей
+        </button>
         <span
           data-testid="fullscreen-timeline-timecode"
           class="shrink-0 rounded-md border border-hairline bg-overlay-well px-2.5 py-0.5 font-mono-tabular text-xs font-semibold text-amber"

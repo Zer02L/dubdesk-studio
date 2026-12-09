@@ -465,7 +465,7 @@ func findYaniAnimeAndVideos(ctx context.Context, client *http.Client, primaryBas
 		}
 		if animeID == 0 {
 			for _, a := range res.Response {
-				if a.AnimeID == 0 || a.Title == "" || HasWrongSeasonMarker(a.Title, season) {
+				if a.AnimeID == 0 || a.Title == "" || HasWrongSeasonMarker(a.Title, season) || HasUnexpectedSequelWords(a.Title, compareTerms) {
 					continue
 				}
 				for _, t := range compareTerms {
@@ -732,7 +732,7 @@ func SearchYummyAnimeTVEpisodes(ctx context.Context, client *http.Client, titleE
 	bestScore := 0.0
 	evalCards := func(body string) {
 		for _, item := range ParseYummyAnimeTVSearchHTML(body) {
-			if reNSFWBlock.MatchString(item.Title) || HasWrongSeasonMarker(item.Title, season) {
+			if reNSFWBlock.MatchString(item.Title) || HasWrongSeasonMarker(item.Title, season) || HasUnexpectedSequelWords(item.Title, compareTerms) {
 				continue
 			}
 			slugText := strings.ReplaceAll(reYummySlugTrim.ReplaceAllString(item.Path, ""), "-", " ")

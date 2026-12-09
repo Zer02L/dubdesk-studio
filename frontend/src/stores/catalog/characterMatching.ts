@@ -47,12 +47,16 @@ const CYRILLIC_TO_LATIN_MAP: Record<string, string> = {
   ґ: 'g',
 };
 
+export function stripCombiningMarks(value?: string | null): string {
+  return (value || '').replace(/\p{Mn}+/gu, '');
+}
+
 export function hasCyrillic(value?: string | null): boolean {
-  return /\p{Script=Cyrillic}/u.test(value || '');
+  return /\p{Script=Cyrillic}/u.test(stripCombiningMarks(value));
 }
 
 export function transliterateRuToLat(raw?: string | null): string {
-  const lower = (raw || '').toLowerCase().trim();
+  const lower = stripCombiningMarks(raw).toLowerCase().trim();
   if (!lower) return '';
   let out = '';
   for (const ch of lower) {
@@ -67,10 +71,20 @@ export function phoneticCharKey(raw?: string | null): string {
     .trim();
   if (!lat) return '';
   const folded = lat
-    .replace(/shch/g, 'sh')
-    .replace(/sch/g, 'sh')
+    .replace(/shch|sch/g, 'sh')
     .replace(/sht/g, 'st')
     .replace(/shp/g, 'sp')
+    .replace(/dzh|dz|zh/g, 'j')
+    .replace(/dzi/g, 'ji')
+    .replace(/dzu/g, 'zu')
+    .replace(/shi/g, 'si')
+    .replace(/sha/g, 'sa')
+    .replace(/shu/g, 'su')
+    .replace(/sho/g, 'so')
+    .replace(/chi/g, 'ti')
+    .replace(/cha/g, 'ta')
+    .replace(/chu/g, 'tu')
+    .replace(/cho/g, 'to')
     .replace(/qu/g, 'kv')
     .replace(/ph/g, 'f')
     .replace(/ck/g, 'k')
@@ -82,13 +96,14 @@ export function phoneticCharKey(raw?: string | null): string {
     .replace(/z/g, 's')
     .replace(/ey|ei|ay/g, 'ai')
     .replace(/ie|ee/g, 'i')
-    .replace(/oo|ou|yu/g, 'u')
+    .replace(/oo|ou/g, 'o')
+    .replace(/uu|yu/g, 'u')
     .replace(/yo/g, 'o');
   return folded.replace(/(.)\1+/g, '$1');
 }
 
 export function normalizeCharacterKey(value?: string | null): string {
-  return (value || '')
+  return stripCombiningMarks(value)
     .toLocaleLowerCase('ru')
     .replace(/ё/g, 'е')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
@@ -157,6 +172,13 @@ export function dedupeAndRankCharacters<
   });
 }
 
+function cyrillicInflectionStem(token: string): string {
+  if (!/^\p{Script=Cyrillic}+$/u.test(token) || token.length < 5) return '';
+  const s1 = token.replace(/[аяуюеиыойь]$/u, '');
+  if (s1.length >= 4) return s1;
+  return '';
+}
+
 /**
  * Fallback for whole-title casts: keep only characters whose name or alias is
  * mentioned in the current episode's cues.
@@ -166,28 +188,51 @@ export function filterCharactersByEpisodeCues(
   cues: Array<{ text?: string; secondary_text?: string }>
 ): CharacterSearchResult[] {
   if (cues.length === 0) return chars;
-  const haystack = cues
-    .map((cue) => `${cue.text || ''} ${cue.secondary_text || ''}`)
-    .join(' ')
-    .toLocaleLowerCase('ru');
+  const haystack = stripCombiningMarks(cues.map((cue) => `${cue.text || ''} ${cue.secondary_text || ''}`).join(' '))
+    .toLocaleLowerCase('ru')
+    .replace(/ё/g, 'е');
   if (!haystack.trim()) return chars;
+
+  const haystackWords = new Set<string>();
+  const haystackPhonetics = new Set<string>();
+  for (const word of haystack.split(/[^\p{L}\p{N}]+/u)) {
+    if (word.length < 3) continue;
+    haystackWords.add(word);
+    if (word.length >= 4) {
+      const pk = phoneticCharKey(word);
+      if (pk.length >= 4) haystackPhonetics.add(pk);
+    }
+  }
+
   return chars.filter((ch) => {
     const names = [ch.name, ch.native_name, ...(ch.aliases || [])].filter((name): name is string =>
       Boolean(name && name.trim())
     );
     return names.some((name) => {
-      const value = name.trim().toLocaleLowerCase('ru');
+      const value = stripCombiningMarks(name).trim().toLocaleLowerCase('ru').replace(/ё/g, 'е');
       if (value.length >= 3 && haystack.includes(value)) return true;
       return value
         .split(/[^\p{L}\p{N}]+/u)
-        .filter((token) => token.length >= 5)
-        .some((token) => haystack.includes(token));
+        .filter((token) => token.length >= 4)
+        .some((token) => {
+          if (haystackWords.has(token)) return true;
+          const stem = cyrillicInflectionStem(token);
+          if (stem) {
+            for (const w of haystackWords) {
+              if (w.startsWith(stem) && w.length <= token.length + 2) {
+                return true;
+              }
+            }
+          }
+          const pk = phoneticCharKey(token);
+          return pk.length >= 4 && haystackPhonetics.has(pk);
+        });
     });
   });
 }
 
 export function charTokens(raw: string): string[] {
-  return raw
+  return stripCombiningMarks(raw)
     .toLocaleLowerCase('ru')
     .replace(/ё/g, 'е')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')

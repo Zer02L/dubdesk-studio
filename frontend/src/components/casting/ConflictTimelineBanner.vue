@@ -50,21 +50,21 @@ function stepConflict(delta: number): void {
 </script>
 
 <template>
-  <div v-if="conflicts.length > 0" class="rounded-lg border border-record/40 bg-record/10 px-2.5 py-2">
+  <div v-if="conflicts.length > 0" class="rounded-lg border border-record/40 bg-record/10 px-2.5 py-1.5">
     <div class="mb-1.5 flex items-center justify-between gap-2">
-      <div class="flex items-center gap-1.5 text-[11px] font-semibold text-record">
+      <div class="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-record">
         <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
-        <span>Быстрое переключение (&lt;0.8с): {{ conflicts.length }}</span>
+        <span class="truncate">Переключение (&lt;0.8с): {{ conflicts.length }}</span>
       </div>
       <button
         type="button"
         :disabled="resolvingConflicts || actorsCount < 2"
         title="Перераспределить роли с учётом пола, тембра и устранения пауз <0.8с"
-        class="flex shrink-0 items-center gap-1 rounded border border-amber/50 bg-amber/15 px-2 py-0.5 text-[10px] font-semibold text-amber transition-colors hover:bg-amber/25 disabled:opacity-40"
+        class="flex shrink-0 items-center gap-1 rounded border border-amber/50 bg-amber/15 px-2 py-0.5 text-xs font-semibold text-amber transition-colors hover:bg-amber/25 disabled:opacity-40"
         @click="emit('resolve-conflicts')"
       >
         <Wand2 class="h-3 w-3" />
-        <span>{{ resolvingConflicts ? 'Подбор...' : 'Устранить автоподбором' }}</span>
+        <span>{{ resolvingConflicts ? 'Подбор...' : 'Автоподбор' }}</span>
       </button>
     </div>
 
@@ -94,7 +94,7 @@ function stepConflict(delta: number): void {
         "
       >
         <span
-          class="h-3.5 w-1 rounded-full transition-all"
+          class="h-3.5 w-1 rounded-full transition-[width,height,opacity]"
           :class="[
             conf.gap_ms <= 0 ? 'bg-record' : 'bg-amber',
             activeConflictIdx === idx ? 'h-4 w-1.5 ring-2 ring-amber/70' : 'opacity-80 hover:opacity-100',
@@ -104,7 +104,7 @@ function stepConflict(delta: number): void {
     </div>
 
     <!-- Compact active conflict readout + prev/next stepper -->
-    <div v-if="activeConflict" class="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
+    <div v-if="activeConflict" class="mt-1.5 flex items-center justify-between gap-2 text-xs">
       <button
         type="button"
         class="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left text-ink hover:text-amber"

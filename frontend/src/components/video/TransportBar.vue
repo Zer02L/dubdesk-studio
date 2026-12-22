@@ -3,6 +3,8 @@ import { Maximize2, Pause, Play, Repeat, RotateCcw, RotateCw, SkipBack, SkipForw
 import { formatFullTimecode } from '../../utils/studioConstants';
 import VerticalVolumeControl from './VerticalVolumeControl.vue';
 import HotkeysPopover from './HotkeysPopover.vue';
+import QualityPopover from './QualityPopover.vue';
+import type { PlayerQualityOption } from './playerQuality';
 
 defineProps<{
   playing: boolean;
@@ -14,6 +16,10 @@ defineProps<{
   hasSelectedCue: boolean;
   isLoopingSelectedCue: boolean;
   isFullscreen?: boolean;
+  simpleMode?: boolean;
+  qualityOptions?: PlayerQualityOption[];
+  activeQualityId?: string;
+  qualityTriggerLabel?: string;
 }>();
 
 const emit = defineEmits<{
@@ -25,6 +31,8 @@ const emit = defineEmits<{
   (e: 'toggle-mute'): void;
   (e: 'toggle-loop-cue'): void;
   (e: 'toggle-fullscreen'): void;
+  (e: 'select-quality', option: PlayerQualityOption): void;
+  (e: 'quality-popover-open-change', open: boolean): void;
 }>();
 
 const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -32,7 +40,7 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 <template>
   <div
-    class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-hairline bg-panel px-2.5 py-1.5 text-xs sm:gap-2 sm:px-3"
+    class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-hairline/70 bg-panel/88 px-2.5 py-1.5 text-xs backdrop-blur-md sm:gap-2 sm:px-3"
   >
     <!-- Left transport group -->
     <div class="flex flex-wrap items-center gap-1 sm:gap-1.5">
@@ -47,6 +55,7 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
       </button>
 
       <button
+        v-if="!simpleMode"
         type="button"
         title="Предыдущая реплика ([)"
         aria-label="Предыдущая реплика"
@@ -68,6 +77,7 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
       </button>
 
       <button
+        v-if="!simpleMode"
         type="button"
         title="Следующая реплика (])"
         aria-label="Следующая реплика"
@@ -88,6 +98,7 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
       </button>
 
       <button
+        v-if="!simpleMode"
         type="button"
         :disabled="!hasSelectedCue"
         title="Зациклить выбранную реплику (R)"
@@ -103,7 +114,7 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
         <Repeat class="h-3.5 w-3.5" />
       </button>
 
-      <div class="ml-1 font-mono-tabular text-[11px] text-ink sm:ml-1.5">
+      <div class="ml-1 font-mono-tabular text-xs text-ink sm:ml-1.5 sm:text-sm">
         <span>{{ formatFullTimecode(currentTimeSec * 1000) }}</span>
         <span class="mx-0.5 text-ink-subtle sm:mx-1">/</span>
         <span class="text-ink-muted">{{ formatFullTimecode(durationSec * 1000) }}</span>
@@ -115,24 +126,36 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
       <select
         :value="rate"
         aria-label="Скорость воспроизведения"
-        class="rounded border border-hairline bg-elevated px-1.5 py-1 font-mono-tabular text-[10px] text-ink sm:hidden"
+        class="rounded border border-hairline bg-elevated px-2 py-1 font-mono-tabular text-xs text-ink"
+        :class="simpleMode ? '' : 'sm:hidden'"
         @change="emit('set-rate', Number(($event.target as HTMLSelectElement).value))"
       >
         <option v-for="r in rates" :key="r" :value="r">{{ r }}x</option>
       </select>
 
-      <div class="hidden items-center overflow-hidden rounded border border-hairline bg-elevated sm:flex">
+      <div
+        v-if="!simpleMode"
+        class="hidden items-center overflow-hidden rounded border border-hairline bg-elevated sm:flex"
+      >
         <button
           v-for="r in rates"
           :key="r"
           type="button"
-          class="px-1.5 py-0.5 font-mono-tabular text-[10px] transition-colors"
+          class="px-2 py-1 font-mono-tabular text-xs transition-colors"
           :class="Math.abs(rate - r) < 0.01 ? 'bg-amber/20 font-bold text-amber' : 'text-ink-muted hover:text-ink'"
           @click="emit('set-rate', r)"
         >
           {{ r }}x
         </button>
       </div>
+
+      <QualityPopover
+        :options="qualityOptions || []"
+        :active-id="activeQualityId || ''"
+        :trigger-label="qualityTriggerLabel || ''"
+        @select="emit('select-quality', $event)"
+        @open-change="emit('quality-popover-open-change', $event)"
+      />
 
       <VerticalVolumeControl
         :volume="volume"
@@ -141,7 +164,7 @@ const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
         @toggle-mute="emit('toggle-mute')"
       />
 
-      <HotkeysPopover />
+      <HotkeysPopover v-if="!simpleMode" />
 
       <button
         type="button"

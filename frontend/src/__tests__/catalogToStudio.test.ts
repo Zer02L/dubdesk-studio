@@ -1145,4 +1145,268 @@ describe('Stale metadata reset and Cyrillic episode cue matching', () => {
     const cues = [{ text: 'Послушай, Тоширо, документы Камии уже у Минэ́.', secondary_text: '' }];
     expect(filterCharactersByEpisodeCues(chars, cues).map((c) => c.id)).toEqual(['c-kamiya', 'c-mine']);
   });
+
+  it('skips generic speakers and passes skip_fanart=true during enrichMissingCharacterAvatars', async () => {
+    setActivePinia(createPinia());
+    const projectStore = useProjectStore();
+    const catalogStore = useCatalogStore();
+
+    projectStore.applySnapshot(
+      makeSnapshot({
+        episode: {
+          id: 'ep-1',
+          project_id: 'proj-test',
+          mal_id: 52991,
+          anilibria_id: 0,
+          anidb_id: 0,
+          imdb_id: '',
+          media_type: 'anime',
+          season: 1,
+          episode_num: 1,
+          episode_title: 'Ep 1',
+          poster_url: '',
+        },
+        characters: [
+          {
+            id: 'c-gen',
+            project_id: 'proj-test',
+            name: 'Стражник 1',
+            role: 'Supporting',
+            gender: 'male',
+            color_hex: '#111111',
+            muted: false,
+            solo: false,
+            note: '',
+            avatar_url: '',
+            aliases: [],
+          },
+          {
+            id: 'c-hero',
+            project_id: 'proj-test',
+            name: 'Frieren',
+            role: 'Main',
+            gender: 'female',
+            color_hex: '#222222',
+            muted: false,
+            solo: false,
+            note: '',
+            avatar_url: '',
+            aliases: [],
+          },
+        ],
+      })
+    );
+
+    const queries: Array<Record<string, unknown>> = [];
+    vi.spyOn(apiClient, 'GET').mockImplementation((async (
+      _url: string,
+      opts?: { params?: { query?: Record<string, unknown> } }
+    ) => {
+      if (opts?.params?.query) queries.push(opts.params.query);
+      return { data: { characters: [] } };
+    }) as unknown as typeof apiClient.GET);
+
+    await catalogStore.enrichMissingCharacterAvatars();
+
+    expect(queries.length).toBeGreaterThanOrEqual(2);
+    expect(queries.every((q) => q.skip_fanart === true)).toBe(true);
+    expect(queries.some((q) => String(q.q || '').includes('Стражник'))).toBe(false);
+  });
+
+  it('passes skip_check=true on openItemInStudio video discovery', async () => {
+    setActivePinia(createPinia());
+    const projectStore = useProjectStore();
+    const catalogStore = useCatalogStore();
+    projectStore.applySnapshot(makeSnapshot());
+
+    const videoQueries: Array<Record<string, unknown>> = [];
+    vi.spyOn(apiClient, 'GET').mockImplementation((async (
+      url: string,
+      opts?: { params?: { query?: Record<string, unknown> } }
+    ) => {
+      if (url === '/api/catalog/videos') {
+        videoQueries.push(opts?.params?.query || {});
+        return { data: { sources: [makeSource()], statuses: [] } };
+      }
+      if (url === '/api/catalog/details') {
+        return {
+          data: {
+            item: makeItem(),
+            characters: [{ id: 'ch-1', name: 'Frieren', role: 'Main', aliases: [] }],
+            episodes: [{ number: 1, title: 'Ep 1' }],
+          },
+        };
+      }
+      return { data: undefined };
+    }) as unknown as typeof apiClient.GET);
+    vi.spyOn(projectStore, 'updateProjectMeta').mockResolvedValue(undefined);
+    vi.spyOn(projectStore, 'batchCreateCharacters').mockResolvedValue([] as never);
+    vi.spyOn(projectStore, 'importBestSubtitles').mockResolvedValue({ count: 0 } as never);
+    vi.spyOn(projectStore, 'persistOnlineVideoSource').mockResolvedValue(undefined);
+
+    await catalogStore.openItemInStudio(makeItem());
+    expect(videoQueries.length).toBeGreaterThanOrEqual(1);
+    expect(videoQueries[0].skip_check).toBe(true);
+  });
+
+  it('prefers YummyAnime original-audio streams by default across helpers and openItemInStudio', async () => {
+    const { defaultVideoPriority, isYummyOriginalVideo, pickDefaultVideoIndex } =
+      await import('../stores/catalog/mediaHelpers');
+
+    const anisubClean = makeSource({
+      id: 'anisub-clean',
+      provider: 'anisubtv',
+      source_site: 'anisub.tv',
+      stream_url: 'https://anisub.watchflix.tech/ep1.mp4',
+      stream_type: 'mp4',
+      quality: '1080p',
+      has_subtitles: false,
+      subtitle_mode: 'none',
+    });
+    const yummySubbed = makeSource({
+      id: 'yummy-sub',
+      provider: 'ru_yummyanime',
+      source_site: 'ru.yummyani.me',
+      stream_url: 'https://old.tut-video.net/ep1.mpd',
+      stream_type: 'hls',
+      quality: '1080p',
+      has_subtitles: true,
+      subtitle_mode: 'ru',
+    });
+    const yummyClean = makeSource({
+      id: 'yummy-clean',
+      provider: 'yummyanime_tv',
+      source_site: 'yummyanime.tv',
+      stream_url: 'https://kodik-cdn.com/clean.m3u8',
+      stream_type: 'hls',
+      quality: '720p',
+      has_subtitles: false,
+      subtitle_mode: 'none',
+    });
+    const yummyUnavailable = makeSource({
+      ...yummyClean,
+      id: 'yummy-unavail',
+      availability: 'unavailable',
+    });
+
+    expect(isYummyOriginalVideo(anisubClean)).toBe(false);
+    expect(isYummyOriginalVideo(yummySubbed)).toBe(true);
+    expect(defaultVideoPriority(yummyClean)).toBe(0);
+    expect(defaultVideoPriority(yummySubbed)).toBe(1);
+    expect(defaultVideoPriority(anisubClean)).toBe(2);
+    expect(pickDefaultVideoIndex([anisubClean, yummySubbed])).toBe(1);
+    expect(pickDefaultVideoIndex([yummySubbed, yummyClean])).toBe(1);
+    expect(pickDefaultVideoIndex([yummyUnavailable, anisubClean, yummySubbed])).toBe(2);
+
+    // 1. Picks YummyAnime original even when anisub.tv clean appears first.
+    setActivePinia(createPinia());
+    let projectStore = useProjectStore();
+    let catalogStore = useCatalogStore();
+    projectStore.applySnapshot(makeSnapshot());
+
+    vi.spyOn(apiClient, 'GET').mockImplementation((async (url: string) => {
+      if (url === '/api/catalog/videos') {
+        return { data: { sources: [anisubClean, yummySubbed], statuses: [] } };
+      }
+      if (url === '/api/catalog/details') {
+        return {
+          data: {
+            item: makeItem(),
+            characters: [{ id: 'ch-1', name: 'Frieren', role: 'Main', aliases: [] }],
+            episodes: [{ number: 1, title: 'Ep 1' }],
+          },
+        };
+      }
+      return { data: undefined };
+    }) as unknown as typeof apiClient.GET);
+    vi.spyOn(projectStore, 'updateProjectMeta').mockResolvedValue(undefined);
+    vi.spyOn(projectStore, 'batchCreateCharacters').mockResolvedValue([] as never);
+    vi.spyOn(projectStore, 'importBestSubtitles').mockResolvedValue({ count: 0 } as never);
+    vi.spyOn(projectStore, 'persistOnlineVideoSource').mockImplementation(async (url, kind, label, proxy, _d, site) => {
+      projectStore.setOnlineVideoSource(url, kind, label, proxy, site);
+    });
+
+    await catalogStore.openItemInStudio(makeItem());
+    expect(projectStore.activeVideoUrl).toBe(yummySubbed.stream_url);
+    expect(projectStore.activeVideoSourceSite).toBe('ru.yummyani.me');
+
+    // 2. Upgrades initial anisub.tv clean to YummyAnime original (even with RU subs) after details enrichment.
+    vi.restoreAllMocks();
+    setActivePinia(createPinia());
+    projectStore = useProjectStore();
+    catalogStore = useCatalogStore();
+    projectStore.applySnapshot(makeSnapshot());
+
+    let upgradeVideoCalls = 0;
+    vi.spyOn(apiClient, 'GET').mockImplementation((async (url: string) => {
+      if (url === '/api/catalog/videos') {
+        upgradeVideoCalls++;
+        if (upgradeVideoCalls === 1) {
+          return { data: { sources: [anisubClean], statuses: [] } };
+        }
+        return { data: { sources: [yummySubbed, anisubClean], statuses: [] } };
+      }
+      if (url === '/api/catalog/details') {
+        return {
+          data: {
+            item: makeItem({ title_romaji: 'Sousou no Frieren' }),
+            characters: [{ id: 'ch-1', name: 'Frieren', role: 'Main', aliases: [] }],
+            episodes: [{ number: 1, title: 'Ep 1' }],
+          },
+        };
+      }
+      return { data: undefined };
+    }) as unknown as typeof apiClient.GET);
+    vi.spyOn(projectStore, 'updateProjectMeta').mockResolvedValue(undefined);
+    vi.spyOn(projectStore, 'batchCreateCharacters').mockResolvedValue([] as never);
+    vi.spyOn(projectStore, 'importBestSubtitles').mockResolvedValue({ count: 0 } as never);
+    vi.spyOn(projectStore, 'persistOnlineVideoSource').mockImplementation(async (url, kind, label, proxy, _d, site) => {
+      projectStore.setOnlineVideoSource(url, kind, label, proxy, site);
+    });
+
+    await catalogStore.openItemInStudio(makeItem());
+    expect(upgradeVideoCalls).toBe(2);
+    expect(projectStore.activeVideoUrl).toBe(yummySubbed.stream_url);
+    expect(projectStore.activeVideoSourceSite).toBe('ru.yummyani.me');
+
+    // 3. Does not downgrade YummyAnime original (RU subs) to anisub.tv clean and skips redundant re-fetch
+    // when mal_id and title_ru were already known.
+    vi.restoreAllMocks();
+    setActivePinia(createPinia());
+    projectStore = useProjectStore();
+    catalogStore = useCatalogStore();
+    projectStore.applySnapshot(makeSnapshot());
+
+    let noDowngradeCalls = 0;
+    vi.spyOn(apiClient, 'GET').mockImplementation((async (url: string) => {
+      if (url === '/api/catalog/videos') {
+        noDowngradeCalls++;
+        if (noDowngradeCalls === 1) {
+          return { data: { sources: [yummySubbed], statuses: [] } };
+        }
+        return { data: { sources: [anisubClean], statuses: [] } };
+      }
+      if (url === '/api/catalog/details') {
+        return {
+          data: {
+            item: makeItem({ title_romaji: 'Sousou no Frieren' }),
+            characters: [{ id: 'ch-1', name: 'Frieren', role: 'Main', aliases: [] }],
+            episodes: [{ number: 1, title: 'Ep 1' }],
+          },
+        };
+      }
+      return { data: undefined };
+    }) as unknown as typeof apiClient.GET);
+    vi.spyOn(projectStore, 'updateProjectMeta').mockResolvedValue(undefined);
+    vi.spyOn(projectStore, 'batchCreateCharacters').mockResolvedValue([] as never);
+    vi.spyOn(projectStore, 'importBestSubtitles').mockResolvedValue({ count: 0 } as never);
+    vi.spyOn(projectStore, 'persistOnlineVideoSource').mockImplementation(async (url, kind, label, proxy, _d, site) => {
+      projectStore.setOnlineVideoSource(url, kind, label, proxy, site);
+    });
+
+    await catalogStore.openItemInStudio(makeItem());
+    expect(noDowngradeCalls).toBe(1);
+    expect(projectStore.activeVideoUrl).toBe(yummySubbed.stream_url);
+    expect(projectStore.activeVideoSourceSite).toBe('ru.yummyani.me');
+  });
 });

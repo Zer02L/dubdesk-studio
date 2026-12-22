@@ -28,6 +28,7 @@ type AnisubTvEpisodeResult struct {
 	VideoURL     string
 	Kind         string // "mp4" | "hls"
 	Quality      string
+	Qualities    []catalog.VideoQualityVariant
 	Subtitles    []AnisubTvSubtitleTrack
 }
 
@@ -246,6 +247,7 @@ func SearchAnisubTvEpisode(ctx context.Context, client *http.Client, titleEn, ti
 	videoURL := ""
 	quality := "720p"
 	kind := "mp4"
+	var qualityVariants []catalog.VideoQualityVariant
 	if rawSpec != "" {
 		parsed := ParsePlayerJSQualityUrls(rawSpec)
 		var qualities []PlayerJSQuality
@@ -254,10 +256,23 @@ func SearchAnisubTvEpisode(ctx context.Context, client *http.Client, titleEn, ti
 				qualities = append(qualities, q)
 			}
 		}
-		qualities = FilterPlayerJSQualities(qualities)
-		if len(qualities) > 0 {
-			videoURL = qualities[0].URL
-			quality = qualities[0].Quality
+		collected := CollectPlayerJSQualities(qualities)
+		if len(collected) > 0 {
+			videoURL = collected[0].URL
+			quality = collected[0].Quality
+			for _, cq := range collected {
+				h := ParseVideoQualityHeight(cq.Quality)
+				if h == 0 {
+					h = ParseVideoQualityHeight(cq.URL)
+				}
+				qualityVariants = append(qualityVariants, catalog.VideoQualityVariant{
+					Quality:    cq.Quality,
+					Height:     h,
+					StreamURL:  cq.URL,
+					StreamType: "mp4",
+					Codec:      "H.264",
+				})
+			}
 		} else if len(parsed) == 0 && isAllowedAnisubMediaURL(rawSpec) {
 			h := ParseVideoQualityHeight(rawSpec)
 			if h > 0 && h < 460 {
@@ -316,6 +331,7 @@ func SearchAnisubTvEpisode(ctx context.Context, client *http.Client, titleEn, ti
 		VideoURL:     videoURL,
 		Kind:         kind,
 		Quality:      quality,
+		Qualities:    qualityVariants,
 		Subtitles:    subs,
 	}
 }

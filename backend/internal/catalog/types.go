@@ -108,15 +108,16 @@ type ProviderStatus struct {
 
 // CharacterSearchQuery requests online character cast metadata across AniList/AniDB/Shikimori.
 type CharacterSearchQuery struct {
-	Query   string `json:"query,omitempty"`
-	MALID   int64  `json:"mal_id,omitempty"`
-	AniDBID int64  `json:"anidb_id,omitempty"`
-	IMDbID  string `json:"imdb_id,omitempty"`
-	Season  int    `json:"season,omitempty"`
-	Episode int    `json:"episode,omitempty"`
-	Type    string `json:"type,omitempty"`
-	Title   string `json:"title,omitempty"`
-	Source  string `json:"source,omitempty"`
+	Query      string `json:"query,omitempty"`
+	MALID      int64  `json:"mal_id,omitempty"`
+	AniDBID    int64  `json:"anidb_id,omitempty"`
+	IMDbID     string `json:"imdb_id,omitempty"`
+	Season     int    `json:"season,omitempty"`
+	Episode    int    `json:"episode,omitempty"`
+	Type       string `json:"type,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Source     string `json:"source,omitempty"`
+	SkipFanArt bool   `json:"skip_fanart,omitempty"`
 }
 
 // CharacterSearchResult describes an online character entry ready for project casting import.
@@ -162,34 +163,44 @@ type VideoQuery struct {
 	OriginalOnly bool   `json:"original_only,omitempty"`
 }
 
+// VideoQualityVariant describes a selectable resolution variant for an online video source.
+type VideoQualityVariant struct {
+	Quality    string `json:"quality"`
+	Height     int    `json:"height"`
+	StreamURL  string `json:"stream_url"`
+	StreamType string `json:"stream_type,omitempty"`
+	Codec      string `json:"codec,omitempty"`
+}
+
 // OnlineVideoSource represents a discovered HLS/MP4/embed video candidate.
 type OnlineVideoSource struct {
-	ID                string   `json:"id"`
-	Title             string   `json:"title"`
-	Provider          string   `json:"provider"`
-	SourceSite        string   `json:"source_site,omitempty"`
-	SourceLabel       string   `json:"source_label"`
-	StreamURL         string   `json:"stream_url"`
-	StreamType        string   `json:"stream_type"` // "hls" | "mp4" | "youtube"
-	Quality           string   `json:"quality,omitempty"`
-	AudioType         string   `json:"audio_type,omitempty"` // "original" | "dub" | "dual" | "unknown"
-	AudioLabel        string   `json:"audio_label,omitempty"`
-	Language          string   `json:"language,omitempty"`      // "jp" | "en" | "ru" | "unknown"
-	SubtitleMode      string   `json:"subtitle_mode,omitempty"` // "none" | "ru" | "en"
-	SubtitleURL       string   `json:"subtitle_url,omitempty"`
-	EmbedURL          string   `json:"embed_url,omitempty"`
-	Referer           string   `json:"referer,omitempty"`
-	Codec             string   `json:"codec,omitempty"`
-	ExactMatch        bool     `json:"exact_match,omitempty"`
-	IsOriginalAudio   bool     `json:"is_original_audio"`
-	HasRussianDub     bool     `json:"has_russian_dub"`
-	HasSubtitles      bool     `json:"has_subtitles"`
-	ProxyRequired     bool     `json:"proxy_required"`
-	Score             int      `json:"score"`
-	DurationSec       int      `json:"duration_sec,omitempty"`
-	Tracks            []string `json:"tracks,omitempty"`
-	Availability      string   `json:"availability,omitempty"`       // "available" | "unavailable" | "unknown"
-	AvailabilityError string   `json:"availability_error,omitempty"` // short reason when unavailable/unknown
+	ID                string                `json:"id"`
+	Title             string                `json:"title"`
+	Provider          string                `json:"provider"`
+	SourceSite        string                `json:"source_site,omitempty"`
+	SourceLabel       string                `json:"source_label"`
+	StreamURL         string                `json:"stream_url"`
+	StreamType        string                `json:"stream_type"` // "hls" | "mp4" | "youtube"
+	Quality           string                `json:"quality,omitempty"`
+	Qualities         []VideoQualityVariant `json:"qualities,omitempty"`
+	AudioType         string                `json:"audio_type,omitempty"` // "original" | "dub" | "dual" | "unknown"
+	AudioLabel        string                `json:"audio_label,omitempty"`
+	Language          string                `json:"language,omitempty"`      // "jp" | "en" | "ru" | "unknown"
+	SubtitleMode      string                `json:"subtitle_mode,omitempty"` // "none" | "ru" | "en"
+	SubtitleURL       string                `json:"subtitle_url,omitempty"`
+	EmbedURL          string                `json:"embed_url,omitempty"`
+	Referer           string                `json:"referer,omitempty"`
+	Codec             string                `json:"codec,omitempty"`
+	ExactMatch        bool                  `json:"exact_match,omitempty"`
+	IsOriginalAudio   bool                  `json:"is_original_audio"`
+	HasRussianDub     bool                  `json:"has_russian_dub"`
+	HasSubtitles      bool                  `json:"has_subtitles"`
+	ProxyRequired     bool                  `json:"proxy_required"`
+	Score             int                   `json:"score"`
+	DurationSec       int                   `json:"duration_sec,omitempty"`
+	Tracks            []string              `json:"tracks,omitempty"`
+	Availability      string                `json:"availability,omitempty"`       // "available" | "unavailable" | "unknown"
+	AvailabilityError string                `json:"availability_error,omitempty"` // short reason when unavailable/unknown
 }
 
 // VideosResponse aggregates discovered video sources with per-provider status.

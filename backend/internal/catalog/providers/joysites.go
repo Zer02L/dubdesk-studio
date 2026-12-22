@@ -63,6 +63,7 @@ type JoySiteEpisodeResult struct {
 	Kind        string // "mp4" | "hls"
 	URL         string
 	Quality     string
+	Qualities   []catalog.VideoQualityVariant
 	PlayerLabel string
 	AnimeTitle  string
 	SiteHost    string
@@ -97,6 +98,8 @@ var (
 	reJoyNonEpisode  = regexp.MustCompile(`(?i)\b(?:ova|special|спэшл|ова|трейлер|pv)\b`)
 	reJoyEpSeria     = regexp.MustCompile(`(?i)(?:^|\s)0?(\d{1,3})\s*сери`)
 	reJoyEpNumeric   = regexp.MustCompile(`^0?(\d{1,3})$`)
+	reJoyCard        = regexp.MustCompile(`(?is)<h2[^>]*class="[^"]*ntitle[^"]*"[^>]*>.*?<a[^>]*href="((?:https?://[^"/]+)?/[^"]+/(\d+)-[^"]+\.html)"[^>]*>(.*?)</a>`)
+	reJoySlugTrim    = regexp.MustCompile(`^\d+-|\.html$`)
 )
 
 func normalizeCyrillicHomoglyphs(text string) string {
@@ -167,8 +170,6 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 		}
 	}
 
-	cardRe := regexp.MustCompile(`(?is)<h2[^>]*class="[^"]*ntitle[^"]*"[^>]*>.*?<a[^>]*href="((?:https?://[^"/]+)?/[^"]+/(\d+)-[^"]+\.html)"[^>]*>(.*?)</a>`)
-
 	type newsCand struct {
 		newsID string
 		title  string
@@ -183,7 +184,7 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 		if err != nil || body == "" {
 			continue
 		}
-		matches := cardRe.FindAllStringSubmatch(body, -1)
+		matches := reJoyCard.FindAllStringSubmatch(body, -1)
 		for _, m := range matches {
 			rawHref := m[1]
 			newsID := m[2]
@@ -205,7 +206,7 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 			if idx := strings.LastIndexByte(pageURL, '/'); idx != -1 {
 				slugPart = pageURL[idx+1:]
 			}
-			slugPart = regexp.MustCompile(`^\d+-|\.html$`).ReplaceAllString(slugPart, "")
+			slugPart = reJoySlugTrim.ReplaceAllString(slugPart, "")
 			slugText := strings.ReplaceAll(slugPart, "-", " ")
 
 			if reNSFWBlock.MatchString(normTitle) {
@@ -236,6 +237,16 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 			if score >= 0.32 {
 				cands = append(cands, newsCand{newsID: newsID, title: cleanDisplay, url: pageURL, score: score})
 			}
+		}
+		highMatch := false
+		for _, c := range cands {
+			if c.score >= 0.85 {
+				highMatch = true
+				break
+			}
+		}
+		if highMatch {
+			break
 		}
 	}
 	if len(cands) == 0 {
@@ -313,6 +324,21 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 	}
 
 	pushQualityMP4s := func(qualities []PlayerJSQuality, idPrefix, playerTitle string, baseRank1080, baseRank720 int) {
+		allSelectable := CollectPlayerJSQualities(qualities)
+		variants := make([]catalog.VideoQualityVariant, 0, len(allSelectable))
+		for _, sq := range allSelectable {
+			h := ParseVideoQualityHeight(sq.Quality)
+			if h == 0 {
+				h = ParseVideoQualityHeight(sq.URL)
+			}
+			variants = append(variants, catalog.VideoQualityVariant{
+				Quality:    sq.Quality,
+				Height:     h,
+				StreamURL:  sq.URL,
+				StreamType: "mp4",
+				Codec:      "H.264",
+			})
+		}
 		qualities = FilterPlayerJSQualities(qualities)
 		for i := 0; i < len(qualities) && i < 2; i++ {
 			q := qualities[i]
@@ -336,6 +362,7 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 				Kind:        "mp4",
 				URL:         q.URL,
 				Quality:     q.Quality,
+				Qualities:   variants,
 				PlayerLabel: fmt.Sprintf("%s · %s (%s)", siteName, playerTitle, q.Quality),
 				AnimeTitle:  matched.title,
 				SiteHost:    siteHost,
@@ -389,6 +416,7 @@ func SearchJoySiteEpisodes(ctx context.Context, client *http.Client, siteHost, s
 							Kind:        "hls",
 							URL:         hls.URL,
 							Quality:     hls.Quality,
+							Qualities:   hls.Qualities,
 							PlayerLabel: fmt.Sprintf("%s · Kodik (%s HLS)", siteName, hls.Quality),
 							AnimeTitle:  matched.title,
 							SiteHost:    siteHost,

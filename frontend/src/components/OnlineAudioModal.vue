@@ -216,7 +216,7 @@ onBeforeUnmount(stopPreview);
 
       <div v-if="loading" class="flex items-center justify-center gap-2 py-10 text-ink-muted">
         <Loader2 class="h-4 w-4 animate-spin text-amber" />
-        <span>Поиск аудиопотоков на Archive.org и видеоисточниках...</span>
+        <span>Поиск аудиопотоков из онлайн-видеоисточников...</span>
       </div>
       <div
         v-else-if="tracks.length === 0"

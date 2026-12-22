@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onBeforeUnmount, ref } from 'vue';
 import { Film, Loader2, Search, Tv, X } from '@lucide/vue';
 import { proxiedImageUrl, type CatalogItem } from '../../api/client';
 
@@ -40,6 +40,36 @@ const typeBadgeMeta: Record<string, { label: string; cls: string }> = {
 };
 
 const brokenImages = ref<Set<string>>(new Set());
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearSearchDebounce(): void {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+}
+
+function triggerImmediateSearch(): void {
+  clearSearchDebounce();
+  emit('search');
+}
+
+function handleQueryInput(e: Event): void {
+  const val = (e.target as HTMLInputElement).value;
+  emit('update:query', val);
+  clearSearchDebounce();
+  const trimmed = val.trim();
+  if (trimmed.length >= 2 || trimmed.length === 0) {
+    searchDebounceTimer = setTimeout(() => {
+      searchDebounceTimer = null;
+      emit('search');
+    }, 350);
+  }
+}
+
+onBeforeUnmount(() => {
+  clearSearchDebounce();
+});
 
 function markImgBroken(id: string): void {
   const next = new Set(brokenImages.value);
@@ -70,7 +100,7 @@ function formatScoreTooltip(item: CatalogItem): string {
 <template>
   <aside class="flex min-h-0 flex-1 flex-col bg-surface text-xs">
     <div class="shrink-0 space-y-2 border-b border-hairline bg-canvas p-3">
-      <form class="flex gap-1.5" @submit.prevent="emit('search')">
+      <form class="flex gap-1.5" @submit.prevent="triggerImmediateSearch">
         <div class="relative flex-1">
           <Search class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
           <input
@@ -79,7 +109,7 @@ function formatScoreTooltip(item: CatalogItem): string {
             aria-label="Поиск аниме, сериалов и фильмов"
             placeholder="Аниме, сериал или фильм..."
             class="w-full rounded border border-hairline bg-elevated py-1.5 pr-7 pl-8 text-xs text-ink placeholder:text-ink-subtle"
-            @input="emit('update:query', ($event.target as HTMLInputElement).value)"
+            @input="handleQueryInput"
           />
           <button
             v-if="props.query"
@@ -88,7 +118,7 @@ function formatScoreTooltip(item: CatalogItem): string {
             class="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-ink-subtle hover:text-ink"
             @click="
               emit('update:query', '');
-              emit('search');
+              triggerImmediateSearch();
             "
           >
             <X class="h-3.5 w-3.5" />
@@ -116,7 +146,7 @@ function formatScoreTooltip(item: CatalogItem): string {
           "
           @click="
             emit('update:mediaType', tab.id);
-            emit('search');
+            triggerImmediateSearch();
           "
         >
           {{ tab.label }}
@@ -189,29 +219,29 @@ function formatScoreTooltip(item: CatalogItem): string {
 
         <div class="min-w-0 flex-1">
           <div class="flex items-start justify-between gap-1.5">
-            <h4 class="line-clamp-1 font-display text-xs font-bold text-ink">
+            <h4 class="line-clamp-1 font-display text-sm font-bold text-ink">
               {{ item.title_ru || item.title_en }}
             </h4>
             <span
               v-if="item.score"
               :title="formatScoreTooltip(item)"
-              class="shrink-0 rounded bg-amber/15 px-1.5 py-0.2 font-mono-tabular text-[10px] font-bold text-amber"
+              class="shrink-0 rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-xs font-bold text-amber"
             >
               {{ formatScoreBadge(item) }}
             </span>
           </div>
-          <p class="line-clamp-1 text-[11px] text-ink-muted">{{ item.title_en }}</p>
+          <p class="line-clamp-1 text-xs text-ink-muted">{{ item.title_en }}</p>
 
-          <div class="mt-1.5 flex flex-wrap items-center gap-1 text-[9px] text-ink-subtle">
+          <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-subtle">
             <span
-              class="rounded px-1 py-0.2 font-semibold"
+              class="rounded px-1.5 py-0.5 font-semibold"
               :class="(typeBadgeMeta[item.type] || typeBadgeMeta.anime).cls"
             >
               {{ (typeBadgeMeta[item.type] || typeBadgeMeta.anime).label }}
             </span>
             <span v-if="item.year" class="font-mono-tabular">{{ item.year }}</span>
             <span v-if="item.episodes_count" class="font-mono-tabular">{{ item.episodes_count }} эп.</span>
-            <span v-if="item.anilibria_id" class="rounded bg-teal/15 px-1 text-teal">HLS</span>
+            <span v-if="item.anilibria_id" class="rounded bg-teal/15 px-1.5 text-teal">HLS</span>
           </div>
         </div>
       </button>

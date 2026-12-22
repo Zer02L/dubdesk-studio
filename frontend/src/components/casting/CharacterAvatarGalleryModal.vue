@@ -251,7 +251,7 @@ onMounted(() => {
               v-model="searchQuery"
               type="text"
               placeholder="Имя персонажа..."
-              class="w-full rounded-md border border-hairline bg-canvas py-1.5 pl-8 pr-3 text-xs text-ink placeholder:text-ink-subtle focus:border-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
+              class="w-full rounded-md border border-hairline bg-canvas py-1.5 pl-8 pr-3 text-sm text-ink placeholder:text-ink-subtle focus:border-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
             />
           </div>
           <input
@@ -259,25 +259,25 @@ onMounted(() => {
             type="text"
             placeholder="Тайтл (аниме / манга / манхва)..."
             title="Фильтр по названию тайтла (аниме, манги, манхвы, сериала)"
-            class="min-w-[170px] flex-1 rounded-md border border-hairline bg-canvas px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-subtle focus:border-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
+            class="min-w-[170px] flex-1 rounded-md border border-hairline bg-canvas px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-subtle focus:border-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
           />
           <button
             type="submit"
             :disabled="loading"
-            class="inline-flex items-center gap-1.5 rounded-md bg-amber px-3 py-1.5 text-xs font-bold text-canvas hover:opacity-90 disabled:opacity-50"
+            class="inline-flex items-center gap-1.5 rounded-md bg-amber px-3.5 py-1.5 text-sm font-bold text-canvas hover:opacity-90 disabled:opacity-50"
           >
             <Loader2 v-if="loading" class="h-3.5 w-3.5 animate-spin" />
             <span>Искать</span>
           </button>
         </form>
 
-        <div v-if="aliases.length > 0" class="flex flex-wrap items-center gap-1">
-          <span class="text-[10px] text-ink-subtle">Варианты:</span>
+        <div v-if="aliases.length > 0" class="flex flex-wrap items-center gap-1.5">
+          <span class="text-xs text-ink-subtle">Варианты:</span>
           <button
             v-for="al in aliases.slice(0, 6)"
             :key="al"
             type="button"
-            class="rounded border border-hairline bg-canvas px-1.5 py-0.5 text-[10px] text-ink-muted transition-colors hover:border-amber/60 hover:text-ink"
+            class="rounded border border-hairline bg-canvas px-2 py-0.5 text-xs text-ink-muted transition-colors hover:border-amber/60 hover:text-ink"
             @click="runSearch(al)"
           >
             {{ al }}
@@ -328,7 +328,7 @@ onMounted(() => {
           />
           <span
             v-if="item.source"
-            class="absolute left-1.5 top-1.5 rounded border border-hairline bg-canvas px-1.5 py-0.5 text-[9px] font-semibold text-ink"
+            class="absolute left-1.5 top-1.5 rounded border border-hairline bg-canvas px-1.5 py-0.5 text-xs font-semibold text-ink"
           >
             {{ item.source }}
           </span>
@@ -339,9 +339,9 @@ onMounted(() => {
             <Check class="h-3 w-3" />
           </span>
         </div>
-        <div class="p-1.5">
-          <div class="truncate text-[11px] font-semibold text-ink">{{ item.name }}</div>
-          <div v-if="item.subtitle" class="truncate text-[9px] text-ink-subtle">
+        <div class="p-2">
+          <div class="truncate text-xs font-semibold text-ink">{{ item.name }}</div>
+          <div v-if="item.subtitle" class="truncate text-xs text-ink-subtle">
             {{ item.subtitle }}
           </div>
         </div>
@@ -354,13 +354,13 @@ onMounted(() => {
           v-model="customUrl"
           type="url"
           placeholder="https://... (прямая ссылка на изображение)"
-          class="min-w-[180px] flex-1 rounded border border-hairline bg-canvas px-2.5 py-1 text-[11px] text-ink placeholder:text-ink-subtle focus:border-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
+          class="min-w-[180px] flex-1 rounded border border-hairline bg-canvas px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-subtle focus:border-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
           @keydown.enter.prevent="applyCustomUrl"
         />
         <button
           type="button"
           :disabled="saving"
-          class="rounded border border-hairline bg-canvas px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-amber disabled:opacity-50"
+          class="rounded border border-hairline bg-canvas px-3 py-1.5 text-xs font-semibold text-ink hover:border-amber disabled:opacity-50"
           @click="applyCustomUrl"
         >
           Применить URL
@@ -369,7 +369,7 @@ onMounted(() => {
           v-if="character.avatar_url"
           type="button"
           :disabled="saving"
-          class="inline-flex items-center gap-1 rounded border border-hairline bg-canvas px-2.5 py-1 text-[11px] text-record hover:border-record/60 disabled:opacity-50"
+          class="inline-flex items-center gap-1 rounded border border-hairline bg-canvas px-3 py-1.5 text-xs text-record hover:border-record/60 disabled:opacity-50"
           @click="selectAvatar('')"
         >
           <Trash2 class="h-3 w-3" />

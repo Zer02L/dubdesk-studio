@@ -505,4 +505,345 @@ describe('VideoMonitor playback and room sync regressions', () => {
 
     ctx.app.unmount();
   });
+
+  it('auto-hides player HUD after inactivity during playback and wakes on pointermove, keydown, hover, or popover', async () => {
+    const ctx = mountMonitor(false);
+    await nextTick();
+
+    const topHud = ctx.mountEl.querySelector('[data-testid="player-top-hud"]') as HTMLElement;
+    const bottomHud = ctx.mountEl.querySelector('[data-testid="player-bottom-hud"]') as HTMLElement;
+    expect(topHud.className).toContain('opacity-100');
+
+    // While paused, HUD stays visible indefinitely
+    vi.advanceTimersByTime(5000);
+    await nextTick();
+    expect(topHud.className).toContain('opacity-100');
+
+    // Start playing -> after 2500ms idle HUD hides and cursor hides
+    ctx.ctrl.setState({ paused: false });
+    ctx.video.dispatchEvent(new Event('play'));
+    await nextTick();
+    vi.advanceTimersByTime(2500);
+    await nextTick();
+    expect(topHud.className).toContain('opacity-0');
+    expect(bottomHud.className).toContain('opacity-0');
+    expect(ctx.video.className).toContain('cursor-none');
+
+    // Pointer move wakes HUD immediately
+    ctx.mountEl.firstElementChild!.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, clientX: 120, clientY: 120 })
+    );
+    await nextTick();
+    expect(topHud.className).toContain('opacity-100');
+    expect(ctx.video.className).not.toContain('cursor-none');
+
+    // Idle hides again, then keydown wakes
+    vi.advanceTimersByTime(2500);
+    await nextTick();
+    expect(topHud.className).toContain('opacity-0');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    await nextTick();
+    expect(topHud.className).toContain('opacity-100');
+
+    // Hovering bottom HUD keeps controls visible
+    bottomHud.dispatchEvent(new Event('pointerenter'));
+    vi.advanceTimersByTime(4000);
+    await nextTick();
+    expect(topHud.className).toContain('opacity-100');
+
+    // Leaving hover lets it hide again
+    bottomHud.dispatchEvent(new Event('pointerleave'));
+    vi.advanceTimersByTime(2500);
+    await nextTick();
+    expect(topHud.className).toContain('opacity-0');
+
+    ctx.app.unmount();
+  });
+
+  it('opens upgraded EpisodeSwitcher popover with season tabs, grid view, and manual jump', async () => {
+    const { useCatalogStore } = await import('../stores/catalog');
+    const ctx = mountMonitor(false);
+    const catalogStore = useCatalogStore();
+
+    const base = makeSnapshot();
+    ctx.projectStore.applySnapshot({
+      ...base,
+      episode: {
+        id: 'ep-1',
+        project_id: 'proj-play',
+        mal_id: 52991,
+        anilibria_id: 0,
+        anidb_id: 0,
+        imdb_id: '',
+        media_type: 'anime',
+        season: 1,
+        episode_num: 1,
+        episode_title: 'Начало',
+        poster_url: '',
+      },
+    });
+    catalogStore.details = {
+      item: {
+        id: 'shikimori:52991',
+        provider: 'shikimori',
+        type: 'anime',
+        title_en: 'Player Test',
+        title_ru: 'Тест плеера',
+        mal_id: 52991,
+        score_sources: [],
+      },
+      characters: [],
+      episodes: [
+        { season: 1, number: 1, title: 'S1E1' },
+        { season: 1, number: 2, title: 'S1E2' },
+        { season: 2, number: 1, title: 'S2E1' },
+      ],
+    };
+    await nextTick();
+
+    const epTrigger = ctx.mountEl.querySelector('button[aria-label="Выбрать серию"]') as HTMLButtonElement;
+    epTrigger.click();
+    await nextTick();
+
+    const popover = ctx.mountEl.querySelector('[data-testid="episode-switcher-popover"]') as HTMLElement;
+    expect(popover).not.toBeNull();
+    expect(popover.textContent).toContain('Сезон 1');
+    expect(popover.textContent).toContain('Сезон 2');
+
+    // Manual jump to S2E1 calls switchToEpisode(2, 1)
+    const switchSpy = vi.spyOn(catalogStore, 'switchToEpisode').mockResolvedValue(true);
+    const seasonInput = popover.querySelector('input[aria-label="Номер сезона"]') as HTMLInputElement;
+    const episodeInput = popover.querySelector('input[aria-label="Номер серии"]') as HTMLInputElement;
+    seasonInput.value = '2';
+    seasonInput.dispatchEvent(new Event('input'));
+    episodeInput.value = '1';
+    episodeInput.dispatchEvent(new Event('input'));
+    popover.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await nextTick();
+
+    expect(switchSpy).toHaveBeenCalledWith(2, 1);
+    ctx.app.unmount();
+  });
+
+  it('opens in-stage VideoSourcePopover and SubtitleSourcePopover mutually exclusively', async () => {
+    const { apiClient } = await import('../api/client');
+    const getSpy = vi.spyOn(apiClient, 'GET').mockImplementation((async (url: string) => {
+      if (url === '/api/catalog/videos') {
+        return {
+          data: {
+            sources: [
+              {
+                id: 'v1',
+                provider: 'ru_yummyanime',
+                source_site: 'ru.yummyani.me',
+                source_label: 'ru.yummyani.me',
+                title: 'Ep 1',
+                stream_url: 'https://ru.yummyani.me/ep1.m3u8',
+                stream_type: 'hls',
+                quality: '1080p',
+                is_original_audio: true,
+                has_russian_dub: false,
+                has_subtitles: false,
+                subtitle_mode: 'none',
+                proxy_required: true,
+                score: 300,
+              },
+            ],
+            statuses: [],
+          },
+        };
+      }
+      if (url === '/api/catalog/subtitles') {
+        return {
+          data: {
+            tracks: [
+              {
+                id: 's1',
+                lang: 'ru',
+                lang_label: 'RU',
+                url: 'https://smotret-anime.co/1.ass',
+                filename: 'Ep1.ass',
+                source: 'Anime365 · ASS',
+                format: 'ASS',
+              },
+            ],
+            statuses: [],
+          },
+        };
+      }
+      return { data: undefined };
+    }) as unknown as typeof apiClient.GET);
+
+    const ctx = mountMonitor(false);
+    await nextTick();
+
+    const videoBtn = ctx.mountEl.querySelector('button[aria-label="Выбор источника видео"]') as HTMLButtonElement;
+    const subBtn = ctx.mountEl.querySelector('button[aria-label="Выбор источника субтитров"]') as HTMLButtonElement;
+
+    videoBtn.click();
+    await nextTick();
+    await Promise.resolve();
+    await nextTick();
+    expect(ctx.mountEl.querySelector('[data-testid="video-source-popover"]')).not.toBeNull();
+    expect(ctx.mountEl.querySelector('[data-testid="subtitle-source-popover"]')).toBeNull();
+
+    // Switching to subtitle popover closes video popover
+    subBtn.click();
+    await nextTick();
+    await Promise.resolve();
+    await nextTick();
+    expect(ctx.mountEl.querySelector('[data-testid="video-source-popover"]')).toBeNull();
+    expect(ctx.mountEl.querySelector('[data-testid="subtitle-source-popover"]')).not.toBeNull();
+    expect(getSpy).toHaveBeenCalledWith('/api/catalog/subtitles', expect.anything());
+
+    ctx.app.unmount();
+  });
+
+  it('builds FHD-to-480p quality state for variant, adaptive HLS, and local video modes', async () => {
+    const { buildPlayerQualityState } = await import('../components/video/playerQuality');
+
+    const variantState = buildPlayerQualityState({
+      activeUrl: 'https://old.tut-video.net/1080.mpd',
+      activeKind: 'hls',
+      activeQualities: [
+        { quality: '360p', height: 360, stream_url: 'https://old.tut-video.net/360.mpd' },
+        { quality: '480p', height: 480, stream_url: 'https://old.tut-video.net/480.mpd' },
+        { quality: '720p', height: 720, stream_url: 'https://old.tut-video.net/720.mpd' },
+        { quality: '1080p', height: 1080, stream_url: 'https://old.tut-video.net/1080.mpd' },
+      ],
+      activeSourceQuality: '1080p',
+      hlsLevels: [],
+      selectedHlsLevel: -1,
+      activeHlsHeight: 0,
+      isLocalProjectVideo: false,
+      localHlsHeight: 0,
+      sourceVideoHeight: 0,
+    });
+    expect(variantState.options.map((o) => `${o.label}:${o.badge}`)).toEqual(['1080p:FHD', '720p:HD', '480p:SD']);
+    expect(variantState.triggerLabel).toBe('1080p');
+
+    const hlsState = buildPlayerQualityState({
+      activeUrl: 'https://cdn.example/master.m3u8',
+      activeKind: 'hls',
+      activeQualities: [],
+      activeSourceQuality: '',
+      hlsLevels: [
+        { index: 0, height: 1080, width: 1920, bitrate: 3_500_000, label: '1080p' },
+        { index: 1, height: 720, width: 1280, bitrate: 1_800_000, label: '720p' },
+        { index: 2, height: 480, width: 854, bitrate: 900_000, label: '480p' },
+      ],
+      selectedHlsLevel: -1,
+      activeHlsHeight: 1080,
+      isLocalProjectVideo: false,
+      localHlsHeight: 0,
+      sourceVideoHeight: 0,
+    });
+    expect(hlsState.options.map((o) => o.label)).toEqual(['Авто', '1080p', '720p', '480p']);
+    expect(hlsState.activeId).toBe('hls:auto');
+    expect(hlsState.triggerLabel).toBe('1080p');
+
+    const localState = buildPlayerQualityState({
+      activeUrl: '/api/projects/proj-1/media/hls/playlist.m3u8',
+      activeKind: 'hls',
+      activeQualities: [],
+      activeSourceQuality: '',
+      hlsLevels: [],
+      selectedHlsLevel: -1,
+      activeHlsHeight: 0,
+      isLocalProjectVideo: true,
+      localHlsHeight: 720,
+      sourceVideoHeight: 1080,
+    });
+    expect(localState.options.map((o) => `${o.label}:${o.badge}`)).toEqual(['1080p:FHD', '720p:HD', '480p:SD']);
+    expect(localState.activeId).toBe('local:720');
+    expect(localState.triggerLabel).toBe('720p');
+  });
+
+  it('switches Aksor/YummyAnime quality from 1080p to 480p via QualityPopover while preserving playback time', async () => {
+    const ctx = mountMonitor(false);
+    const qualities = [
+      {
+        quality: '1080p',
+        height: 1080,
+        stream_url: 'https://old.tut-video.net/1080.mpd',
+        stream_type: 'hls',
+        codec: 'DASH→HLS',
+      },
+      {
+        quality: '720p',
+        height: 720,
+        stream_url: 'https://old.tut-video.net/720.mpd',
+        stream_type: 'hls',
+        codec: 'DASH→HLS',
+      },
+      {
+        quality: '480p',
+        height: 480,
+        stream_url: 'https://old.tut-video.net/480.mpd',
+        stream_type: 'hls',
+        codec: 'DASH→HLS',
+      },
+    ];
+    ctx.projectStore.setOnlineVideoSource(
+      'https://old.tut-video.net/1080.mpd',
+      'hls',
+      'ru.yummyani.me · E01 (1080p)',
+      true,
+      'ru.yummyani.me',
+      qualities
+    );
+    const persistSpy = vi
+      .spyOn(ctx.projectStore, 'persistOnlineVideoSource')
+      .mockImplementation(async (url, kind, label, proxy, _dur, site, q) => {
+        ctx.projectStore.setOnlineVideoSource(url, kind, label, proxy, site, q);
+      });
+    ctx.transport.setPlaying(true);
+    Object.defineProperty(ctx.video, 'currentTime', { value: 42.5, writable: true, configurable: true });
+    await nextTick();
+
+    const trigger = ctx.mountEl.querySelector('button[aria-label="Выбор качества видео"]') as HTMLButtonElement;
+    expect(trigger).not.toBeNull();
+    expect(trigger.textContent).toContain('1080p');
+
+    trigger.click();
+    await nextTick();
+
+    const popover = ctx.mountEl.querySelector('[data-testid="video-quality-popover"]') as HTMLElement;
+    expect(popover).not.toBeNull();
+    expect(popover.textContent).toContain('1080p');
+    expect(popover.textContent).toContain('FHD');
+    expect(popover.textContent).toContain('720p');
+    expect(popover.textContent).toContain('HD');
+    expect(popover.textContent).toContain('480p');
+    expect(popover.textContent).toContain('SD');
+
+    // Bottom HUD stays visible while quality popover is open even after idle timeout
+    const bottomHud = ctx.mountEl.querySelector('[data-testid="player-bottom-hud"]') as HTMLElement;
+    expect(bottomHud.className).toContain('opacity-100');
+
+    const btn480 = [...popover.querySelectorAll('button')].find((b) => b.textContent?.includes('480p'))!;
+    btn480.click();
+    await nextTick();
+
+    expect(persistSpy).toHaveBeenCalledWith(
+      'https://old.tut-video.net/480.mpd',
+      'hls',
+      'ru.yummyani.me · E01 (480p)',
+      true,
+      undefined,
+      'ru.yummyani.me',
+      qualities
+    );
+    expect(ctx.projectStore.activeVideoUrl).toBe('https://old.tut-video.net/480.mpd');
+    expect(ctx.mountEl.querySelector('[data-testid="video-quality-popover"]')).toBeNull();
+
+    // When new metadata arrives, playback position is preserved
+    Object.defineProperty(ctx.video, 'duration', { value: 1440, configurable: true });
+    Object.defineProperty(ctx.video, 'currentTime', { value: 0, writable: true, configurable: true });
+    ctx.video.dispatchEvent(new Event('loadedmetadata'));
+    await nextTick();
+    expect(ctx.video.currentTime).toBeCloseTo(42.5, 1);
+
+    ctx.app.unmount();
+  });
 });

@@ -54,7 +54,7 @@ const scrollTop = ref(0);
 const viewportHeight = ref(600);
 
 function estimateCueHeight(cue: CueDTO): number {
-  return 64 + (cue.text.length > 42 ? 16 : 0) + (cue.secondary_text ? 20 : 0) + 4;
+  return 72 + (cue.text.length > 42 ? 16 : 0) + (cue.secondary_text ? 20 : 0) + 4;
 }
 
 const rowOffsets = computed<number[]>(() => {
@@ -289,7 +289,7 @@ async function handleSwapLanguages(): Promise<void> {
         <select
           v-model="filterCharId"
           aria-label="Фильтр по персонажу"
-          class="min-w-0 flex-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted"
+          class="min-w-0 flex-1 rounded border border-hairline bg-elevated px-2 py-1 text-xs text-ink-muted"
         >
           <option value="">Все персонажи</option>
           <option v-for="ch in characters" :key="ch.id" :value="ch.id">{{ ch.name }}</option>
@@ -297,7 +297,7 @@ async function handleSwapLanguages(): Promise<void> {
         <select
           v-model="filterStatus"
           aria-label="Фильтр по статусу"
-          class="rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted"
+          class="rounded border border-hairline bg-elevated px-2 py-1 text-xs text-ink-muted"
         >
           <option value="">Все статусы</option>
           <option v-for="(meta, key) in CUE_STATUS_META" :key="key" :value="key">
@@ -376,7 +376,7 @@ async function handleSwapLanguages(): Promise<void> {
           />
 
           <div class="pl-2">
-            <div class="flex items-center justify-between gap-2 text-[10px]">
+            <div class="flex items-center justify-between gap-2 text-xs">
               <span
                 class="truncate font-semibold"
                 :style="{ color: charMap.get(cue.character_id || '')?.color_hex || '#9BA4B5' }"
@@ -390,7 +390,7 @@ async function handleSwapLanguages(): Promise<void> {
                   class="flex items-center gap-0.5 rounded bg-teal/15 px-1 py-0.5 text-teal"
                   title="Есть записанные дубли"
                 >
-                  <Mic class="h-2.5 w-2.5" />
+                  <Mic class="h-3 w-3" />
                   {{ cue.takes.length }}
                 </span>
                 <span
@@ -404,8 +404,8 @@ async function handleSwapLanguages(): Promise<void> {
               </div>
             </div>
 
-            <p class="mt-1 line-clamp-2 text-xs leading-snug text-ink">{{ cue.text }}</p>
-            <p v-if="cue.secondary_text" class="mt-0.5 line-clamp-1 text-[11px] text-ink-subtle">
+            <p class="mt-1 line-clamp-2 text-sm leading-snug text-ink">{{ cue.text }}</p>
+            <p v-if="cue.secondary_text" class="mt-0.5 line-clamp-1 text-xs text-ink-subtle">
               {{ cue.secondary_text }}
             </p>
           </div>

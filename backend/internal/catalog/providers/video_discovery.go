@@ -22,6 +22,11 @@ var (
 	reRomajiTail      = regexp.MustCompile(`(?i)\bno\s+([a-z]{5,})$`)
 )
 
+type cachedTorrServeAlive struct {
+	alive     bool
+	expiresAt time.Time
+}
+
 // VideoDiscoveryService aggregates online anime/series/movie video provider runs concurrently.
 type VideoDiscoveryService struct {
 	Client           *http.Client
@@ -29,6 +34,10 @@ type VideoDiscoveryService struct {
 	FFprobePath      string
 	TorrServeURL     string
 	ConsumetURL      string
+
+	yaniCache *yaniVideosCache
+	tsMu      sync.Mutex
+	tsAlive   map[string]cachedTorrServeAlive
 }
 
 func NewVideoDiscoveryService(client *http.Client, anilibriaBaseURL, ffprobePath string) *VideoDiscoveryService {
@@ -40,7 +49,37 @@ func NewVideoDiscoveryService(client *http.Client, anilibriaBaseURL, ffprobePath
 		AniLibriaBaseURL: strings.TrimRight(anilibriaBaseURL, "/"),
 		FFprobePath:      ffprobePath,
 		TorrServeURL:     DefaultTorrServeURL,
+		yaniCache:        newYaniVideosCache(),
+		tsAlive:          make(map[string]cachedTorrServeAlive),
 	}
+}
+
+func (v *VideoDiscoveryService) isTorrServeReachable(ctx context.Context) bool {
+	tsURL := strings.TrimSpace(v.TorrServeURL)
+	if tsURL == "" {
+		return false
+	}
+	v.tsMu.Lock()
+	if v.tsAlive != nil {
+		if entry, ok := v.tsAlive[tsURL]; ok && time.Now().Before(entry.expiresAt) {
+			v.tsMu.Unlock()
+			return entry.alive
+		}
+	}
+	v.tsMu.Unlock()
+
+	alive := CheckTorrServeAlive(ctx, v.Client, tsURL)
+	ttl := 30 * time.Second
+	if alive {
+		ttl = 15 * time.Second
+	}
+	v.tsMu.Lock()
+	if v.tsAlive == nil {
+		v.tsAlive = make(map[string]cachedTorrServeAlive)
+	}
+	v.tsAlive[tsURL] = cachedTorrServeAlive{alive: alive, expiresAt: time.Now().Add(ttl)}
+	v.tsMu.Unlock()
+	return alive
 }
 
 func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.VideoQuery) ([]catalog.OnlineVideoSource, []catalog.ProviderStatus, error) {
@@ -91,10 +130,10 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 		fn      func(pctx context.Context) []RankedVideoCandidate
 	}
 
-	runs := make([]providerRun, 0, 9)
+	runs := make([]providerRun, 0, 8)
 
 	// 0. SeaDex + Nyaa.si + Tokyo Toshokan + TorrServe RAM-stream (optional, active when TorrServe is reachable)
-	if isAnime && v.TorrServeURL != "" && (len(coreTerms) > 0 || len([]rune(cleanJa)) >= 2 || q.MALID > 0) {
+	if isAnime && v.TorrServeURL != "" && (len(coreTerms) > 0 || len([]rune(cleanJa)) >= 2 || q.MALID > 0) && v.isTorrServeReachable(ctx) {
 		runs = append(runs, providerRun{
 			name:    "nyaa_torrserve",
 			timeout: 10 * time.Second,
@@ -154,6 +193,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 						StreamURL:       res.VideoURL,
 						StreamType:      res.Kind,
 						Quality:         res.Quality,
+						Qualities:       res.Qualities,
 						AudioType:       "original",
 						AudioLabel:      "Оригинал JP",
 						Language:        "jp",
@@ -167,17 +207,6 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 						ProxyRequired:   true,
 					},
 				}}
-			},
-		})
-	}
-
-	// 2. Internet Archive
-	if len(coreTerms) > 0 || len([]rune(cleanJa)) >= 2 {
-		runs = append(runs, providerRun{
-			name:    "internet_archive",
-			timeout: 6 * time.Second,
-			fn: func(pctx context.Context) []RankedVideoCandidate {
-				return SearchInternetArchiveEpisodes(pctx, v.Client, v.FFprobePath, coreTerms, cleanJa, season, episode, isAnime, isMovie)
 			},
 		})
 	}
@@ -210,6 +239,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 						StreamURL:       item.URL,
 						StreamType:      item.Kind,
 						Quality:         item.Quality,
+						Qualities:       item.Qualities,
 						AudioType:       "original",
 						AudioLabel:      "Оригинал JP",
 						Language:        "jp",
@@ -250,7 +280,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 			name:    "ru_yummyanime",
 			timeout: 9 * time.Second,
 			fn: func(pctx context.Context) []RankedVideoCandidate {
-				list := SearchRuYummyAnimeEpisodes(pctx, v.Client, titleEn, titleRomaji, titleRu, q.MALID, season, episode, isAnime, isMovie)
+				list := searchRuYummyAnimeEpisodesWithCache(pctx, v.Client, v.yaniCache, titleEn, titleRomaji, titleRu, q.MALID, season, episode, isAnime, isMovie)
 				return yummyListToCandidates("ru_yummyanime", "ru.yummyani.me", list)
 			},
 		})
@@ -334,6 +364,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 							StreamURL:       item.URL,
 							StreamType:      "hls",
 							Quality:         item.Quality,
+							Qualities:       item.Qualities,
 							AudioType:       "original",
 							AudioLabel:      "Оригинал JP",
 							Language:        "jp",
@@ -355,6 +386,42 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 
 	perProvider := make([][]RankedVideoCandidate, len(runs))
 	statuses := make([]catalog.ProviderStatus, len(runs))
+	fanoutCtx, cancelFanout := context.WithCancel(ctx)
+	defer cancelFanout()
+	isYummyProv := func(name string) bool {
+		return name == "ru_yummyanime" || name == "yummyanime_tv"
+	}
+	isPriorityProv := func(name string) bool {
+		switch name {
+		case "ru_yummyanime", "yummyanime_tv", "anisubtv", "nyaa_torrserve":
+			return true
+		default:
+			return false
+		}
+	}
+
+	var (
+		progMu         sync.Mutex
+		yummyRemaining int
+		yummyFound     bool
+		otherReady     bool
+		priorityCount  int
+		graceOnce      sync.Once
+		graceTimer     *time.Timer
+	)
+	for _, run := range runs {
+		if isYummyProv(run.name) {
+			yummyRemaining++
+		}
+	}
+	triggerEarlyGrace := func() {
+		graceOnce.Do(func() {
+			progMu.Lock()
+			graceTimer = time.AfterFunc(1200*time.Millisecond, cancelFanout)
+			progMu.Unlock()
+		})
+	}
+
 	var wg sync.WaitGroup
 	for i, run := range runs {
 		wg.Add(1)
@@ -365,7 +432,7 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 			if timeout <= 0 {
 				timeout = 7 * time.Second
 			}
-			pctx, cancel := context.WithTimeout(ctx, timeout)
+			pctx, cancel := context.WithTimeout(fanoutCtx, timeout)
 			defer cancel()
 			list := pr.fn(pctx)
 			perProvider[idx] = list
@@ -375,9 +442,44 @@ func (v *VideoDiscoveryService) SearchVideos(ctx context.Context, q catalog.Vide
 				LatencyMs: time.Since(started).Milliseconds(),
 				Count:     len(list),
 			}
+			hasClean := false
+			for _, cand := range list {
+				if cand.Source.SubtitleMode == "none" && !cand.Source.HasSubtitles {
+					hasClean = true
+					break
+				}
+			}
+			progMu.Lock()
+			if isYummyProv(pr.name) {
+				yummyRemaining--
+				if len(list) > 0 {
+					yummyFound = true
+				}
+			}
+			if len(list) > 0 {
+				if hasClean {
+					otherReady = true
+				}
+				if isPriorityProv(pr.name) {
+					priorityCount += len(list)
+					if priorityCount >= 2 {
+						otherReady = true
+					}
+				}
+			}
+			shouldGrace := yummyFound || (yummyRemaining == 0 && otherReady)
+			progMu.Unlock()
+			if shouldGrace {
+				triggerEarlyGrace()
+			}
 		}(i, run)
 	}
 	wg.Wait()
+	progMu.Lock()
+	if graceTimer != nil {
+		graceTimer.Stop()
+	}
+	progMu.Unlock()
 
 	var all []RankedVideoCandidate
 	for _, list := range perProvider {
@@ -418,6 +520,7 @@ func yummyListToCandidates(providerKey, domainTag string, list []YummyKodikEpiso
 				StreamURL:       item.URL,
 				StreamType:      streamType,
 				Quality:         item.Quality,
+				Qualities:       item.Qualities,
 				AudioType:       "original",
 				AudioLabel:      "Оригинал JP",
 				Language:        "jp",

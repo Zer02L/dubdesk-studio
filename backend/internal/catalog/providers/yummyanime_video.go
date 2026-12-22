@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 )
@@ -18,6 +19,7 @@ type YummyKodikEpisodeResult struct {
 	ID           string
 	URL          string
 	Quality      string
+	Qualities    []catalog.VideoQualityVariant
 	DubLabel     string
 	SubtitleMode string // "none" | "ru" | "en"
 	TierRank     int
@@ -29,6 +31,7 @@ type YummyKodikEpisodeResult struct {
 type AksorStreamResult struct {
 	URL        string
 	Quality    string
+	Qualities  []catalog.VideoQualityVariant
 	StreamType string
 	Codec      string
 	DubLabel   string
@@ -198,12 +201,14 @@ func appendQueriesWithShortPrefix(base []string) []string {
 	}
 	for _, s := range base {
 		add(s)
+	}
+	for _, s := range base {
 		if before, _, ok := strings.Cut(s, ":"); ok && len([]rune(strings.TrimSpace(before))) >= 4 {
 			add(before)
 		}
 	}
-	if len(out) > 3 {
-		out = out[:3]
+	if len(out) > 4 {
+		out = out[:4]
 	}
 	return out
 }
@@ -310,23 +315,45 @@ func ResolveAksorStream(ctx context.Context, client *http.Client, videoID, refer
 	if err := doGetJSON(ctx, client, endpoint, map[string]string{"Referer": referer}, &resp); err != nil {
 		return nil
 	}
-	if !resp.IsSubtitle && !IsCleanOriginalKodikLabel(resp.StudioName) && !IsAllowedKodikTranslation(resp.StudioName) {
+	studioTrim := strings.TrimSpace(resp.StudioName)
+	langTrim := strings.TrimSpace(resp.Language)
+	isBlankJP := !resp.IsSubtitle && studioTrim == "" && (strings.EqualFold(langTrim, "jp") || strings.EqualFold(langTrim, "ja"))
+	if !resp.IsSubtitle && !isBlankJP && !IsCleanOriginalKodikLabel(resp.StudioName) && !IsAllowedKodikTranslation(resp.StudioName) {
 		return nil
 	}
 
 	candidates := []struct {
-		label string
-		raw   string
+		label  string
+		height int
+		raw    string
 	}{
-		{"2160p", resp.Qualities.Q4K},
-		{"1440p", resp.Qualities.Q2K},
-		{"1080p", resp.Qualities.Q1080},
-		{"720p", resp.Qualities.Q720},
-		{"480p", resp.Qualities.Q480},
+		{"2160p", 2160, resp.Qualities.Q4K},
+		{"1440p", 1440, resp.Qualities.Q2K},
+		{"1080p", 1080, resp.Qualities.Q1080},
+		{"720p", 720, resp.Qualities.Q720},
+		{"480p", 480, resp.Qualities.Q480},
 	}
 
-	chosenURL := ""
-	chosenQuality := ""
+	classifyAksorURL := func(rawURL string) (streamType, codec string) {
+		streamType = "mp4"
+		codec = "H.264"
+		if parsed, err := url.Parse(rawURL); err == nil {
+			lowerPath := strings.ToLower(parsed.Path)
+			switch {
+			case strings.HasSuffix(lowerPath, ".mpd"):
+				streamType = "hls"
+				codec = "DASH→HLS"
+			case strings.HasSuffix(lowerPath, ".m3u8"):
+				streamType = "hls"
+				codec = "HLS"
+			}
+		}
+		return streamType, codec
+	}
+
+	var variants []catalog.VideoQualityVariant
+	seenHeights := make(map[int]struct{}, len(candidates))
+	seenURLs := make(map[string]struct{}, len(candidates))
 	for _, c := range candidates {
 		raw := strings.TrimSpace(c.raw)
 		if raw == "" {
@@ -338,41 +365,50 @@ func ResolveAksorStream(ctx context.Context, client *http.Client, videoID, refer
 		if AksorBaseURLOverride == "" {
 			raw = catalog.SanitizeHTTPSURL(raw)
 		}
-		if raw != "" && isAllowedAksorMediaURL(raw) {
-			chosenURL = raw
-			chosenQuality = c.label
-			break
+		if raw == "" || !isAllowedAksorMediaURL(raw) {
+			continue
 		}
+		if _, dupH := seenHeights[c.height]; dupH {
+			continue
+		}
+		if _, dupU := seenURLs[raw]; dupU {
+			continue
+		}
+		seenHeights[c.height] = struct{}{}
+		seenURLs[raw] = struct{}{}
+		st, cd := classifyAksorURL(raw)
+		variants = append(variants, catalog.VideoQualityVariant{
+			Quality:    c.label,
+			Height:     c.height,
+			StreamURL:  raw,
+			StreamType: st,
+			Codec:      cd,
+		})
 	}
-	if chosenURL == "" {
+	if len(variants) == 0 {
 		return nil
 	}
+	sort.SliceStable(variants, func(i, j int) bool {
+		return variants[i].Height > variants[j].Height
+	})
 
-	streamType := "mp4"
-	codec := "H.264"
-	if parsed, err := url.Parse(chosenURL); err == nil {
-		lowerPath := strings.ToLower(parsed.Path)
-		switch {
-		case strings.HasSuffix(lowerPath, ".mpd"):
-			streamType = "hls"
-			codec = "DASH→HLS"
-		case strings.HasSuffix(lowerPath, ".m3u8"):
-			streamType = "hls"
-			codec = "HLS"
-		}
-	}
-
-	isClean := !resp.IsSubtitle && IsCleanOriginalKodikLabel(resp.StudioName)
-	dubLabel := strings.TrimSpace(resp.StudioName)
+	best := variants[0]
+	isClean := isBlankJP || (!resp.IsSubtitle && IsCleanOriginalKodikLabel(resp.StudioName))
+	dubLabel := studioTrim
 	if dubLabel == "" || strings.EqualFold(dubLabel, "subtitles") {
-		dubLabel = "Субтитры"
+		if isBlankJP {
+			dubLabel = "Оригинал"
+		} else {
+			dubLabel = "Субтитры"
+		}
 	}
 
 	return &AksorStreamResult{
-		URL:        chosenURL,
-		Quality:    chosenQuality,
-		StreamType: streamType,
-		Codec:      codec,
+		URL:        best.StreamURL,
+		Quality:    best.Quality,
+		Qualities:  variants,
+		StreamType: best.StreamType,
+		Codec:      best.Codec,
 		DubLabel:   dubLabel,
 		IsClean:    isClean,
 	}
@@ -417,11 +453,55 @@ type yaniVideoEntry struct {
 	} `json:"data"`
 }
 
+type cachedYaniVideos struct {
+	animeID   int64
+	videos    []yaniVideoEntry
+	expiresAt time.Time
+}
+
+type yaniVideosCache struct {
+	mu      sync.Mutex
+	entries map[string]cachedYaniVideos
+}
+
+func newYaniVideosCache() *yaniVideosCache {
+	return &yaniVideosCache{entries: make(map[string]cachedYaniVideos)}
+}
+
+func (c *yaniVideosCache) get(key string) (int64, []yaniVideoEntry, bool) {
+	if c == nil {
+		return 0, nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[key]
+	if !ok || !time.Now().Before(e.expiresAt) {
+		return 0, nil, false
+	}
+	return e.animeID, e.videos, true
+}
+
+func (c *yaniVideosCache) set(key string, animeID int64, videos []yaniVideoEntry) {
+	if c == nil || animeID == 0 || len(videos) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.entries) >= 64 {
+		clear(c.entries)
+	}
+	c.entries[key] = cachedYaniVideos{
+		animeID:   animeID,
+		videos:    videos,
+		expiresAt: time.Now().Add(15 * time.Minute),
+	}
+}
+
 func findYaniAnimeAndVideos(ctx context.Context, client *http.Client, primaryBase, fallbackBase, titleEn, titleRomaji, titleRu string, malID int64, season int, isAnime, isMovie bool) (int64, []yaniVideoEntry) {
 	if !isAnime && !isMovie {
 		return 0, nil
 	}
-	queries := appendQueriesWithShortPrefix([]string{titleRomaji, titleEn, titleRu})
+	queries := appendQueriesWithShortPrefix([]string{titleRu, titleRomaji, titleEn})
 	if len(queries) == 0 {
 		return 0, nil
 	}
@@ -464,18 +544,17 @@ func findYaniAnimeAndVideos(ctx context.Context, client *http.Client, primaryBas
 			}
 		}
 		if animeID == 0 {
+			bestSim := 0.0
 			for _, a := range res.Response {
 				if a.AnimeID == 0 || a.Title == "" || HasWrongSeasonMarker(a.Title, season) || HasUnexpectedSequelWords(a.Title, compareTerms) {
 					continue
 				}
 				for _, t := range compareTerms {
-					if catalog.ComputeTitleSimilarity(t, a.Title) >= 0.45 {
+					sim := catalog.ComputeTitleSimilarity(t, a.Title)
+					if sim >= 0.45 && sim > bestSim {
+						bestSim = sim
 						animeID = a.AnimeID
-						break
 					}
-				}
-				if animeID > 0 {
-					break
 				}
 			}
 		}
@@ -507,12 +586,30 @@ func matchesYaniEpisodeNumber(numStr string, episode int, isMovie bool) bool {
 
 // SearchRuYummyAnimeEpisodes resolves Aksor (1080p CMAF DASH->HLS) and Kodik HLS streams via ru.yummyani.me/api (with api.yani.tv fallback).
 func SearchRuYummyAnimeEpisodes(ctx context.Context, client *http.Client, titleEn, titleRomaji, titleRu string, malID int64, season, episode int, isAnime, isMovie bool) []YummyKodikEpisodeResult {
+	return searchRuYummyAnimeEpisodesWithCache(ctx, client, nil, titleEn, titleRomaji, titleRu, malID, season, episode, isAnime, isMovie)
+}
+
+func searchRuYummyAnimeEpisodesWithCache(ctx context.Context, client *http.Client, cache *yaniVideosCache, titleEn, titleRomaji, titleRu string, malID int64, season, episode int, isAnime, isMovie bool) []YummyKodikEpisodeResult {
 	primaryBase := ruYummyAPIBaseURL()
 	fallbackBase := ""
 	if RuYummyAnimeAPIBaseOverride == "" {
 		fallbackBase = "https://api.yani.tv"
 	}
-	animeID, videos := findYaniAnimeAndVideos(ctx, client, primaryBase, fallbackBase, titleEn, titleRomaji, titleRu, malID, season, isAnime, isMovie)
+	normTitle := catalog.NormalizeTitle(titleRomaji)
+	if normTitle == "" {
+		normTitle = catalog.NormalizeTitle(titleEn)
+	}
+	if normTitle == "" {
+		normTitle = catalog.NormalizeTitle(titleRu)
+	}
+	cacheKey := fmt.Sprintf("%s|%d|%s|%d", primaryBase, malID, normTitle, season)
+	animeID, videos, ok := cache.get(cacheKey)
+	if !ok {
+		animeID, videos = findYaniAnimeAndVideos(ctx, client, primaryBase, fallbackBase, titleEn, titleRomaji, titleRu, malID, season, isAnime, isMovie)
+		if animeID > 0 && len(videos) > 0 {
+			cache.set(cacheKey, animeID, videos)
+		}
+	}
 	if animeID == 0 || len(videos) == 0 {
 		return nil
 	}
@@ -596,6 +693,7 @@ func SearchRuYummyAnimeEpisodes(ctx context.Context, client *http.Client, titleE
 					ID:           fmt.Sprintf("ru-yummy-aksor-%d-e%d-%d", animeID, episode, i),
 					URL:          ak.URL,
 					Quality:      ak.Quality,
+					Qualities:    ak.Qualities,
 					DubLabel:     dub,
 					SubtitleMode: mode,
 					TierRank:     tier,
@@ -627,6 +725,7 @@ func SearchRuYummyAnimeEpisodes(ctx context.Context, client *http.Client, titleE
 				ID:           fmt.Sprintf("ru-yummy-kodik-%d-e%d-%d", animeID, episode, i),
 				URL:          hls.URL,
 				Quality:      hls.Quality,
+				Qualities:    hls.Qualities,
 				DubLabel:     dub,
 				SubtitleMode: mode,
 				TierRank:     tier,
@@ -697,6 +796,7 @@ func SearchYummyKodikEpisodes(ctx context.Context, client *http.Client, titleEn,
 				ID:           fmt.Sprintf("old-yummy-kodik-%d-e%d-%d", animeID, episode, i),
 				URL:          hls.URL,
 				Quality:      hls.Quality,
+				Qualities:    hls.Qualities,
 				DubLabel:     dub,
 				SubtitleMode: mode,
 				TierRank:     tier,
@@ -786,7 +886,7 @@ func SearchYummyAnimeTVEpisodes(ctx context.Context, client *http.Client, titleE
 	}
 
 	var kodikIframeURL string
-	for _, slot := range []int{1, 0} {
+	for _, slot := range []int{1, 0, 2} {
 		var slotResp struct {
 			Status bool `json:"status"`
 			Data   struct {
@@ -901,6 +1001,7 @@ func SearchYummyAnimeTVEpisodes(ctx context.Context, client *http.Client, titleE
 				ID:           fmt.Sprintf("yummytv-kodik-%s-e%d-%d", best.ID, episode, i),
 				URL:          hls.URL,
 				Quality:      hls.Quality,
+				Qualities:    hls.Qualities,
 				DubLabel:     label,
 				SubtitleMode: mode,
 				TierRank:     tier,

@@ -48,7 +48,6 @@ var allowedImageHosts = []string{
 }
 
 var allowedMediaHosts = []string{
-	"archive.org",
 	"commons.wikimedia.org",
 	"upload.wikimedia.org",
 	"cache.libria.fun",
@@ -107,19 +106,48 @@ func newValidatedRedirectClient(timeout time.Duration, validator func(string) (*
 	}
 }
 
-func newMediaStreamClient() *http.Client {
+func newTunedHTTPTransport(responseHeaderTimeout time.Duration) *http.Transport {
 	var tr *http.Transport
 	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
 		tr = base.Clone()
 	} else {
 		tr = &http.Transport{}
 	}
-	tr.ResponseHeaderTimeout = 15 * time.Second
-	tr.IdleConnTimeout = 90 * time.Second
+	if responseHeaderTimeout > 0 {
+		tr.ResponseHeaderTimeout = responseHeaderTimeout
+	}
+	tr.MaxIdleConns = 128
 	tr.MaxIdleConnsPerHost = 16
+	tr.IdleConnTimeout = 90 * time.Second
+	tr.ForceAttemptHTTP2 = true
+	return tr
+}
+
+func newMediaStreamClient() *http.Client {
 	return &http.Client{
-		Transport:     tr,
+		Transport:     newTunedHTTPTransport(15 * time.Second),
 		CheckRedirect: validatedMediaCheckRedirect,
+	}
+}
+
+func newImageProxyClient() *http.Client {
+	return &http.Client{
+		Timeout:   8 * time.Second,
+		Transport: newTunedHTTPTransport(6 * time.Second),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return errors.New("too many redirects")
+			}
+			_, verr := validateProxyURL(req.URL.String())
+			return verr
+		},
+	}
+}
+
+func newSubtitleDownloadClient() *http.Client {
+	return &http.Client{
+		Timeout:   12 * time.Second,
+		Transport: newTunedHTTPTransport(8 * time.Second),
 	}
 }
 

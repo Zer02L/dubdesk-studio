@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -40,7 +41,10 @@ func (s *Server) registerCatalogImportRoutes() {
 		if err != nil {
 			return nil, humaNotFound("project not found")
 		}
-		client := &http.Client{Timeout: 12 * time.Second}
+		client := s.subtitleDownloadClient
+		if client == nil {
+			client = newSubtitleDownloadClient()
+		}
 		raw, err := providers.DownloadOnlineSubtitle(ctx, client, in.Body.URL)
 		if err != nil {
 			return nil, humaBadRequest(err)
@@ -324,8 +328,22 @@ func (s *Server) probeAndExtractMKVSubtitles(ctx context.Context, proj sqlc.Proj
 		return raw
 	}
 
-	res.ruRaw = extractToBytes(ruIdx, "extracted_ru.ass")
-	res.enRaw = extractToBytes(enIdx, "extracted_en.ass")
+	var wg sync.WaitGroup
+	if ruIdx >= 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res.ruRaw = extractToBytes(ruIdx, "extracted_ru.ass")
+		}()
+	}
+	if enIdx >= 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res.enRaw = extractToBytes(enIdx, "extracted_en.ass")
+		}()
+	}
+	wg.Wait()
 	return res
 }
 
@@ -456,7 +474,10 @@ func (s *Server) downloadTeamSubtitleFallback(ctx context.Context, q catalog.Sub
 	if len(subsResp.Tracks) == 0 {
 		return catalog.SubtitleTrack{}, nil, subtitles.ParseResult{}, errors.New("no team subtitle tracks found")
 	}
-	client := &http.Client{Timeout: 12 * time.Second}
+	client := s.subtitleDownloadClient
+	if client == nil {
+		client = newSubtitleDownloadClient()
+	}
 	tried := 0
 	for _, tr := range subsResp.Tracks {
 		if strings.TrimSpace(tr.URL) == "" {

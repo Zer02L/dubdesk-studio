@@ -42,6 +42,7 @@ const {
   episodes,
   characters,
   seasons,
+  seasonCounts,
   filteredEpisodes,
   availableEpisodes,
   filteredVideos,
@@ -111,7 +112,7 @@ const {
           <div class="min-w-[200px] flex-1 space-y-2">
             <div class="flex flex-wrap items-start justify-between gap-2">
               <div class="min-w-0">
-                <h3 class="font-display text-sm font-bold text-ink sm:text-base">
+                <h3 class="font-display text-base font-bold text-ink sm:text-lg">
                   {{ item.title_ru || item.title_en }}
                 </h3>
                 <p class="text-xs text-ink-muted">
@@ -145,7 +146,7 @@ const {
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center gap-1.5 font-mono-tabular text-[10px] text-ink-muted">
+            <div class="flex flex-wrap items-center gap-1.5 font-mono-tabular text-xs text-ink-muted">
               <span
                 v-for="src in item.score_sources || []"
                 :key="src.source"
@@ -170,7 +171,7 @@ const {
               <span v-if="item.year" class="rounded bg-elevated px-1.5 py-0.5">{{ item.year }}</span>
             </div>
 
-            <p v-if="item.synopsis" class="line-clamp-2 text-[11px] leading-relaxed text-ink-muted">
+            <p v-if="item.synopsis" class="line-clamp-2 text-xs leading-relaxed text-ink-muted">
               {{ item.synopsis }}
             </p>
           </div>
@@ -188,7 +189,7 @@ const {
               ]"
               :key="t.id"
               type="button"
-              class="flex shrink-0 items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-semibold transition-colors"
+              class="flex shrink-0 items-center gap-1 rounded border px-2.5 py-1 text-xs font-semibold transition-colors"
               :class="
                 tab === t.id
                   ? 'border-amber bg-amber/20 text-amber'
@@ -201,7 +202,7 @@ const {
             </button>
           </div>
 
-          <div v-if="!isMovie" class="flex items-center gap-1.5 font-mono-tabular text-[11px]">
+          <div v-if="!isMovie" class="flex items-center gap-1.5 font-mono-tabular text-xs">
             <label class="flex items-center gap-1 text-ink-muted">
               <span>Сезон</span>
               <select
@@ -252,6 +253,7 @@ const {
         <EpisodeListTab
           v-if="tab === 'episodes' && !isMovie"
           :seasons="seasons"
+          :season-counts="seasonCounts"
           :selected-season="selectedSeason"
           :selected-episode="selectedEpisode"
           :episodes="filteredEpisodes"
@@ -268,7 +270,7 @@ const {
           :loading="videosLoading"
           :checking-availability="videosChecking"
           :selection-tag="selectionTag"
-          @reload="loadVideos"
+          @reload="loadVideos(true)"
           @check-availability="checkVideosAvailability"
           @open-torrents="emit('open-torrents', item?.title_en || item?.title_romaji || item?.title_ru || '')"
           @play-video="loadVideoIntoMonitor"
@@ -282,7 +284,7 @@ const {
           :importing="importingSub"
           :selection-tag="selectionTag"
           @auto-import="autoImportBestSubtitles"
-          @reload="loadSubtitles"
+          @reload="loadSubtitles(true)"
           @import-track="importSingleSubtitle"
         />
 

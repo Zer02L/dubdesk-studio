@@ -6,6 +6,7 @@ import type { useProjectStore } from '../../stores/project';
 import type { useToastStore } from '../../stores/toast';
 import type { useTransportStore } from '../../stores/transport';
 import { buildClientASS } from '../../utils/assClient';
+import { effectiveVideoHeight, formatQualityLabel } from './playerQuality';
 
 type ProjectStore = ReturnType<typeof useProjectStore>;
 type ToastStore = ReturnType<typeof useToastStore>;
@@ -19,6 +20,7 @@ interface UseVideoEnginesOptions {
   transport: TransportStore;
   onBeforeAttach: () => void;
   onStopVirtualClock: () => void;
+  consumeStartPositionSec?: () => number;
 }
 
 /**
@@ -30,21 +32,9 @@ export function selectPreferredHlsLevel(levels: Array<{ width?: number; height?:
   minBitrate: number;
   qualifyingCount: number;
 } {
-  const effectiveHeight = (lvl: { width?: number; height?: number }): number => {
-    const w = lvl.width || 0;
-    const h = lvl.height || 0;
-    if (h <= 0 && w <= 0) return 0;
-    if (h >= 2100 || w >= 3800) return Math.max(h, 2160);
-    if (h >= 1400 || w >= 2500) return Math.max(h, 1440);
-    if (h >= 1000 || w >= 1900) return Math.max(h, 1080);
-    if (h >= 700 || w >= 1260) return Math.max(h, 720);
-    if (h >= 460 || w >= 800) return Math.max(h, 480);
-    return h;
-  };
-
   const entries = levels.map((lvl, idx) => ({
     idx,
-    effH: effectiveHeight(lvl),
+    effH: effectiveVideoHeight(lvl.width, lvl.height),
     bitrate: lvl.bitrate || 0,
   }));
 
@@ -69,15 +59,34 @@ export function selectPreferredHlsLevel(levels: Array<{ width?: number; height?:
   return { bestLevel: best.idx, minBitrate, qualifyingCount: pool.length };
 }
 
+export interface HlsQualityOption {
+  index: number;
+  height: number;
+  width: number;
+  bitrate: number;
+  label: string;
+}
+
 /**
  * Manages lazy-loaded hls.js attachment and JASSUB WebAssembly subtitle worker lifecycle
  * with monotonic epoch guards and worker reuse via renderer.setTrack().
  */
 export function useVideoEngines(opts: UseVideoEnginesOptions) {
-  const { videoEl, resolvedPlaybackUrl, projectStore, toastStore, transport, onBeforeAttach, onStopVirtualClock } =
-    opts;
+  const {
+    videoEl,
+    resolvedPlaybackUrl,
+    projectStore,
+    toastStore,
+    transport,
+    onBeforeAttach,
+    onStopVirtualClock,
+    consumeStartPositionSec,
+  } = opts;
 
   const jassubActive = ref(false);
+  const hlsLevels = ref<HlsQualityOption[]>([]);
+  const selectedHlsLevel = ref(-1);
+  const activeHlsHeight = ref(0);
 
   let hlsInstance: HlsType | null = null;
   let jassubInstance: JassubType | null = null;
@@ -103,6 +112,20 @@ export function useVideoEngines(opts: UseVideoEnginesOptions) {
     return jassubModulePromise;
   }
 
+  function setHlsLevel(index: number): void {
+    selectedHlsLevel.value = index;
+    if (hlsInstance) {
+      hlsInstance.currentLevel = index;
+      if (index >= 0) {
+        const lvl = hlsInstance.levels?.[index];
+        if (lvl) {
+          const eff = effectiveVideoHeight(lvl.width, lvl.height);
+          if (eff > 0) activeHlsHeight.value = eff;
+        }
+      }
+    }
+  }
+
   async function attachSource(url: string, kind: string): Promise<void> {
     const epoch = ++attachEpoch;
     const v = videoEl.value;
@@ -114,6 +137,9 @@ export function useVideoEngines(opts: UseVideoEnginesOptions) {
       hlsInstance.destroy();
       hlsInstance = null;
     }
+    hlsLevels.value = [];
+    selectedHlsLevel.value = -1;
+    activeHlsHeight.value = 0;
 
     if (!url) {
       v.removeAttribute('src');
@@ -132,21 +158,63 @@ export function useVideoEngines(opts: UseVideoEnginesOptions) {
         const Hls = await loadHls();
         if (epoch !== attachEpoch || videoEl.value !== v) return;
         if (Hls.isSupported()) {
-          const hls = new Hls({ enableWorker: true, lowLatencyMode: false, capLevelToPlayerSize: false });
+          const startPosition = consumeStartPositionSec ? consumeStartPositionSec() : -1;
+          const hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: false,
+            capLevelToPlayerSize: false,
+            startFragPrefetch: true,
+            maxBufferLength: 20,
+            maxMaxBufferLength: 60,
+            backBufferLength: 30,
+            manifestLoadingTimeOut: 10000,
+            fragLoadingTimeOut: 15000,
+            ...(startPosition > 0 ? { startPosition } : {}),
+          });
           hlsInstance = hls;
           hls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
             if (hlsInstance !== hls) return;
-            const { bestLevel, minBitrate, qualifyingCount } = selectPreferredHlsLevel(data.levels || []);
+            const rawLevels = data.levels || [];
+            const has480Plus = rawLevels.some((lvl) => effectiveVideoHeight(lvl.width, lvl.height) >= 460);
+            const seenHeights = new Map<number, HlsQualityOption>();
+            for (let i = 0; i < rawLevels.length; i++) {
+              const lvl = rawLevels[i];
+              const eff = effectiveVideoHeight(lvl.width, lvl.height);
+              if (eff <= 0 || (has480Plus && eff < 460)) continue;
+              const prev = seenHeights.get(eff);
+              const bitrate = lvl.bitrate || 0;
+              if (!prev || bitrate > prev.bitrate) {
+                seenHeights.set(eff, {
+                  index: i,
+                  height: eff,
+                  width: lvl.width || 0,
+                  bitrate,
+                  label: formatQualityLabel(eff) || `${eff}p`,
+                });
+              }
+            }
+            hlsLevels.value = [...seenHeights.values()].sort((a, b) => b.height - a.height);
+
+            const { bestLevel, minBitrate, qualifyingCount } = selectPreferredHlsLevel(rawLevels);
             if (minBitrate > 0) {
               hls.config.minAutoBitrate = minBitrate;
             }
             if (bestLevel >= 0) {
               hls.startLevel = bestLevel;
+              activeHlsHeight.value = rawLevels[bestLevel]?.height || 0;
               if (qualifyingCount > 1 && minBitrate > 0) {
                 hls.nextAutoLevel = bestLevel;
               } else {
                 hls.currentLevel = bestLevel;
+                selectedHlsLevel.value = bestLevel;
               }
+            }
+          });
+          hls.on(Hls.Events.LEVEL_SWITCHED, (_ev, data) => {
+            if (hlsInstance !== hls) return;
+            const lvl = hls.levels?.[data.level];
+            if (lvl?.height) {
+              activeHlsHeight.value = lvl.height;
             }
           });
           hls.loadSource(url);
@@ -328,5 +396,9 @@ export function useVideoEngines(opts: UseVideoEnginesOptions) {
 
   return {
     jassubActive,
+    hlsLevels,
+    selectedHlsLevel,
+    activeHlsHeight,
+    setHlsLevel,
   };
 }

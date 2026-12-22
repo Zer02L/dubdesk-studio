@@ -1,17 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   Captions,
   CaptionsOff,
-  ChevronDown,
   Columns2,
   ExternalLink,
   Film,
-  Globe,
   HardDrive,
   Link2,
   Maximize2,
-  MonitorPlay,
   MoreHorizontal,
   Radio,
   SlidersHorizontal,
@@ -23,9 +20,12 @@ import { useProjectStore } from '../../stores/project';
 import { useTransportStore } from '../../stores/transport';
 import { formatVideoSourceSite } from '../../utils/studioConstants';
 import EpisodeSwitcher from './EpisodeSwitcher.vue';
-import OnlineSourcesModal, { streamCleanBadge } from './OnlineSourcesModal.vue';
+import SubtitleSourcePopover from './SubtitleSourcePopover.vue';
+import type { PlayerQualityOption } from './playerQuality';
+import VideoSourcePopover, { streamCleanBadge } from './VideoSourcePopover.vue';
 
-export type EditorLayoutPreset = 'montage' | 'balanced' | 'watch';
+export type EditorLayoutPreset = 'simple' | 'montage' | 'watch';
+type HeaderPopover = 'episode' | 'video' | 'subtitles' | 'more' | null;
 
 const props = withDefaults(
   defineProps<{
@@ -36,15 +36,21 @@ const props = withDefaults(
     uploadBusy?: boolean;
     audioStreams?: Array<{ index: number; codec_name?: string; language?: string; title?: string }>;
     selectedAudioStream?: number;
+    qualityOptions?: PlayerQualityOption[];
+    activeQualityId?: string;
+    qualityTriggerLabel?: string;
   }>(),
   {
-    layoutPreset: 'montage',
+    layoutPreset: 'simple',
     compactRoomMode: false,
     mpvActive: false,
     syncStatusNote: '',
     uploadBusy: false,
     audioStreams: () => [],
     selectedAudioStream: 0,
+    qualityOptions: () => [],
+    activeQualityId: '',
+    qualityTriggerLabel: '',
   }
 );
 
@@ -56,21 +62,35 @@ const emit = defineEmits<{
   (e: 'trigger-syncplay-local'): void;
   (e: 'toggle-mpv'): void;
   (e: 'select-audio-stream', idx: number): void;
+  (e: 'select-quality', option: PlayerQualityOption): void;
   (e: 'open-subtitle-styler'): void;
+  (e: 'popover-open-change', open: boolean): void;
 }>();
 
 const projectStore = useProjectStore();
 const transport = useTransportStore();
 
-const onlineMenuOpen = ref(false);
+const headerEl = ref<HTMLElement | null>(null);
+const activePopover = ref<HeaderPopover>(null);
 const onlineSources = ref<OnlineVideoSource[]>([]);
-const moreMenuOpen = ref(false);
-const moreBtnRef = ref<HTMLElement | null>(null);
-const morePanelRef = ref<HTMLElement | null>(null);
 
-useDismissible(moreMenuOpen, [moreBtnRef, morePanelRef], () => {
-  moreMenuOpen.value = false;
+const hasOpenPopover = computed(() => activePopover.value !== null);
+
+useDismissible(hasOpenPopover, [headerEl], () => {
+  activePopover.value = null;
 });
+
+watch(hasOpenPopover, (open) => {
+  emit('popover-open-change', open);
+});
+
+function togglePopover(target: Exclude<HeaderPopover, null>): void {
+  activePopover.value = activePopover.value === target ? null : target;
+}
+
+const isSimpleChrome = computed(
+  () => !props.compactRoomMode && (props.layoutPreset === 'simple' || props.layoutPreset === 'watch')
+);
 
 const showEpisodeSwitcher = computed(() => {
   if (props.compactRoomMode) return false;
@@ -92,7 +112,12 @@ const rawSources = computed(() =>
   )
 );
 const activeOnlineSource = computed(
-  () => rawSources.value.find((src) => src.stream_url === projectStore.activeVideoUrl) || null
+  () =>
+    rawSources.value.find(
+      (src) =>
+        src.stream_url === projectStore.activeVideoUrl ||
+        (src.qualities || []).some((q) => q.stream_url === projectStore.activeVideoUrl)
+    ) || null
 );
 
 const videoSourceSite = computed(() => {
@@ -127,39 +152,45 @@ const sourceBadge = computed(() => {
 
 <template>
   <div
-    class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-hairline bg-canvas px-2.5 py-1.5 text-xs sm:gap-2 sm:px-3"
+    ref="headerEl"
+    class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-hairline/70 bg-gradient-to-b from-canvas/95 via-canvas/85 to-canvas/70 px-2.5 py-1.5 text-xs backdrop-blur-md sm:gap-2 sm:px-3"
   >
-    <!-- Left: episode switcher, source status & picker -->
+    <!-- Left: episode switcher, source status & audio stream -->
     <div class="flex min-w-0 items-center gap-1.5 sm:gap-2">
-      <EpisodeSwitcher v-if="showEpisodeSwitcher" />
+      <EpisodeSwitcher
+        v-if="showEpisodeSwitcher"
+        :open="activePopover === 'episode'"
+        @toggle="togglePopover('episode')"
+        @close="activePopover = null"
+      />
 
       <div
         :title="sourceBadge"
-        class="flex min-w-0 items-center gap-1.5 rounded border border-hairline bg-elevated px-2 py-0.5 text-[11px] text-ink"
+        class="flex min-w-0 items-center gap-1.5 rounded border border-hairline bg-elevated/90 px-2.5 py-1 text-xs text-ink"
       >
         <Film class="h-3.5 w-3.5 shrink-0 text-amber" />
-        <span class="max-w-[120px] truncate sm:max-w-[200px]">{{ sourceBadge }}</span>
+        <span class="max-w-[140px] truncate sm:max-w-[220px]">{{ sourceBadge }}</span>
       </div>
 
       <span
-        v-if="videoSourceSite"
+        v-if="!isSimpleChrome && videoSourceSite"
         :title="`Видео взято с источника: ${videoSourceSite}`"
-        class="hidden shrink-0 rounded border border-amber/35 bg-amber/10 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber sm:inline-block"
+        class="hidden shrink-0 rounded border border-amber/35 bg-amber/10 px-2 py-0.5 font-mono-tabular text-xs font-semibold text-amber sm:inline-block"
       >
         Источник: {{ videoSourceSite }}
       </span>
 
       <span
-        v-if="activeOnlineSource"
-        class="hidden rounded border px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold md:inline-block"
+        v-if="!isSimpleChrome && activeOnlineSource"
+        class="hidden rounded border px-2 py-0.5 font-mono-tabular text-xs font-semibold md:inline-block"
         :class="streamCleanBadge(activeOnlineSource).cls"
       >
         {{ streamCleanBadge(activeOnlineSource).label }}
       </span>
 
       <span
-        v-if="syncStatusNote"
-        class="hidden rounded bg-teal/15 px-1.5 py-0.5 font-mono-tabular text-[10px] text-teal sm:inline-block"
+        v-if="!isSimpleChrome && syncStatusNote"
+        class="hidden rounded bg-teal/15 px-2 py-0.5 font-mono-tabular text-xs text-teal sm:inline-block"
       >
         {{ syncStatusNote }}
       </span>
@@ -168,7 +199,7 @@ const sourceBadge = computed(() => {
         <select
           :value="selectedAudioStream"
           aria-label="Аудиодорожка оригинала"
-          class="max-w-[110px] truncate rounded border border-hairline bg-elevated px-1.5 py-0.5 text-[11px] text-ink-muted sm:max-w-none"
+          class="max-w-[120px] truncate rounded border border-hairline bg-elevated/90 px-2 py-1 text-xs text-ink-muted sm:max-w-none"
           @change="emit('select-audio-stream', Number(($event.target as HTMLSelectElement).value))"
         >
           <option v-for="st in audioStreams" :key="st.index" :value="st.index">
@@ -178,25 +209,30 @@ const sourceBadge = computed(() => {
       </div>
     </div>
 
-    <!-- Right: online/local video controls & monitor modes -->
-    <div class="flex items-center gap-1 sm:gap-1.5">
-      <button
+    <!-- Right: video/subtitle source pickers & monitor modes -->
+    <div class="flex items-center gap-1.5">
+      <VideoSourcePopover
         v-if="!compactRoomMode"
-        type="button"
-        class="flex items-center gap-1 rounded border border-border-strong bg-elevated px-2 py-1 text-[11px] text-ink transition-colors hover:border-amber/60 hover:bg-hover"
-        @click="onlineMenuOpen = !onlineMenuOpen"
-      >
-        <Globe class="h-3.5 w-3.5 text-amber" />
-        <span class="hidden sm:inline">Онлайн-потоки</span>
-        <span class="sm:hidden">Потоки</span>
-        <ChevronDown class="h-3 w-3 text-ink-muted" />
-      </button>
+        :open="activePopover === 'video'"
+        :upload-busy="props.uploadBusy"
+        :quality-options="props.qualityOptions"
+        :active-quality-id="props.activeQualityId"
+        :quality-trigger-label="props.qualityTriggerLabel"
+        @toggle="togglePopover('video')"
+        @close="activePopover = null"
+        @sources-loaded="onlineSources = $event"
+        @select-quality="emit('select-quality', $event)"
+        @open-video-url="emit('open-video-url')"
+        @trigger-upload-video="emit('trigger-upload-video')"
+        @trigger-syncplay-local="emit('trigger-syncplay-local')"
+      />
 
-      <!-- Direct secondary source buttons on xl+ -->
+      <!-- Direct secondary source buttons on xl+ (studio / room mode) -->
       <button
+        v-if="!isSimpleChrome"
         type="button"
         title="Подключить видео по URL (HLS/MP4)"
-        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted transition-colors hover:border-amber/50 hover:text-ink xl:flex"
+        class="hidden items-center gap-1 rounded border border-hairline bg-elevated/90 px-2 py-1 text-xs text-ink-muted transition-colors hover:border-amber/50 hover:text-ink xl:flex"
         @click="emit('open-video-url')"
       >
         <Link2 class="h-3.5 w-3.5" />
@@ -204,10 +240,11 @@ const sourceBadge = computed(() => {
       </button>
 
       <button
+        v-if="!isSimpleChrome"
         type="button"
         :disabled="uploadBusy"
         title="Загрузить локальный видеофайл в проект"
-        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted transition-colors hover:border-amber/50 hover:text-ink disabled:opacity-50 xl:flex"
+        class="hidden items-center gap-1 rounded border border-hairline bg-elevated/90 px-2 py-1 text-xs text-ink-muted transition-colors hover:border-amber/50 hover:text-ink disabled:opacity-50 xl:flex"
         @click="emit('trigger-upload-video')"
       >
         <Upload class="h-3.5 w-3.5" />
@@ -215,9 +252,10 @@ const sourceBadge = computed(() => {
       </button>
 
       <button
+        v-if="!isSimpleChrome"
         type="button"
         title="Syncplay: открыть локальный файл для нулевого джиттера"
-        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted transition-colors hover:border-teal/60 hover:text-teal xl:flex"
+        class="hidden items-center gap-1 rounded border border-hairline bg-elevated/90 px-2 py-1 text-xs text-ink-muted transition-colors hover:border-teal/60 hover:text-teal xl:flex"
         @click="emit('trigger-syncplay-local')"
       >
         <HardDrive class="h-3.5 w-3.5" />
@@ -225,14 +263,14 @@ const sourceBadge = computed(() => {
       </button>
 
       <button
-        v-if="!compactRoomMode"
+        v-if="!compactRoomMode && !isSimpleChrome"
         type="button"
         :title="mpvActive ? 'Остановить внешний mpv' : 'Открыть во внешнем mpv'"
-        class="hidden items-center gap-1 rounded border px-2 py-1 text-[11px] transition-colors xl:flex"
+        class="hidden items-center gap-1 rounded border px-2 py-1 text-xs transition-colors xl:flex"
         :class="
           mpvActive
             ? 'border-ready/60 bg-ready/15 text-ready'
-            : 'border-hairline bg-elevated text-ink-muted hover:border-border-strong hover:text-ink'
+            : 'border-hairline bg-elevated/90 text-ink-muted hover:border-border-strong hover:text-ink'
         "
         @click="emit('toggle-mpv')"
       >
@@ -244,31 +282,40 @@ const sourceBadge = computed(() => {
         type="button"
         :title="transport.showSubtitles ? 'Скрыть субтитры (S)' : 'Показать субтитры (S)'"
         :aria-label="transport.showSubtitles ? 'Скрыть субтитры' : 'Показать субтитры'"
-        class="rounded border p-1 transition-colors sm:px-1.5"
+        class="rounded border p-1.5 transition-colors"
         :class="
           transport.showSubtitles
             ? 'border-amber/50 bg-amber/15 text-amber'
-            : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+            : 'border-hairline bg-elevated/90 text-ink-muted hover:text-ink'
         "
         @click="transport.showSubtitles = !transport.showSubtitles"
       >
-        <Captions v-if="transport.showSubtitles" class="h-3.5 w-3.5" />
-        <CaptionsOff v-else class="h-3.5 w-3.5" />
+        <Captions v-if="transport.showSubtitles" class="h-4 w-4" />
+        <CaptionsOff v-else class="h-4 w-4" />
       </button>
+
+      <SubtitleSourcePopover
+        v-if="!compactRoomMode"
+        :open="activePopover === 'subtitles'"
+        @toggle="togglePopover('subtitles')"
+        @close="activePopover = null"
+        @open-subtitle-styler="emit('open-subtitle-styler')"
+      />
 
       <button
         v-if="!compactRoomMode"
         type="button"
         title="Настроить шрифт, цвет и фон субтитров"
         aria-label="Настроить субтитры"
-        class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted transition-colors hover:border-amber/50 hover:text-ink"
+        class="flex items-center gap-1.5 rounded border border-hairline bg-elevated/90 px-2.5 py-1 text-xs text-ink-muted transition-colors hover:border-amber/50 hover:text-ink"
         @click="emit('open-subtitle-styler')"
       >
         <SlidersHorizontal class="h-3.5 w-3.5 text-amber" />
-        <span class="hidden xl:inline">Настроить титры</span>
+        <span class="hidden lg:inline">Настроить титры</span>
       </button>
 
       <button
+        v-if="!isSimpleChrome"
         type="button"
         title="Ритмо-лента (Rythmo-Band)"
         aria-label="Ритмо-лента"
@@ -276,38 +323,36 @@ const sourceBadge = computed(() => {
         :class="
           transport.showRythmo
             ? 'border-teal/60 bg-teal/15 text-teal'
-            : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+            : 'border-hairline bg-elevated/90 text-ink-muted hover:text-ink'
         "
         @click="transport.showRythmo = !transport.showRythmo"
       >
         <Radio class="h-3.5 w-3.5" />
       </button>
 
-      <!-- Compact secondary actions menu on < xl -->
-      <div class="relative xl:hidden">
+      <!-- Compact secondary actions menu on < xl (studio / room mode) -->
+      <div v-if="!isSimpleChrome" class="relative xl:hidden">
         <button
-          ref="moreBtnRef"
           type="button"
           title="Дополнительные источники и инструменты"
           aria-label="Дополнительные инструменты плеера"
-          class="flex items-center gap-1 rounded border border-hairline bg-elevated p-1 text-[11px] text-ink-muted transition-colors hover:border-border-strong hover:text-ink sm:px-2"
-          @click="moreMenuOpen = !moreMenuOpen"
+          class="flex items-center gap-1 rounded border border-hairline bg-elevated/90 px-2 py-1 text-xs text-ink-muted transition-colors hover:border-border-strong hover:text-ink"
+          @click="togglePopover('more')"
         >
           <MoreHorizontal class="h-3.5 w-3.5" />
           <span class="hidden sm:inline">Ещё</span>
         </button>
 
         <div
-          v-if="moreMenuOpen"
-          ref="morePanelRef"
-          class="absolute top-full right-0 z-40 mt-1.5 w-52 rounded-xl border border-border-strong bg-surface p-1.5 text-xs shadow-2xl"
+          v-if="activePopover === 'more'"
+          class="absolute top-full right-0 z-50 mt-1.5 w-52 rounded-xl border border-border-strong bg-surface/98 p-1.5 text-xs shadow-2xl backdrop-blur-md"
         >
           <button
             type="button"
             class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
             @click="
               emit('open-video-url');
-              moreMenuOpen = false;
+              activePopover = null;
             "
           >
             <Link2 class="h-3.5 w-3.5 text-amber" />
@@ -319,7 +364,7 @@ const sourceBadge = computed(() => {
             class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover disabled:opacity-50"
             @click="
               emit('trigger-upload-video');
-              moreMenuOpen = false;
+              activePopover = null;
             "
           >
             <Upload class="h-3.5 w-3.5 text-amber" />
@@ -330,7 +375,7 @@ const sourceBadge = computed(() => {
             class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ink hover:bg-hover"
             @click="
               emit('trigger-syncplay-local');
-              moreMenuOpen = false;
+              activePopover = null;
             "
           >
             <HardDrive class="h-3.5 w-3.5 text-teal" />
@@ -343,7 +388,7 @@ const sourceBadge = computed(() => {
             :class="mpvActive ? 'text-ready' : 'text-ink'"
             @click="
               emit('toggle-mpv');
-              moreMenuOpen = false;
+              activePopover = null;
             "
           >
             <span class="flex items-center gap-2">
@@ -357,77 +402,62 @@ const sourceBadge = computed(() => {
             :class="transport.showRythmo ? 'text-teal' : 'text-ink'"
             @click="
               transport.showRythmo = !transport.showRythmo;
-              moreMenuOpen = false;
+              activePopover = null;
             "
           >
             <span class="flex items-center gap-2">
               <Radio class="h-3.5 w-3.5" />
               <span>Ритмо-лента</span>
             </span>
-            <span class="text-[10px]">{{ transport.showRythmo ? 'ВКЛ' : 'ВЫКЛ' }}</span>
+            <span class="text-xs">{{ transport.showRythmo ? 'ВКЛ' : 'ВЫКЛ' }}</span>
           </button>
         </div>
       </div>
 
-      <!-- Mobile cinema button (< md) -->
+      <!-- Clear labeled mode switcher: Simplified vs Montage -->
+      <div
+        v-if="!compactRoomMode"
+        class="flex items-center overflow-hidden rounded border border-hairline bg-elevated/90 text-xs"
+      >
+        <button
+          type="button"
+          title="Упрощённый плеер без лишних панелей"
+          aria-label="Упрощённый режим"
+          class="px-2.5 py-1 font-semibold transition-colors"
+          :class="layoutPreset === 'simple' ? 'bg-amber text-canvas' : 'text-ink-muted hover:text-ink'"
+          @click="emit('update:layoutPreset', 'simple')"
+        >
+          Простой
+        </button>
+        <button
+          type="button"
+          title="Полный студийный режим (сценарий, инспектор, таймлайн, Syncplay, mpv)"
+          aria-label="Режим монтажа"
+          class="flex items-center gap-1 border-l border-hairline px-2.5 py-1 font-semibold transition-colors"
+          :class="layoutPreset === 'montage' ? 'bg-amber text-canvas' : 'text-ink-muted hover:text-ink'"
+          @click="emit('update:layoutPreset', 'montage')"
+        >
+          <Columns2 class="h-3.5 w-3.5" />
+          <span>Монтаж</span>
+        </button>
+      </div>
+
+      <!-- Cinema / Fullscreen button -->
       <button
         v-if="!compactRoomMode"
         type="button"
         :title="layoutPreset === 'watch' ? 'Выйти из кинорежима' : 'Кинорежим (во весь экран)'"
         aria-label="Режим Кино"
-        class="rounded border p-1 transition-colors md:hidden"
+        class="rounded border p-1.5 transition-colors"
         :class="
           layoutPreset === 'watch'
             ? 'border-amber bg-amber text-canvas'
-            : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+            : 'border-hairline bg-elevated/90 text-ink-muted hover:text-ink'
         "
         @click="emit('toggle-cinema')"
       >
         <Maximize2 class="h-3.5 w-3.5" />
       </button>
-
-      <!-- Layout mode selector (only in full Studio editor, md+) -->
-      <div
-        v-if="!compactRoomMode"
-        class="hidden items-center overflow-hidden rounded border border-hairline bg-elevated md:flex"
-      >
-        <button
-          type="button"
-          title="Монтаж (скрипт + монитор + инспектор + таймлайн)"
-          aria-label="Режим Монтаж"
-          class="px-1.5 py-1 text-[10px] transition-colors"
-          :class="layoutPreset === 'montage' ? 'bg-amber text-canvas font-bold' : 'text-ink-muted hover:text-ink'"
-          @click="emit('update:layoutPreset', 'montage')"
-        >
-          <Columns2 class="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          title="Большой монитор + компактный таймлайн"
-          aria-label="Режим Баланс"
-          class="px-1.5 py-1 text-[10px] transition-colors"
-          :class="layoutPreset === 'balanced' ? 'bg-amber text-canvas font-bold' : 'text-ink-muted hover:text-ink'"
-          @click="emit('update:layoutPreset', 'balanced')"
-        >
-          <MonitorPlay class="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          :title="layoutPreset === 'watch' ? 'Выйти из кинорежима' : 'Кинорежим (во весь экран)'"
-          aria-label="Режим Кино"
-          class="px-1.5 py-1 text-[10px] transition-colors"
-          :class="layoutPreset === 'watch' ? 'bg-amber text-canvas font-bold' : 'text-ink-muted hover:text-ink'"
-          @click="emit('toggle-cinema')"
-        >
-          <Maximize2 class="h-3.5 w-3.5" />
-        </button>
-      </div>
     </div>
-
-    <OnlineSourcesModal
-      :open="onlineMenuOpen"
-      @close="onlineMenuOpen = false"
-      @sources-loaded="onlineSources = $event"
-    />
   </div>
 </template>

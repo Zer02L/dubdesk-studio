@@ -23,7 +23,7 @@ const projectStore = useProjectStore();
 const transport = useTransportStore();
 const { isMobile } = useViewport();
 
-const layoutPreset = ref<EditorLayoutPreset>('montage');
+const layoutPreset = ref<EditorLayoutPreset>('simple');
 const inspectorTab = ref<InspectorTab>('style');
 const compactDrawer = ref<'script' | 'inspector' | null>(null);
 const subtitleDrawerOpen = ref(false);
@@ -41,14 +41,13 @@ const inspectorTabs: Array<{ id: InspectorTab; label: string }> = [
 ];
 
 const showTimeline = computed(() => {
-  if (layoutPreset.value === 'watch') return false;
+  if (layoutPreset.value !== 'montage') return false;
   if (isMobile.value) return mobileTimelineOpen.value;
   return true;
 });
 
 const effectiveTimelineHeight = computed(() => {
   if (isMobile.value) return 196;
-  if (layoutPreset.value === 'balanced') return Math.min(timelineHeightPx.value, 184);
   return timelineHeightPx.value;
 });
 

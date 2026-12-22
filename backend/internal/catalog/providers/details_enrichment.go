@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 )
@@ -24,6 +25,12 @@ type DetailsEnrichmentService struct {
 	AniLibriaHostURL string
 	CinemetaBaseURL  string
 	ShikimoriBaseURL string
+	MetaCache        *MetadataCache
+}
+
+// SetMetadataCache attaches a shared metadata cache for Ani.zip, AniList, and Shikimori lookups.
+func (d *DetailsEnrichmentService) SetMetadataCache(mc *MetadataCache) {
+	d.MetaCache = mc
 }
 
 func NewDetailsEnrichmentService(client *http.Client, anilibriaBase, anilibriaHost, cinemetaBase string) *DetailsEnrichmentService {
@@ -69,7 +76,7 @@ func (d *DetailsEnrichmentService) EnrichDetails(ctx context.Context, providerNa
 		return &out, nil
 	default:
 		if out.Item.MALID == 0 && (out.Item.Type == "anime" || out.Item.Type == "") {
-			out.Item.MALID = SearchShikimoriAnimeMALID(ctx, d.Client, d.shikiBase(), out.Item.TitleEn, out.Item.TitleRu)
+			out.Item.MALID = d.MetaCache.SearchShikimoriAnimeMALID(ctx, d.Client, d.shikiBase(), out.Item.TitleEn, out.Item.TitleRu)
 			if out.Item.MALID == 0 {
 				query := out.Item.TitleEn
 				if query == "" {
@@ -124,29 +131,33 @@ func (d *DetailsEnrichmentService) enrichMALAnime(ctx context.Context, det *cata
 	wg.Add(4)
 	go func() {
 		defer wg.Done()
-		aniZip = ResolveAniZipMapping(ctx, d.Client, malID, det.Item.AniDBID)
+		aniZip = d.MetaCache.ResolveAniZipMapping(ctx, d.Client, malID, det.Item.AniDBID)
 	}()
 	go func() {
 		defer wg.Done()
-		_, alChars = FetchAniListAnimeCharacters(ctx, d.Client, malID)
+		_, alChars = d.MetaCache.FetchAniListAnimeCharacters(ctx, d.Client, malID)
 	}()
 	go func() {
 		defer wg.Done()
 		if det.Item.AniLibriaID == 0 {
-			matchedAL = FindMatchingAniLibriaRelease(ctx, d.Client, d.AniLibriaBaseURL, det.Item.TitleEn, det.Item.TitleRu, det.Item.Year, 1, det.Item.Type == "movie")
+			alCtx, alCancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+			defer alCancel()
+			matchedAL = FindMatchingAniLibriaRelease(alCtx, d.Client, d.AniLibriaBaseURL, det.Item.TitleEn, det.Item.TitleRu, det.Item.Year, 1, det.Item.Type == "movie")
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		if det.Item.IMDbID == "" && det.Item.TitleEn != "" {
-			resolvedIMDb = ResolveIMDbIDByTitle(ctx, d.Client, d.CinemetaBaseURL, det.Item.TitleEn, det.Item.Type)
+			cmCtx, cmCancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+			defer cmCancel()
+			resolvedIMDb = ResolveIMDbIDByTitle(cmCtx, d.Client, d.CinemetaBaseURL, det.Item.TitleEn, det.Item.Type)
 		}
 	}()
 	if needShikiRoles {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			shikiChars = FetchShikimoriAnimeRoles(ctx, d.Client, d.shikiBase(), malID)
+			shikiChars = d.MetaCache.FetchShikimoriAnimeRoles(ctx, d.Client, d.shikiBase(), malID)
 		}()
 	}
 	if needShikiScore {
@@ -558,7 +569,7 @@ func (d *DetailsEnrichmentService) enrichAniLibria(ctx context.Context, det *cat
 	if query == "" {
 		return
 	}
-	if malID := SearchShikimoriAnimeMALID(ctx, d.Client, d.shikiBase(), det.Item.TitleEn, det.Item.TitleRu); malID > 0 {
+	if malID := d.MetaCache.SearchShikimoriAnimeMALID(ctx, d.Client, d.shikiBase(), det.Item.TitleEn, det.Item.TitleRu); malID > 0 {
 		det.Item.MALID = malID
 		d.enrichMALAnime(ctx, det, "anilibria")
 		return

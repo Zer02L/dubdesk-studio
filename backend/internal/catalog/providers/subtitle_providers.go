@@ -37,13 +37,59 @@ func detectSeasonFromSubtitleTitle(title string, fallback int) int {
 	return max(1, fallback)
 }
 
+type cachedSubSearch struct {
+	tracks   []catalog.SubtitleTrack
+	statuses []catalog.ProviderStatus
+}
+
 // SubtitleDiscoveryService aggregates Anime365, AniSub.tv VTT, OpenSubtitles REST/v3, and SubtitleCat.
 type SubtitleDiscoveryService struct {
 	Client *http.Client
+
+	searchCache   *metaTTLCache[cachedSubSearch]
+	downloadCache *metaTTLCache[[]byte]
+	anime365Cache *anime365SeriesCache
 }
 
 func NewSubtitleDiscoveryService(client *http.Client) *SubtitleDiscoveryService {
-	return &SubtitleDiscoveryService{Client: client}
+	return &SubtitleDiscoveryService{
+		Client:        client,
+		searchCache:   newMetaTTLCache[cachedSubSearch](64),
+		downloadCache: newMetaTTLCache[[]byte](64),
+		anime365Cache: newAnime365SeriesCache(),
+	}
+}
+
+func (s *SubtitleDiscoveryService) downloadCached(ctx context.Context, rawURL string) ([]byte, error) {
+	if s.downloadCache == nil {
+		dctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		return DownloadOnlineSubtitle(dctx, s.Client, rawURL)
+	}
+	var dlErr error
+	data := s.downloadCache.getOrFetch(
+		ctx,
+		rawURL,
+		10*time.Minute,
+		func(b []byte) bool { return len(b) > 0 },
+		func(fctx context.Context) []byte {
+			dctx, cancel := context.WithTimeout(fctx, 4*time.Second)
+			defer cancel()
+			raw, err := DownloadOnlineSubtitle(dctx, s.Client, rawURL)
+			if err != nil {
+				dlErr = err
+				return nil
+			}
+			return raw
+		},
+	)
+	if len(data) == 0 {
+		if dlErr != nil {
+			return nil, dlErr
+		}
+		return nil, errors.New("subtitle download failed")
+	}
+	return data, nil
 }
 
 func (s *SubtitleDiscoveryService) SearchExtraSubtitles(ctx context.Context, q catalog.SubtitleQuery) ([]catalog.SubtitleTrack, []catalog.ProviderStatus) {
@@ -65,6 +111,35 @@ func (s *SubtitleDiscoveryService) SearchExtraSubtitles(ctx context.Context, q c
 	if !hasValidIMDb && cleanTitle == "" && titleRu == "" && q.MALID <= 0 {
 		return nil, nil
 	}
+
+	if s.searchCache != nil {
+		key := fmt.Sprintf("%s|%s|%s|%s|%d|%d|%d|%v",
+			strings.ToLower(cleanTitle),
+			strings.ToLower(titleRu),
+			q.IMDbID, q.Type, q.MALID, season, episode, isMovie,
+		)
+		res := s.searchCache.getOrFetch(
+			ctx,
+			key,
+			10*time.Minute,
+			func(v cachedSubSearch) bool { return len(v.tracks) > 0 },
+			func(fctx context.Context) cachedSubSearch {
+				tr, st := s.searchExtraSubtitlesUncached(fctx, q, cleanTitle, titleRu, season, episode, isMovie, hasValidIMDb)
+				return cachedSubSearch{tracks: tr, statuses: st}
+			},
+		)
+		return res.tracks, res.statuses
+	}
+	return s.searchExtraSubtitlesUncached(ctx, q, cleanTitle, titleRu, season, episode, isMovie, hasValidIMDb)
+}
+
+func (s *SubtitleDiscoveryService) searchExtraSubtitlesUncached(
+	ctx context.Context,
+	q catalog.SubtitleQuery,
+	cleanTitle, titleRu string,
+	season, episode int,
+	isMovie, hasValidIMDb bool,
+) ([]catalog.SubtitleTrack, []catalog.ProviderStatus) {
 
 	var mu sync.Mutex
 	var collected []rankedSubTrack
@@ -95,7 +170,7 @@ func (s *SubtitleDiscoveryService) SearchExtraSubtitles(ctx context.Context, q c
 			if epArg <= 0 {
 				epArg = 1
 			}
-			tracks, err := FetchAnime365Subtitles(ctx, s.Client, "", q.MALID, epArg)
+			tracks, err := fetchAnime365SubtitlesWithCache(ctx, s.Client, s.anime365Cache, "", q.MALID, epArg)
 			mu.Lock()
 			for _, t := range tracks {
 				pushTrack(t)
@@ -128,27 +203,6 @@ func (s *SubtitleDiscoveryService) SearchExtraSubtitles(ctx context.Context, q c
 				LatencyMs: time.Since(started).Milliseconds(),
 				Count:     len(tracks),
 				Error:     errString(err),
-			})
-			mu.Unlock()
-		}()
-	}
-
-	// 1c. Internet Archive standalone subtitle files (keyless source)
-	if cleanTitle != "" || titleRu != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			started := time.Now()
-			tracks := FetchInternetArchiveSubtitles(ctx, s.Client, cleanTitle, titleRu, season, episode, isMovie)
-			mu.Lock()
-			for _, t := range tracks {
-				pushTrack(t)
-			}
-			statuses = append(statuses, catalog.ProviderStatus{
-				Provider:  "archive_org_subtitles",
-				OK:        true,
-				LatencyMs: time.Since(started).Milliseconds(),
-				Count:     len(tracks),
 			})
 			mu.Unlock()
 		}()
@@ -465,51 +519,72 @@ func (s *SubtitleDiscoveryService) FetchBestSubtitles(ctx context.Context, q cat
 		var bestRaw []byte
 		bestScore := -1.0
 		seenContent := make(map[string]struct{}, len(list))
-		// Candidates arrive best-first; allow up to 20 HTTP attempts so upstream 404s
-		// or unattributed tracks do not starve working tracks, while stopping after 5 valid payloads.
+		// Candidates arrive best-first; download in concurrent waves of 4, then score in
+		// original priority order so ranking determinism and early-exit stay exact.
 		maxAttempts := min(len(list), 20)
 		validDownloaded := 0
-		for _, tr := range list[:maxAttempts] {
-			raw, err := DownloadOnlineSubtitle(ctx, s.Client, tr.URL)
-			if err != nil {
-				continue
+		const waveSize = 4
+		for start := 0; start < maxAttempts; start += waveSize {
+			end := min(start+waveSize, maxAttempts)
+			wave := list[start:end]
+			raws := make([][]byte, len(wave))
+			var wwg sync.WaitGroup
+			for i, tr := range wave {
+				wwg.Add(1)
+				go func(idx int, urlStr string) {
+					defer wwg.Done()
+					raw, err := s.downloadCached(ctx, urlStr)
+					if err == nil {
+						raws[idx] = raw
+					}
+				}(i, tr.URL)
 			}
-			validDownloaded++
-			// Same cues re-uploaded to several aggregators should not win twice.
-			hash := SubtitleContentHash(raw)
-			if _, dup := seenContent[hash]; dup {
-				continue
+			wwg.Wait()
+
+			stop := false
+			for i, tr := range wave {
+				raw := raws[i]
+				if len(raw) == 0 {
+					continue
+				}
+				validDownloaded++
+				// Same cues re-uploaded to several aggregators should not win twice.
+				hash := SubtitleContentHash(raw)
+				if _, dup := seenContent[hash]; dup {
+					continue
+				}
+				seenContent[hash] = struct{}{}
+				contentScore := scoreDownloadedSubtitleQualityWithCast(string(raw), expectedLang, q.CastNames)
+				if contentScore < 0 {
+					continue
+				}
+				if !SubtitleDurationMatches(string(raw), q.VideoDurationMs) {
+					continue
+				}
+				combined := 0.55*contentScore + 0.45*SubtitleCandidateScore(tr)
+				lowerMeta := strings.ToLower(tr.Filename + " " + tr.Source)
+				isExplicitCR := strings.Contains(lowerMeta, "crunchyroll")
+				isCRGroup := isExplicitCR || reSubCRGroup.MatchString(tr.Filename) || reSubCRGroup.MatchString(tr.Source)
+				if isExplicitCR {
+					combined += 25
+				} else if isCRGroup {
+					combined += 15
+				}
+				if videoIsCR && isCRGroup {
+					combined += 8
+				}
+				trCopy := tr
+				if combined > bestScore {
+					bestScore = combined
+					bestTrack = &trCopy
+					bestRaw = raw
+				}
+				if (isCRGroup && combined >= 95) || validDownloaded >= 5 {
+					stop = true
+					break
+				}
 			}
-			seenContent[hash] = struct{}{}
-			contentScore := scoreDownloadedSubtitleQualityWithCast(string(raw), expectedLang, q.CastNames)
-			if contentScore < 0 {
-				continue
-			}
-			if !SubtitleDurationMatches(string(raw), q.VideoDurationMs) {
-				continue
-			}
-			// Combine the downloaded text quality with source reputation: a short
-			// dump from a subtitle farm must not outrank a clean ASS from a fansub.
-			// Crunchyroll tracks always take priority when present.
-			combined := 0.55*contentScore + 0.45*SubtitleCandidateScore(tr)
-			lowerMeta := strings.ToLower(tr.Filename + " " + tr.Source)
-			isExplicitCR := strings.Contains(lowerMeta, "crunchyroll")
-			isCRGroup := isExplicitCR || reSubCRGroup.MatchString(tr.Filename) || reSubCRGroup.MatchString(tr.Source)
-			if isExplicitCR {
-				combined += 25
-			} else if isCRGroup {
-				combined += 15
-			}
-			if videoIsCR && isCRGroup {
-				combined += 8
-			}
-			trCopy := tr
-			if combined > bestScore {
-				bestScore = combined
-				bestTrack = &trCopy
-				bestRaw = raw
-			}
-			if (isCRGroup && combined >= 95) || validDownloaded >= 5 {
+			if stop {
 				break
 			}
 		}

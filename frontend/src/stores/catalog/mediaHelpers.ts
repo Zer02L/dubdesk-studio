@@ -1,9 +1,49 @@
 import type { CatalogItem, OnlineVideoSource, ProjectSnapshotDTO } from '../../api/client';
-import { formatVideoSourceSite } from '../../utils/studioConstants';
+import { formatVideoSourceSite, isPriorityVideoSource } from '../../utils/studioConstants';
 
 export function isCleanOriginalVideo(src?: OnlineVideoSource | null): boolean {
   if (!src || !src.is_original_audio) return false;
   return !src.has_subtitles && (!src.subtitle_mode || src.subtitle_mode === 'none');
+}
+
+export function isYummyOriginalVideo(src?: OnlineVideoSource | null): boolean {
+  return Boolean(
+    src && src.is_original_audio && !src.has_russian_dub && isPriorityVideoSource(src.provider, src.source_site)
+  );
+}
+
+export function defaultVideoPriority(src?: OnlineVideoSource | null): number {
+  if (!src || src.has_russian_dub || !src.is_original_audio) return 4;
+  if (isYummyOriginalVideo(src)) {
+    return isCleanOriginalVideo(src) ? 0 : 1;
+  }
+  return isCleanOriginalVideo(src) ? 2 : 3;
+}
+
+export function pickDefaultVideoIndex(sources: OnlineVideoSource[]): number {
+  if (sources.length === 0) return -1;
+  const pickFrom = (candidates: number[]): number => {
+    let bestIdx = -1;
+    let bestPrio = Number.POSITIVE_INFINITY;
+    for (const i of candidates) {
+      const prio = defaultVideoPriority(sources[i]);
+      if (prio < bestPrio) {
+        bestPrio = prio;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  };
+  const availableIndices: number[] = [];
+  for (let i = 0; i < sources.length; i++) {
+    if (sources[i].availability !== 'unavailable') {
+      availableIndices.push(i);
+    }
+  }
+  if (availableIndices.length > 0) {
+    return pickFrom(availableIndices);
+  }
+  return pickFrom(sources.map((_, i) => i));
 }
 
 export function classifyVideoStatus(src?: OnlineVideoSource | null): 'clean' | 'subbed' | 'dub' | 'none' {

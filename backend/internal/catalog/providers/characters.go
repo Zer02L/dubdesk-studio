@@ -29,9 +29,23 @@ type CharacterSearchService struct {
 	WikiEnBaseURL    string
 	DanbooruBaseURL  string
 	SafebooruBaseURL string
+	MetaCache        *MetadataCache
 
-	castMu    sync.Mutex
-	castCache map[string]cachedAnimeCast
+	castMu       sync.Mutex
+	castCache    map[string]cachedAnimeCast
+	castInFlight map[string]*animeCastCall
+}
+
+type animeCastCall struct {
+	done       chan struct{}
+	chars      []catalog.CharacterSearchResult
+	episodeMap map[string]map[int]bool
+	warning    string
+}
+
+// SetMetadataCache attaches a shared metadata cache for Ani.zip, AniList, and Shikimori lookups.
+func (cs *CharacterSearchService) SetMetadataCache(mc *MetadataCache) {
+	cs.MetaCache = mc
 }
 
 func NewCharacterSearchService(client *http.Client) *CharacterSearchService {
@@ -104,9 +118,9 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 	mappedTitle := strings.TrimSpace(q.Title)
 
 	if resolvedAniDB > 0 && resolvedMAL == 0 {
-		applyAniZipMapping(ResolveAniZipMapping(ctx, cs.Client, 0, resolvedAniDB), &resolvedMAL, &resolvedAniDB, &mappedTitle)
+		applyAniZipMapping(cs.MetaCache.ResolveAniZipMapping(ctx, cs.Client, 0, resolvedAniDB), &resolvedMAL, &resolvedAniDB, &mappedTitle)
 	} else if resolvedMAL > 0 && resolvedAniDB == 0 {
-		applyAniZipMapping(ResolveAniZipMapping(ctx, cs.Client, resolvedMAL, 0), &resolvedMAL, &resolvedAniDB, &mappedTitle)
+		applyAniZipMapping(cs.MetaCache.ResolveAniZipMapping(ctx, cs.Client, resolvedMAL, 0), &resolvedMAL, &resolvedAniDB, &mappedTitle)
 	}
 
 	if cleanQuery == "" && (resolvedAniDB > 0 || resolvedMAL > 0) {
@@ -137,9 +151,9 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 			}, nil
 		}
 
-		if malID := SearchShikimoriAnimeMALID(ctx, cs.Client, cs.shikiBase(), mappedTitle, mappedTitle); malID > 0 {
+		if malID := cs.MetaCache.SearchShikimoriAnimeMALID(ctx, cs.Client, cs.shikiBase(), mappedTitle, mappedTitle); malID > 0 {
 			resolvedMAL = malID
-			if mp := ResolveAniZipMapping(ctx, cs.Client, resolvedMAL, 0); mp != nil && mp.AniDBID > 0 {
+			if mp := cs.MetaCache.ResolveAniZipMapping(ctx, cs.Client, resolvedMAL, 0); mp != nil && mp.AniDBID > 0 {
 				resolvedAniDB = mp.AniDBID
 			}
 			cast, episodeMap, warning := cs.fetchAnimeCast(ctx, resolvedAniDB, resolvedMAL, mappedTitle)
@@ -150,7 +164,7 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 		if alMAL, alTitle, alChars := FetchAniListAnimeCharactersBySearch(ctx, cs.Client, mappedTitle); alMAL > 0 || len(alChars) > 0 {
 			if alMAL > 0 {
 				resolvedMAL = alMAL
-				if mp := ResolveAniZipMapping(ctx, cs.Client, resolvedMAL, 0); mp != nil && mp.AniDBID > 0 {
+				if mp := cs.MetaCache.ResolveAniZipMapping(ctx, cs.Client, resolvedMAL, 0); mp != nil && mp.AniDBID > 0 {
 					resolvedAniDB = mp.AniDBID
 				}
 				cast, episodeMap, warning := cs.fetchAnimeCast(ctx, resolvedAniDB, resolvedMAL, mappedTitle)
@@ -219,15 +233,15 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 	var resolvedALTitle string
 	hasTitleContext := resolvedMAL > 0 || resolvedAniDB > 0 || reValidIMDbID.MatchString(q.IMDbID) || mappedTitle != ""
 	if hasTitleContext && resolvedMAL == 0 && resolvedAniDB == 0 && !reValidIMDbID.MatchString(q.IMDbID) && mappedTitle != "" && q.Type != "series" && q.Type != "movie" {
-		if malID := SearchShikimoriAnimeMALID(ctx, cs.Client, cs.shikiBase(), mappedTitle, mappedTitle); malID > 0 {
+		if malID := cs.MetaCache.SearchShikimoriAnimeMALID(ctx, cs.Client, cs.shikiBase(), mappedTitle, mappedTitle); malID > 0 {
 			resolvedMAL = malID
-			if mp := ResolveAniZipMapping(ctx, cs.Client, resolvedMAL, 0); mp != nil && mp.AniDBID > 0 {
+			if mp := cs.MetaCache.ResolveAniZipMapping(ctx, cs.Client, resolvedMAL, 0); mp != nil && mp.AniDBID > 0 {
 				resolvedAniDB = mp.AniDBID
 			}
 		} else if alMAL, alTitle, _ := FetchAniListAnimeCharactersBySearch(ctx, cs.Client, mappedTitle); alMAL > 0 {
 			resolvedMAL = alMAL
 			resolvedALTitle = alTitle
-			if mp := ResolveAniZipMapping(ctx, cs.Client, resolvedMAL, 0); mp != nil && mp.AniDBID > 0 {
+			if mp := cs.MetaCache.ResolveAniZipMapping(ctx, cs.Client, resolvedMAL, 0); mp != nil && mp.AniDBID > 0 {
 				resolvedAniDB = mp.AniDBID
 			}
 		}
@@ -411,7 +425,7 @@ func (cs *CharacterSearchService) SearchCharacters(ctx context.Context, q catalo
 			}
 		}
 
-		if len(combined) > 0 {
+		if len(combined) > 0 && !q.SkipFanArt {
 			extraCtx, extraCancel := context.WithTimeout(ctx, 1800*time.Millisecond)
 			defer extraCancel()
 			var extraWG sync.WaitGroup

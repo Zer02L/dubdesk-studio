@@ -42,6 +42,7 @@ type JutsuKodikEpisodeResult struct {
 	ID           string
 	URL          string
 	Quality      string
+	Qualities    []catalog.VideoQualityVariant
 	Label        string
 	Original     bool
 	SubtitleMode string
@@ -245,6 +246,9 @@ func SearchJutsuTVEpisodes(ctx context.Context, client *http.Client, titleEn, ti
 				best = card
 			}
 		}
+		if bestScore >= 0.85 {
+			break
+		}
 	}
 	if bestScore < 0.32 || best.Path == "" {
 		return nil
@@ -345,6 +349,7 @@ func SearchJutsuTVEpisodes(ctx context.Context, client *http.Client, titleEn, ti
 			ID:           fmt.Sprintf("jutsu-tv-%s-e%d-%d", best.ID, wantEpisode, idx),
 			URL:          hls.URL,
 			Quality:      hls.Quality,
+			Qualities:    hls.Qualities,
 			Label:        tr.Label,
 			Original:     original,
 			SubtitleMode: subtitleMode,

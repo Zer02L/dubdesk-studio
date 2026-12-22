@@ -173,7 +173,7 @@ func runMain(cfg mainConfig) error {
 		}()
 	}
 
-	httpClient := &http.Client{Timeout: 10 * time.Second}
+	httpClient := newCatalogHTTPClient()
 	catSvc := catalog.NewService(
 		catalog.NewCache(db),
 		catalog.NewHostLimiter(),
@@ -186,12 +186,15 @@ func runMain(cfg mainConfig) error {
 	)
 	torrServeURL := providers.ResolveTorrServeURL(os.Getenv("DUBDESK_TORRSERVE_URL"))
 	consumetURL := providers.ResolveConsumetURL(os.Getenv("DUBDESK_CONSUMET_URL"))
+	metaCache := providers.NewMetadataCache()
 	videoDisc := providers.NewVideoDiscoveryService(httpClient, "", mediaEnv.FFprobePath)
 	videoDisc.TorrServeURL = torrServeURL
 	videoDisc.ConsumetURL = consumetURL
 	audioDisc := providers.NewAudioDiscoveryService(httpClient, videoDisc)
 	charSearch := providers.NewCharacterSearchService(httpClient)
+	charSearch.SetMetadataCache(metaCache)
 	detEnrich := providers.NewDetailsEnrichmentService(httpClient, "", "", "")
+	detEnrich.SetMetadataCache(metaCache)
 	subDisc := providers.NewSubtitleDiscoveryService(httpClient)
 	catSvc.SetVideoDiscoverer(videoDisc)
 	catSvc.SetAudioDiscoverer(audioDisc)
@@ -303,6 +306,25 @@ func runMain(cfg mainConfig) error {
 		}
 	}
 	return nil
+}
+
+func newCatalogHTTPClient() *http.Client {
+	var tr *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		tr = base.Clone()
+	} else {
+		tr = &http.Transport{}
+	}
+	tr.MaxIdleConns = 128
+	tr.MaxIdleConnsPerHost = 16
+	tr.MaxConnsPerHost = 24
+	tr.IdleConnTimeout = 90 * time.Second
+	tr.TLSHandshakeTimeout = 5 * time.Second
+	tr.ForceAttemptHTTP2 = true
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: tr,
+	}
 }
 
 func listenWithFallback(ctx context.Context, addr string, allowFallback bool) (net.Listener, string, error) {

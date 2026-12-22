@@ -282,7 +282,8 @@ func TestEndToEndAPIWorkflow(t *testing.T) {
 
 	// 9. Media proxy SSRF guard
 	for _, badMedia := range []string{
-		"http://archive.org/x.mp4",
+		"http://firsts3.ru/x.mp4",
+		"https://archive.org/x.mp4",
 		"https://127.0.0.1/x.mp4",
 		"https://evil.example.com/x.mp4",
 	} {

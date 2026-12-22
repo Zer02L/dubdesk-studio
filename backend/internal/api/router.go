@@ -51,7 +51,13 @@ type Server struct {
 	router chi.Router
 	huma   huma.API
 
-	mediaStreamClient *http.Client
+	mediaStreamClient      *http.Client
+	imageProxyClient       *http.Client
+	subtitleDownloadClient *http.Client
+	discordWebhookClient   *http.Client
+
+	availMu    sync.Mutex
+	availCache map[string]cachedVideoAvailability
 
 	mpvMu  sync.Mutex
 	mpvMap map[string]mpv.MpvBridge
@@ -79,11 +85,15 @@ func NewServer(deps Dependencies) *Server {
 	h := humachi.New(r, cfg)
 
 	s := &Server{
-		deps:              deps,
-		router:            r,
-		huma:              h,
-		mediaStreamClient: newMediaStreamClient(),
-		mpvMap:            make(map[string]mpv.MpvBridge),
+		deps:                   deps,
+		router:                 r,
+		huma:                   h,
+		mediaStreamClient:      newMediaStreamClient(),
+		imageProxyClient:       newImageProxyClient(),
+		subtitleDownloadClient: newSubtitleDownloadClient(),
+		discordWebhookClient:   newDiscordWebhookClient(),
+		availCache:             make(map[string]cachedVideoAvailability),
+		mpvMap:                 make(map[string]mpv.MpvBridge),
 	}
 
 	s.registerSystemRoutes()
@@ -96,6 +106,7 @@ func NewServer(deps Dependencies) *Server {
 	s.registerRenderRoutes()
 	s.registerCatalogRoutes()
 	s.registerProxyRoutes()
+	s.registerIntegrationRoutes()
 	s.registerMpvRoutes()
 	s.registerAIRoutes()
 

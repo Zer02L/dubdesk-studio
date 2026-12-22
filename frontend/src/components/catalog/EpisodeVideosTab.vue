@@ -144,8 +144,9 @@ function streamBadgeMeta(src: OnlineVideoSource): { label: string; cls: string }
             <span
               v-if="isPriorityVideoSource(src.provider, src.source_site)"
               class="rounded bg-teal/15 px-1.5 py-0.5 text-[10px] font-semibold text-teal"
+              title="Источник по умолчанию (YummyAnime, оригинальная озвучка)"
             >
-              Приоритет
+              По умолчанию
             </span>
             <span class="font-semibold text-ink">{{ src.source_label }}</span>
             <span class="rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber">

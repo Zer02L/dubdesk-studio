@@ -159,7 +159,7 @@ async function copyLanInvite(): Promise<void> {
 
 <template>
   <header
-    class="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-canvas px-2.5 select-none sm:px-3"
+    class="relative z-30 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-canvas px-2.5 select-none sm:px-3"
   >
     <!-- Left Zone: Brand + Project Switcher + Episode Badge -->
     <div class="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2 md:flex-initial">
@@ -173,7 +173,7 @@ async function copyLanInvite(): Promise<void> {
       <select
         :value="projectStore.projectId"
         aria-label="Активный проект"
-        class="min-w-0 flex-1 truncate rounded border border-hairline bg-elevated px-2 py-1 text-xs font-medium text-ink md:flex-initial md:max-w-[210px]"
+        class="min-w-0 flex-1 truncate rounded border border-hairline bg-elevated px-2 py-1.5 text-xs font-medium text-ink sm:text-sm md:flex-initial md:max-w-[230px]"
         @change="handleSelectProject"
       >
         <option v-for="p in projectStore.projectsList" :key="p.id" :value="p.id">
@@ -183,7 +183,7 @@ async function copyLanInvite(): Promise<void> {
 
       <span
         v-if="episodeBadge"
-        class="hidden rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber xl:inline-block"
+        class="hidden rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono-tabular text-[11px] font-bold text-amber xl:inline-block"
       >
         {{ episodeBadge }}
       </span>
@@ -209,36 +209,36 @@ async function copyLanInvite(): Promise<void> {
         <span v-if="tab.dividerBefore" aria-hidden="true" class="my-2.5 mx-1 w-px shrink-0 bg-hairline" />
         <button
           type="button"
-          class="relative flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-xs font-semibold transition-colors lg:px-3"
+          class="relative flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-sm font-semibold transition-colors lg:px-3"
           :class="activeTab === tab.id ? 'border-amber text-amber' : 'border-transparent text-ink-muted hover:text-ink'"
           @click="emit('update:activeTab', tab.id)"
         >
           <span
             v-if="tab.step"
-            class="inline-flex h-4 w-4 items-center justify-center rounded-full font-mono-tabular text-[10px] font-bold"
+            class="inline-flex h-5 w-5 items-center justify-center rounded-full font-mono-tabular text-[11px] font-bold"
             :class="activeTab === tab.id ? 'bg-amber text-canvas' : 'bg-elevated text-ink-muted'"
           >
             {{ tab.step }}
           </span>
-          <component :is="tab.icon" v-else class="h-3.5 w-3.5" />
+          <component :is="tab.icon" v-else class="h-4 w-4" />
           <span>{{ tab.label }}</span>
 
           <span
             v-if="tab.id === 'studio' && cueCount > 0"
-            class="hidden rounded bg-elevated px-1 py-0.2 font-mono-tabular text-[9px] text-ink-muted lg:inline"
+            class="hidden rounded bg-elevated px-1.5 py-0.5 font-mono-tabular text-[11px] text-ink-muted lg:inline"
           >
             {{ cueCount }}
           </span>
           <span
             v-else-if="tab.id === 'casting' && charCount > 0"
-            class="hidden items-center gap-1 rounded bg-elevated px-1 py-0.2 font-mono-tabular text-[9px] lg:inline-flex"
+            class="hidden items-center gap-1 rounded bg-elevated px-1.5 py-0.5 font-mono-tabular text-[11px] lg:inline-flex"
             :class="conflictCount > 0 ? 'text-record' : assignedCharCount === charCount ? 'text-ready' : 'text-amber'"
           >
             {{ assignedCharCount }}/{{ charCount }}
           </span>
           <span
             v-else-if="tab.id === 'room' && participantCount > 0"
-            class="rounded bg-teal/20 px-1 py-0.2 font-mono-tabular text-[9px] text-teal"
+            class="rounded bg-teal/20 px-1.5 py-0.5 font-mono-tabular text-[11px] text-teal"
           >
             {{ participantCount }}
           </span>
@@ -251,7 +251,7 @@ async function copyLanInvite(): Promise<void> {
       <button
         type="button"
         title="Подключить видео по URL или файлу"
-        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-amber/60 hover:text-ink md:flex"
+        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-xs text-ink-muted hover:border-amber/60 hover:text-ink md:flex"
         @click="emit('open-video-url')"
       >
         <Link2 class="h-3.5 w-3.5 text-amber" />
@@ -261,7 +261,7 @@ async function copyLanInvite(): Promise<void> {
       <button
         type="button"
         title="Онлайн-аудио и сдвиг таймингов"
-        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-ink-muted hover:border-teal/60 hover:text-teal md:flex"
+        class="hidden items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-xs text-ink-muted hover:border-teal/60 hover:text-teal md:flex"
         @click="emit('open-online-audio')"
       >
         <AudioLines class="h-3.5 w-3.5 text-teal" />
@@ -376,7 +376,7 @@ async function copyLanInvite(): Promise<void> {
       <button
         type="button"
         aria-label="Открыть быстрый экспорт"
-        class="flex items-center gap-1.5 rounded bg-amber px-2.5 py-1 text-xs font-bold text-canvas transition-colors hover:bg-amber/90 sm:px-3"
+        class="flex items-center gap-1.5 rounded bg-amber px-3 py-1.5 text-sm font-bold text-canvas transition-colors hover:bg-amber/90"
         @click="emit('open-export')"
       >
         <Download class="h-3.5 w-3.5" />

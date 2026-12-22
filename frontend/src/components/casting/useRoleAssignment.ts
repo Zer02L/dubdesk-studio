@@ -1,10 +1,43 @@
 import { computed, ref, watch } from 'vue';
-import { apiClient, normalizeWorkload } from '../../api/client';
+import { apiClient, normalizeWorkload, type CharacterDTO } from '../../api/client';
 import { useCatalogStore } from '../../stores/catalog';
 import { buildEpisodeSyncKey } from '../../stores/catalog/useCharacterEnrichment';
 import { charactersInCurrentEpisode, effectiveCastCharacters, useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
 import { STUDIO_PALETTE } from '../../utils/studioConstants';
+
+export function isMainCharacterRole(role?: string): boolean {
+  return (role || '').trim().toLowerCase() === 'main';
+}
+
+export function isHighDialogueCharacter(cueCount: number, totalEpisodeCues: number): boolean {
+  if (cueCount >= 15) return true;
+  return totalEpisodeCues > 0 && cueCount >= 8 && cueCount / totalEpisodeCues >= 0.08;
+}
+
+export function sortCharactersForCasting(
+  characters: CharacterDTO[],
+  cueCountByChar: Map<string, number>,
+  totalEpisodeCues: number
+): CharacterDTO[] {
+  const roleWeight = (ch: CharacterDTO) => {
+    if (isMainCharacterRole(ch.role)) return 0;
+    if (isHighDialogueCharacter(cueCountByChar.get(ch.id) || 0, totalEpisodeCues)) return 1;
+    if ((ch.role || '').trim().toLowerCase() === 'supporting') return 2;
+    return 3;
+  };
+  return [...characters].sort((a, b) => {
+    const aCues = cueCountByChar.get(a.id) || 0;
+    const bCues = cueCountByChar.get(b.id) || 0;
+    if (aCues > 0 !== bCues > 0) return bCues > 0 ? 1 : -1;
+    if (aCues !== bCues) return bCues - aCues;
+    const byAvatar = Number(Boolean(b.avatar_url)) - Number(Boolean(a.avatar_url));
+    if (byAvatar) return byAvatar;
+    const rw = roleWeight(a) - roleWeight(b);
+    if (rw !== 0) return rw;
+    return a.name.localeCompare(b.name, 'ru');
+  });
+}
 
 export function useRoleAssignment() {
   const projectStore = useProjectStore();
@@ -154,49 +187,24 @@ export function useRoleAssignment() {
     };
   });
 
-  function isMainRole(role?: string): boolean {
-    return (role || '').trim().toLowerCase() === 'main';
-  }
-
   const totalEpisodeCues = computed(() => (projectStore.snapshot?.cues || []).length);
 
   function isHighDialogueInEpisode(charId: string): boolean {
-    const count = cueCountByChar.value.get(charId) || 0;
-    if (count >= 15) return true;
-    const total = totalEpisodeCues.value;
-    return total > 0 && count >= 8 && count / total >= 0.08;
+    return isHighDialogueCharacter(cueCountByChar.value.get(charId) || 0, totalEpisodeCues.value);
   }
 
   function isEffectiveMain(ch: { id: string; role?: string }): boolean {
-    return isMainRole(ch.role) || isHighDialogueInEpisode(ch.id);
+    return isMainCharacterRole(ch.role) || isHighDialogueInEpisode(ch.id);
   }
 
   const filteredCharacters = computed(() => {
-    const roleWeight = (ch: { id: string; role?: string }) =>
-      isMainRole(ch.role)
-        ? 0
-        : isHighDialogueInEpisode(ch.id)
-          ? 1
-          : (ch.role || '').trim().toLowerCase() === 'supporting'
-            ? 2
-            : 3;
     const source =
       charFilter.value === 'all'
         ? allCharacters.value
         : charFilter.value === 'unassigned'
           ? effectiveCharacters.value
           : characters.value;
-    const sorted = [...source].sort((a, b) => {
-      const aCues = cueCountByChar.value.get(a.id) || 0;
-      const bCues = cueCountByChar.value.get(b.id) || 0;
-      if (aCues > 0 !== bCues > 0) return bCues > 0 ? 1 : -1;
-      if (aCues !== bCues) return bCues - aCues;
-      const byAvatar = Number(!!b.avatar_url) - Number(!!a.avatar_url);
-      if (byAvatar) return byAvatar;
-      const rw = roleWeight(a) - roleWeight(b);
-      if (rw !== 0) return rw;
-      return a.name.localeCompare(b.name, 'ru');
-    });
+    const sorted = sortCharactersForCasting(source, cueCountByChar.value, totalEpisodeCues.value);
 
     if (charFilter.value === 'unassigned') {
       return sorted.filter((ch) => !ch.actor_id);
@@ -272,7 +280,6 @@ export function useRoleAssignment() {
     });
     charName.value = '';
     charNote.value = '';
-    showAddForm.value = false;
     await projectStore.refreshProjectSnapshot();
     toastStore.success(`Персонаж «${name}» добавлен`);
   }
@@ -359,7 +366,7 @@ export function useRoleAssignment() {
     supportingCharacters,
     visibleCharacters,
     characterSections,
-    isMainRole,
+    isMainRole: isMainCharacterRole,
     isHighDialogueInEpisode,
     selectCharFilter,
     patchCharacter,

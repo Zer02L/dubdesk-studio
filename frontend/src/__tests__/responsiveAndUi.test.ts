@@ -3,6 +3,8 @@ import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient, type CueDTO, type ProjectSnapshotDTO } from '../api/client';
 import CatalogView from '../components/CatalogView.vue';
+import EditorWorkspace from '../components/EditorWorkspace.vue';
+import ActorWorkloadPanel from '../components/casting/ActorWorkloadPanel.vue';
 import RoleAssignmentList from '../components/casting/RoleAssignmentList.vue';
 import EpisodeDetailsPane from '../components/catalog/EpisodeDetailsPane.vue';
 import SubtitleOverlay from '../components/video/SubtitleOverlay.vue';
@@ -637,5 +639,204 @@ describe('Responsive timeline, modal, catalog master-detail & cue CRUD regressio
 
     smallApp.unmount();
     largeApp.unmount();
+  });
+
+  it('keeps add-actor form visible when actors exist and after submitting a new actor', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const projectStore = useProjectStore();
+    const snap = makeSnapshot([]);
+    snap.actors = [
+      {
+        id: 'act-1',
+        project_id: 'proj-1',
+        name: 'Иван',
+        voice_type: 'Тенор · универсальный',
+        gender: 'male',
+        color_hex: '#F59E0B',
+        device_latency_ms: 0,
+        discord_user_id: '',
+      },
+    ];
+    projectStore.applySnapshot(snap);
+
+    const postSpy = vi.spyOn(apiClient, 'POST').mockResolvedValue({
+      data: {
+        id: 'act-2',
+        project_id: 'proj-1',
+        name: 'Мария',
+        voice_type: 'Тенор · универсальный',
+        gender: 'female',
+        color_hex: '#14B8A6',
+        device_latency_ms: 0,
+        discord_user_id: '',
+      },
+    } as never);
+    vi.spyOn(projectStore, 'refreshProjectSnapshot').mockResolvedValue();
+
+    const mountEl = document.createElement('div');
+    document.body.appendChild(mountEl);
+    const app = createApp(ActorWorkloadPanel);
+    app.use(pinia);
+    app.mount(mountEl);
+    await nextTick();
+
+    const form = mountEl.querySelector('[data-testid="add-actor-form"]') as HTMLFormElement | null;
+    expect(form).not.toBeNull();
+
+    const input = form!.querySelector('input[type="text"]') as HTMLInputElement;
+    input.value = 'Мария';
+    input.dispatchEvent(new Event('input'));
+    form!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await nextTick();
+    await Promise.resolve();
+    await nextTick();
+
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(mountEl.querySelector('[data-testid="add-actor-form"]')).not.toBeNull();
+    expect(input.value).toBe('');
+
+    app.unmount();
+  });
+
+  it('renders character cards and keeps add-role form open after submitting a new role', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const projectStore = useProjectStore();
+    projectStore.applySnapshot(makeSnapshot([]));
+
+    const postSpy = vi.spyOn(apiClient, 'POST').mockResolvedValue({
+      data: {
+        id: 'char-2',
+        project_id: 'proj-1',
+        name: 'Faye',
+        role: 'Main',
+        gender: 'female',
+        color_hex: '#14B8A6',
+        muted: false,
+        solo: false,
+        note: '',
+        avatar_url: '',
+        aliases: [],
+      },
+    } as never);
+    vi.spyOn(projectStore, 'refreshProjectSnapshot').mockResolvedValue();
+
+    const mountEl = document.createElement('div');
+    document.body.appendChild(mountEl);
+    const app = createApp(RoleAssignmentList);
+    app.use(pinia);
+    app.mount(mountEl);
+    await nextTick();
+
+    expect(mountEl.querySelectorAll('[data-testid="character-card"]').length).toBe(1);
+
+    const addRoleBtn = Array.from(mountEl.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Роль');
+    expect(addRoleBtn).toBeDefined();
+    addRoleBtn!.click();
+    await nextTick();
+
+    const form = mountEl.querySelector('[data-testid="add-role-form"]') as HTMLFormElement | null;
+    expect(form).not.toBeNull();
+
+    const input = form!.querySelector('input[placeholder="Имя персонажа..."]') as HTMLInputElement;
+    input.value = 'Faye';
+    input.dispatchEvent(new Event('input'));
+    form!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await nextTick();
+    await Promise.resolve();
+    await nextTick();
+
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(mountEl.querySelector('[data-testid="add-role-form"]')).not.toBeNull();
+    expect(input.value).toBe('');
+
+    app.unmount();
+  });
+
+  it('opens EditorWorkspace in simplified mode by default and switches to montage mode', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const projectStore = useProjectStore();
+    projectStore.applySnapshot(makeSnapshot([]));
+    vi.spyOn(apiClient, 'GET').mockResolvedValue({ data: { tracks: [], statuses: [] } } as never);
+
+    const mountEl = document.createElement('div');
+    document.body.appendChild(mountEl);
+    const app = createApp(EditorWorkspace);
+    app.use(pinia);
+    app.mount(mountEl);
+    await nextTick();
+
+    expect(mountEl.querySelector('button[aria-label="Упрощённый режим"]')).not.toBeNull();
+    expect(mountEl.textContent).not.toContain('Сценарий');
+    expect(mountEl.textContent).not.toContain('Syncplay');
+    expect(mountEl.querySelector('button[aria-label="Предыдущая реплика"]')).toBeNull();
+
+    const styleBtn = mountEl.querySelector('button[aria-label="Настроить субтитры"]') as HTMLButtonElement | null;
+    expect(styleBtn).not.toBeNull();
+    styleBtn!.click();
+    await nextTick();
+    expect(mountEl.querySelector('[role="dialog"][aria-label="Настройка субтитров"]')).not.toBeNull();
+
+    const closeStyleBtn = mountEl.querySelector(
+      'button[aria-label="Закрыть настройку субтитров"]'
+    ) as HTMLButtonElement | null;
+    closeStyleBtn!.click();
+    await nextTick();
+
+    const montageBtn = mountEl.querySelector('button[aria-label="Режим монтажа"]') as HTMLButtonElement | null;
+    expect(montageBtn).not.toBeNull();
+    montageBtn!.click();
+    await nextTick();
+
+    expect(mountEl.textContent).toContain('Сценарий');
+    expect(mountEl.querySelector('button[aria-label="Предыдущая реплика"]')).not.toBeNull();
+
+    app.unmount();
+  });
+
+  it('opens RoleAssignmentList secondary tools popover and closes on Escape or action click', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const projectStore = useProjectStore();
+    projectStore.applySnapshot(makeSnapshot([]));
+
+    const mountEl = document.createElement('div');
+    document.body.appendChild(mountEl);
+    const app = createApp(RoleAssignmentList);
+    app.use(pinia);
+    app.mount(mountEl);
+    await nextTick();
+
+    const toolsBtn = mountEl.querySelector('[data-testid="role-tools-btn"]') as HTMLButtonElement | null;
+    expect(toolsBtn).not.toBeNull();
+    expect(mountEl.querySelector('[data-testid="role-tools-menu"]')).toBeNull();
+
+    toolsBtn!.click();
+    await nextTick();
+
+    const menu = mountEl.querySelector('[data-testid="role-tools-menu"]');
+    expect(menu).not.toBeNull();
+    expect(menu!.textContent).toContain('Перераспределить всех');
+    expect(menu!.textContent).toContain('Авто-пол');
+    expect(menu!.textContent).toContain('Обновить каст серии');
+    expect(menu!.textContent).toContain('Поиск персонажей вручную');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await nextTick();
+    expect(mountEl.querySelector('[data-testid="role-tools-menu"]')).toBeNull();
+
+    toolsBtn!.click();
+    await nextTick();
+    const searchItem = Array.from(mountEl.querySelectorAll('[data-testid="role-tools-menu"] button')).find((b) =>
+      b.textContent?.includes('Поиск персонажей вручную')
+    ) as HTMLButtonElement | undefined;
+    expect(searchItem).toBeDefined();
+    searchItem!.click();
+    await nextTick();
+    expect(mountEl.querySelector('[data-testid="role-tools-menu"]')).toBeNull();
+
+    app.unmount();
   });
 });

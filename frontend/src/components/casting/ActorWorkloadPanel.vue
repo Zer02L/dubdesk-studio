@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Plus, Users } from '@lucide/vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { Users } from '@lucide/vue';
 import { apiClient, normalizeWorkload } from '../../api/client';
 import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
@@ -19,14 +19,6 @@ const actorName = ref('');
 const actorVoice = ref('Тенор · универсальный');
 const actorGender = ref('male');
 const actors = computed(() => projectStore.snapshot?.actors || []);
-const showAddActor = ref(actors.value.length === 0);
-
-watch(
-  () => actors.value.length,
-  (len) => {
-    if (len === 0) showAddActor.value = true;
-  }
-);
 
 const workloadsByActor = computed(() => {
   const m = new Map<string, NonNullable<typeof projectStore.workload>['workloads'][number]>();
@@ -84,7 +76,6 @@ async function createActor(): Promise<void> {
     },
   });
   actorName.value = '';
-  showAddActor.value = false;
   await projectStore.refreshProjectSnapshot();
   toastStore.success(`Актёр «${name}» добавлен`);
 }
@@ -150,47 +141,52 @@ async function deleteActor(actorId: string): Promise<void> {
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 flex-col space-y-2.5 text-xs">
-    <div class="flex items-center justify-between gap-2">
+  <div class="flex h-full min-h-0 flex-col space-y-2 text-sm">
+    <div class="flex shrink-0 items-center justify-between gap-2">
       <div class="flex items-center gap-1.5">
-        <Users class="h-3.5 w-3.5 text-amber" />
-        <span class="font-display text-xs font-bold tracking-wide text-ink uppercase">
+        <Users class="h-4 w-4 text-amber" />
+        <span class="font-display text-sm font-bold tracking-wide text-ink uppercase">
           Актёры и нагрузка ({{ actors.length }})
         </span>
       </div>
-      <button
-        type="button"
-        class="flex items-center gap-1 rounded border border-hairline bg-elevated px-2 py-1 text-[11px] text-amber hover:border-amber/60"
-        @click="showAddActor = !showAddActor"
-      >
-        <Plus class="h-3 w-3" />
-        <span>Актёр</span>
-      </button>
     </div>
 
     <form
-      v-if="showAddActor"
-      class="flex flex-wrap items-center gap-1.5 rounded-lg border border-border-strong bg-elevated p-2.5"
+      data-testid="add-actor-form"
+      class="shrink-0 space-y-1.5 rounded-lg border border-border-strong bg-elevated p-2"
       @submit.prevent="createActor"
     >
-      <input
-        v-model="actorName"
-        type="text"
-        placeholder="Имя актёра..."
-        class="min-w-[130px] flex-1 rounded border border-hairline bg-canvas px-2 py-1 text-xs text-ink"
-      />
-      <select v-model="actorGender" class="rounded border border-hairline bg-canvas px-2 py-1 text-xs text-ink">
-        <option value="male">Муж (М)</option>
-        <option value="female">Жен (Ж)</option>
-        <option value="neutral">Уни</option>
-      </select>
+      <div class="flex items-center gap-1.5">
+        <input
+          v-model="actorName"
+          type="text"
+          aria-label="Имя нового актёра"
+          placeholder="Имя актёра..."
+          class="min-w-0 flex-1 rounded-md border border-hairline bg-canvas px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-subtle"
+        />
+        <select
+          v-model="actorGender"
+          aria-label="Пол нового актёра"
+          class="shrink-0 rounded-md border border-hairline bg-canvas px-2 py-1.5 text-xs text-ink"
+        >
+          <option value="male">М</option>
+          <option value="female">Ж</option>
+          <option value="neutral">Уни</option>
+        </select>
+        <button
+          type="submit"
+          class="shrink-0 rounded-md bg-amber px-2.5 py-1.5 text-xs font-bold text-canvas transition-colors hover:bg-amber/90"
+        >
+          Добавить
+        </button>
+      </div>
       <select
         v-model="actorVoice"
-        class="min-w-[140px] flex-1 rounded border border-hairline bg-canvas px-2 py-1 text-xs text-ink"
+        aria-label="Тембр нового актёра"
+        class="w-full rounded-md border border-hairline bg-canvas px-2 py-1 text-xs text-ink-muted"
       >
         <option v-for="vt in ACTOR_VOICE_TYPES" :key="vt" :value="vt">{{ vt }}</option>
       </select>
-      <button type="submit" class="rounded bg-amber px-3 py-1 text-xs font-bold text-canvas">Добавить</button>
     </form>
 
     <ConflictTimelineBanner

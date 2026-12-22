@@ -116,12 +116,28 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 			return out, entry.episodeMap, entry.warning
 		}
 	}
+	if cs.castInFlight == nil {
+		cs.castInFlight = make(map[string]*animeCastCall)
+	}
+	if inflight, ok := cs.castInFlight[cacheKey]; ok {
+		cs.castMu.Unlock()
+		select {
+		case <-inflight.done:
+			out := make([]catalog.CharacterSearchResult, len(inflight.chars))
+			copy(out, inflight.chars)
+			return out, inflight.episodeMap, inflight.warning
+		case <-ctx.Done():
+			return nil, nil, ""
+		}
+	}
+	call := &animeCastCall{done: make(chan struct{})}
+	cs.castInFlight[cacheKey] = call
 	cs.castMu.Unlock()
 
 	var anidbChars []catalog.CharacterSearchResult
 	var anidbEpisodeMap map[string]map[int]bool
 	var warning string
-	var shikiRoles []shikiRoleRow
+	var shikiRoles []catalog.CatalogCharacter
 	var alTitle string
 	var alChars []AniListCharacterMeta
 	var jikanChars []catalog.CharacterSearchResult
@@ -141,17 +157,17 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 		wg.Add(3)
 		go func() {
 			defer wg.Done()
-			_ = doGetJSON(ctx, cs.Client, fmt.Sprintf("%s/api/animes/%d/roles", cs.shikiBase(), resolvedMAL), map[string]string{
-				"User-Agent": "DubDeskStudio/2.0",
-			}, &shikiRoles)
+			shikiRoles = cs.MetaCache.FetchShikimoriAnimeRoles(ctx, cs.Client, cs.shikiBase(), resolvedMAL)
 		}()
 		go func() {
 			defer wg.Done()
-			alTitle, alChars = FetchAniListAnimeCharacters(ctx, cs.Client, resolvedMAL)
+			alTitle, alChars = cs.MetaCache.FetchAniListAnimeCharacters(ctx, cs.Client, resolvedMAL)
 		}()
 		go func() {
 			defer wg.Done()
-			jikanChars = FetchJikanAnimeCharacters(ctx, cs.Client, cs.jikanBase(), resolvedMAL)
+			jkCtx, jkCancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+			defer jkCancel()
+			jikanChars = FetchJikanAnimeCharacters(jkCtx, cs.Client, cs.jikanBase(), resolvedMAL)
 		}()
 	}
 	wg.Wait()
@@ -207,17 +223,24 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 
 	var unmatchedShiki []catalog.CharacterSearchResult
 	for _, r := range shikiRoles {
-		if r.Character == nil || r.Character.ID == 0 {
-			continue
+		var enName, ruName string
+		for _, al := range r.Aliases {
+			if hasCyrillic(al) {
+				if ruName == "" {
+					ruName = al
+				}
+			} else if enName == "" {
+				enName = al
+			}
 		}
-		ruName := strings.TrimSpace(r.Character.Russian)
-		enName := strings.TrimSpace(r.Character.Name)
-		img := r.Character.Image.Preview
-		if img == "" {
-			img = r.Character.Image.Original
+		if ruName == "" && hasCyrillic(r.Name) {
+			ruName = r.Name
 		}
-		avatar := resolveShikimoriAssetURL(cs.shikiBase(), img)
-		if ex := findMatch([]string{enName, ruName}); ex != nil {
+		if enName == "" && !hasCyrillic(r.Name) {
+			enName = r.Name
+		}
+		avatar := r.Avatar
+		if ex := findMatch([]string{enName, ruName, r.Name}); ex != nil {
 			if ruName != "" {
 				ex.Aliases = buildCharacterAliases(append([]string{ex.Name, enName, ruName}, ex.Aliases...)...)
 				ex.Name = ruName
@@ -229,26 +252,27 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 			}
 			continue
 		}
-		role := "Supporting"
-		for _, tag := range r.Roles {
-			if strings.EqualFold(tag, "Main") {
-				role = "Main"
-				break
-			}
+		role := r.Role
+		if role == "" {
+			role = "Supporting"
 		}
 		name := ruName
 		if name == "" {
-			name = enName
+			name = r.Name
 		}
 		src := "Shikimori"
 		if resolvedAniDB > 0 {
 			src = fmt.Sprintf("AniDB #%d", resolvedAniDB)
 		}
+		idStr := r.ID
+		if strings.HasPrefix(idStr, "shiki-char-") {
+			idStr = "char-shiki-" + strings.TrimPrefix(idStr, "shiki-char-")
+		}
 		unmatchedShiki = append(unmatchedShiki, catalog.CharacterSearchResult{
-			ID:         fmt.Sprintf("char-shiki-%d", r.Character.ID),
+			ID:         idStr,
 			Name:       name,
 			Role:       role,
-			Aliases:    buildCharacterAliases(enName, ruName),
+			Aliases:    r.Aliases,
 			Avatar:     avatar,
 			AnimeTitle: animeTitle,
 			Source:     src,
@@ -288,8 +312,8 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 	if len(merged) > 120 {
 		merged = merged[:120]
 	}
+	cs.castMu.Lock()
 	if len(merged) > 0 {
-		cs.castMu.Lock()
 		if cs.castCache == nil {
 			cs.castCache = make(map[string]cachedAnimeCast)
 		}
@@ -301,8 +325,14 @@ func (cs *CharacterSearchService) fetchAnimeCast(
 			warning:    warning,
 			expiresAt:  time.Now().Add(5 * time.Minute),
 		}
-		cs.castMu.Unlock()
 	}
+	call.chars = make([]catalog.CharacterSearchResult, len(merged))
+	copy(call.chars, merged)
+	call.episodeMap = anidbEpisodeMap
+	call.warning = warning
+	delete(cs.castInFlight, cacheKey)
+	close(call.done)
+	cs.castMu.Unlock()
 	return merged, anidbEpisodeMap, warning
 }
 

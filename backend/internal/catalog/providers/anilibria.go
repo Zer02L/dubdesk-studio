@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 )
@@ -193,11 +194,21 @@ func FindMatchingAniLibriaRelease(ctx context.Context, client *http.Client, base
 	}
 
 	byID := make(map[int64]AniLibriaRelease)
-	for _, q := range queries {
-		list, err := SearchAniLibriaReleases(ctx, client, baseURL, q, 15)
-		if err != nil {
-			continue
-		}
+	perQuery := make([][]AniLibriaRelease, len(queries))
+	var wg sync.WaitGroup
+	for idx, q := range queries {
+		wg.Add(1)
+		go func(i int, query string) {
+			defer wg.Done()
+			list, err := SearchAniLibriaReleases(ctx, client, baseURL, query, 15)
+			if err != nil {
+				return
+			}
+			perQuery[i] = list
+		}(idx, q)
+	}
+	wg.Wait()
+	for _, list := range perQuery {
 		for _, rel := range list {
 			if rel.ID > 0 {
 				if _, ok := byID[rel.ID]; !ok {

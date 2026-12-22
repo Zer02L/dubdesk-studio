@@ -4,11 +4,11 @@ import { Check, Download, Loader2, Plus, RefreshCw, Subtitles, Trash2, Upload } 
 import {
   apiClient,
   normalizeSnapshot,
-  normalizeSubtitlesResponse,
   uploadSubtitlesMultipart,
   type SubtitleStyle,
   type SubtitleTrack,
 } from '../api/client';
+import { useCatalogStore } from '../stores/catalog';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
 import {
@@ -19,6 +19,7 @@ import {
   parseOriginalVideoCodecInfo,
 } from '../utils/studioConstants';
 
+const catalogStore = useCatalogStore();
 const projectStore = useProjectStore();
 const toastStore = useToastStore();
 
@@ -213,40 +214,58 @@ async function removePreset(styleId: string): Promise<void> {
   }
 }
 
-async function loadTeamSubtitles(): Promise<void> {
+function currentSubParams() {
   const snap = projectStore.snapshot;
-  if (!snap) return;
+  if (!snap) return null;
   const ep = snap.episode;
   const titleEn = snap.project.title_en || '';
   const titleRu = snap.project.title_ru || '';
-  if (!titleEn && !titleRu && !ep?.mal_id && !ep?.imdb_id) return;
+  if (!titleEn && !titleRu && !ep?.mal_id && !ep?.imdb_id) return null;
+  const isMovie = ep?.media_type === 'movie' || (!ep?.season && !ep?.episode_num && !ep?.mal_id);
+  return {
+    title: titleEn || titleRu,
+    title_en: titleEn || undefined,
+    title_ru: titleRu || undefined,
+    imdb_id: ep?.imdb_id || undefined,
+    type: ep?.media_type || 'anime',
+    mal_id: ep?.mal_id || undefined,
+    anilibria_id: ep?.anilibria_id || undefined,
+    season: isMovie ? 0 : ep?.season || 1,
+    episode: isMovie ? 0 : ep?.episode_num || 1,
+  };
+}
+
+function syncCachedTeamSubtitles(): void {
+  const params = currentSubParams();
+  if (!params) {
+    teamSubs.value = [];
+    selectedTeamSubUrl.value = '';
+    return;
+  }
+  const cached = catalogStore.getCachedSubtitles(params);
+  if (cached) {
+    teamSubs.value = cached.tracks;
+    if (!cached.tracks.some((t) => t.url === selectedTeamSubUrl.value)) {
+      selectedTeamSubUrl.value = cached.tracks[0]?.url || '';
+    }
+  } else {
+    teamSubs.value = [];
+    selectedTeamSubUrl.value = '';
+  }
+}
+
+async function loadTeamSubtitles(force = false): Promise<void> {
+  const params = currentSubParams();
+  if (!params) return;
 
   const seq = ++teamSubsSeq;
   teamSubsLoading.value = true;
   try {
-    const isMovie = ep?.media_type === 'movie' || (!ep?.season && !ep?.episode_num && !ep?.mal_id);
-    const { data } = await apiClient.GET('/api/catalog/subtitles', {
-      params: {
-        query: {
-          title: titleEn || titleRu,
-          title_en: titleEn || undefined,
-          title_ru: titleRu || undefined,
-          imdb_id: ep?.imdb_id || undefined,
-          type: ep?.media_type || 'anime',
-          mal_id: ep?.mal_id || undefined,
-          anilibria_id: ep?.anilibria_id || undefined,
-          season: isMovie ? 0 : ep?.season || 1,
-          episode: isMovie ? 0 : ep?.episode_num || 1,
-        },
-      },
-    });
+    const norm = await catalogStore.fetchEpisodeSubtitles(params, { force });
     if (seq !== teamSubsSeq) return;
-    if (data) {
-      const tracks = normalizeSubtitlesResponse(data).tracks;
-      teamSubs.value = tracks;
-      if (!tracks.some((t) => t.url === selectedTeamSubUrl.value)) {
-        selectedTeamSubUrl.value = tracks[0]?.url || '';
-      }
+    teamSubs.value = norm.tracks;
+    if (!norm.tracks.some((t) => t.url === selectedTeamSubUrl.value)) {
+      selectedTeamSubUrl.value = norm.tracks[0]?.url || '';
     }
   } finally {
     if (seq === teamSubsSeq) {
@@ -264,9 +283,7 @@ watch(
       projectStore.snapshot?.episode?.episode_num || 0,
     ].join(':'),
   () => {
-    teamSubs.value = [];
-    selectedTeamSubUrl.value = '';
-    void loadTeamSubtitles();
+    syncCachedTeamSubtitles();
   },
   { immediate: true }
 );
@@ -279,6 +296,9 @@ async function importSelectedTeamSubtitle(): Promise<void> {
     if (!ok) {
       toastStore.error('Не удалось загрузить выбранную дорожку (источник недоступен)');
       return;
+    }
+    if (importMode.value !== 'secondary') {
+      catalogStore.activeSubtitleUrl = selectedTeamSubUrl.value;
     }
     const chosen = teamSubs.value.find((t) => t.url === selectedTeamSubUrl.value);
     toastStore.success(`Субтитры загружены: ${chosen?.source || chosen?.filename || 'дорожка команды'}`);
@@ -349,12 +369,12 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :disabled="teamSubsLoading"
-          title="Обновить список субтитров разных команд"
+          title="Найти или обновить список субтитров разных команд"
           class="flex items-center gap-1 rounded border border-hairline bg-canvas px-1.5 py-0.5 text-[10px] text-ink-muted hover:border-amber/50 hover:text-ink disabled:opacity-50"
-          @click="loadTeamSubtitles"
+          @click="loadTeamSubtitles(true)"
         >
           <RefreshCw class="h-2.5 w-2.5" :class="teamSubsLoading ? 'animate-spin' : ''" />
-          <span>{{ teamSubsLoading ? 'Поиск...' : 'Обновить' }}</span>
+          <span>{{ teamSubsLoading ? 'Поиск...' : teamSubs.length > 0 ? 'Обновить' : 'Найти' }}</span>
         </button>
       </div>
 

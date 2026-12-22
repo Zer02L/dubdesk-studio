@@ -8,17 +8,23 @@ import {
   normalizeSubtitleFontFamily,
 } from '../../utils/studioConstants';
 
-const props = defineProps<{
-  cue: CueDTO | null;
-  characters: CharacterDTO[];
-  actors: ActorDTO[];
-  styleSpec: SubtitleStyle | null;
-  visible: boolean;
-  showSecondary?: boolean;
-  stageWidth?: number;
-  stageHeight?: number;
-  videoAspect?: number;
-}>();
+const props = withDefaults(
+  defineProps<{
+    cue: CueDTO | null;
+    characters: CharacterDTO[];
+    actors: ActorDTO[];
+    styleSpec: SubtitleStyle | null;
+    visible: boolean;
+    showSecondary?: boolean;
+    stageWidth?: number;
+    stageHeight?: number;
+    videoAspect?: number;
+    controlsLiftPx?: number;
+  }>(),
+  {
+    controlsLiftPx: 0,
+  }
+);
 
 const REFERENCE_PLAYER_HEIGHT = 1080;
 
@@ -54,7 +60,8 @@ const containerBottom = computed(() => {
 });
 
 const containerStyle = computed(() => ({
-  bottom: containerBottom.value,
+  bottom:
+    props.controlsLiftPx > 0 ? `calc(${containerBottom.value} + ${props.controlsLiftPx}px)` : containerBottom.value,
   paddingLeft: `${Math.max(8, Math.round(48 * playerScale.value))}px`,
   paddingRight: `${Math.max(8, Math.round(48 * playerScale.value))}px`,
 }));
@@ -178,7 +185,7 @@ const primaryLines = computed(() => (props.cue?.text || '').split('\n'));
 <template>
   <div
     v-if="visible && cue"
-    class="pointer-events-none absolute inset-x-0 z-20 flex transition-opacity duration-100"
+    class="pointer-events-none absolute inset-x-0 z-20 flex transition-[bottom,opacity] duration-200"
     :class="alignClass"
     :style="containerStyle"
   >

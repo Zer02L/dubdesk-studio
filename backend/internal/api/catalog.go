@@ -117,6 +117,7 @@ func (s *Server) registerCatalogRoutes() {
 		Season       int    `query:"season"`
 		Episode      int    `query:"episode"`
 		OriginalOnly bool   `query:"original_only"`
+		SkipCheck    bool   `query:"skip_check"`
 	}
 	type VideoSearchOut struct {
 		Body catalog.VideosResponse
@@ -145,7 +146,9 @@ func (s *Server) registerCatalogRoutes() {
 			Episode:      in.Episode,
 			OriginalOnly: in.OriginalOnly,
 		})
-		resp.Sources = s.checkVideoSourcesAvailability(ctx, resp.Sources)
+		if !in.SkipCheck {
+			resp.Sources = s.checkVideoSourcesAvailabilityOpts(ctx, resp.Sources, 6, 1800*time.Millisecond, false)
+		}
 		return &VideoSearchOut{Body: resp}, nil
 	})
 
@@ -166,7 +169,7 @@ func (s *Server) registerCatalogRoutes() {
 		Summary:     "Check availability of candidate online video streams",
 		Tags:        []string{"Catalog"},
 	}, func(ctx context.Context, in *VideoAvailabilityCheckIn) (*VideoAvailabilityCheckOut, error) {
-		checked := s.checkVideoSourcesAvailability(ctx, in.Body.Sources)
+		checked := s.checkVideoSourcesAvailabilityOpts(ctx, in.Body.Sources, len(in.Body.Sources), 2500*time.Millisecond, true)
 		var out VideoAvailabilityCheckOut
 		out.Body.Sources = checked
 		return &out, nil
@@ -209,15 +212,16 @@ func (s *Server) registerCatalogRoutes() {
 	})
 
 	type CharSearchIn struct {
-		Query   string `query:"q"`
-		MALID   int64  `query:"mal_id"`
-		AniDBID int64  `query:"anidb_id"`
-		IMDbID  string `query:"imdb_id"`
-		Season  int    `query:"season"`
-		Episode int    `query:"episode"`
-		Type    string `query:"type"`
-		Title   string `query:"title"`
-		Source  string `query:"source"`
+		Query      string `query:"q"`
+		MALID      int64  `query:"mal_id"`
+		AniDBID    int64  `query:"anidb_id"`
+		IMDbID     string `query:"imdb_id"`
+		Season     int    `query:"season"`
+		Episode    int    `query:"episode"`
+		Type       string `query:"type"`
+		Title      string `query:"title"`
+		Source     string `query:"source"`
+		SkipFanArt bool   `query:"skip_fanart"`
 	}
 	type CharSearchOut struct {
 		Body catalog.CharacterSearchResponse
@@ -233,15 +237,16 @@ func (s *Server) registerCatalogRoutes() {
 			return &CharSearchOut{Body: catalog.CharacterSearchResponse{Characters: []catalog.CharacterSearchResult{}}}, nil
 		}
 		resp := s.deps.Catalog.SearchCharacters(ctx, catalog.CharacterSearchQuery{
-			Query:   in.Query,
-			MALID:   in.MALID,
-			AniDBID: in.AniDBID,
-			IMDbID:  in.IMDbID,
-			Season:  in.Season,
-			Episode: in.Episode,
-			Type:    in.Type,
-			Title:   in.Title,
-			Source:  in.Source,
+			Query:      in.Query,
+			MALID:      in.MALID,
+			AniDBID:    in.AniDBID,
+			IMDbID:     in.IMDbID,
+			Season:     in.Season,
+			Episode:    in.Episode,
+			Type:       in.Type,
+			Title:      in.Title,
+			Source:     in.Source,
+			SkipFanArt: in.SkipFanArt,
 		})
 		return &CharSearchOut{Body: resp}, nil
 	})

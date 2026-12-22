@@ -7,7 +7,7 @@ const props = withDefaults(
     open: boolean;
     title: string;
     subtitle?: string;
-    maxWidth?: 'md' | 'lg' | '2xl';
+    maxWidth?: 'md' | 'lg' | '2xl' | '5xl';
     closeLabel?: string;
     bodyClass?: string;
   }>(),
@@ -28,6 +28,7 @@ const titleId = useId();
 const widthClass = computed(() => {
   if (props.maxWidth === 'md') return 'sm:max-w-md';
   if (props.maxWidth === '2xl') return 'sm:max-w-2xl';
+  if (props.maxWidth === '5xl') return 'sm:max-w-5xl';
   return 'sm:max-w-lg';
 });
 

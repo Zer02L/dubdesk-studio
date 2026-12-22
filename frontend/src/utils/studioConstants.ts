@@ -17,27 +17,30 @@ export interface ProbeSubStream {
   title?: string;
 }
 
-/** Parses ffprobe audio/subtitle streams from the latest original_video asset. */
+/** Parses ffprobe audio/subtitle streams and optional video height from the latest original_video asset. */
 export function parseOriginalVideoCodecInfo(mediaAssets?: MediaAssetDTO[]): {
   audioStreams: ProbeAudioStream[];
   subtitleStreams: ProbeSubStream[];
+  videoHeight: number;
 } {
   const assets = mediaAssets || [];
   const orig = [...assets].reverse().find((a) => a.kind === 'original_video');
   if (!orig?.codec_info_json) {
-    return { audioStreams: [], subtitleStreams: [] };
+    return { audioStreams: [], subtitleStreams: [], videoHeight: 0 };
   }
   try {
     const parsed = JSON.parse(orig.codec_info_json) as {
       audio_streams?: ProbeAudioStream[];
       subtitle_streams?: ProbeSubStream[];
+      height?: number;
     };
     return {
       audioStreams: parsed.audio_streams || [],
       subtitleStreams: parsed.subtitle_streams || [],
+      videoHeight: typeof parsed.height === 'number' && parsed.height > 0 ? parsed.height : 0,
     };
   } catch {
-    return { audioStreams: [], subtitleStreams: [] };
+    return { audioStreams: [], subtitleStreams: [], videoHeight: 0 };
   }
 }
 
@@ -218,7 +221,6 @@ export const VIDEO_PROVIDER_SITE_MAP: Record<string, string> = {
   yummyanime_tv: 'yummyanime.tv',
   kodik_yummy: 'old.yummyani.me',
   anisubtv: 'anisub.tv',
-  internet_archive: 'archive.org',
   otakujoy: 'otakujoy.fun',
   animejoy: 'animejoy.ru',
   rutube: 'rutube.ru',

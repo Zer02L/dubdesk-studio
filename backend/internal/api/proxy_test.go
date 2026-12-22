@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/subtitles"
@@ -68,7 +71,7 @@ func TestHandleProxyMediaStreamSkipsHeadHopAndChecksRedirects(t *testing.T) {
 	defer ts.Close()
 
 	// 1. Direct stream Range request: must perform 1 GET and 0 HEAD requests.
-	req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/proxy/media?mode=stream&url="+url.QueryEscape("https://archive.org/ep1.mp4"), nil)
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/proxy/media?mode=stream&url="+url.QueryEscape("https://firsts3.ru/ep1.mp4"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +103,7 @@ func TestHandleProxyMediaStreamSkipsHeadHopAndChecksRedirects(t *testing.T) {
 	}
 
 	// 2. Allowed-host redirect succeeds.
-	okRes, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://archive.org/redirect-ok"))
+	okRes, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://firsts3.ru/redirect-ok"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +113,7 @@ func TestHandleProxyMediaStreamSkipsHeadHopAndChecksRedirects(t *testing.T) {
 	}
 
 	// 3. Disallowed-host redirect is blocked by CheckRedirect.
-	badRes, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://archive.org/redirect-evil"))
+	badRes, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://firsts3.ru/redirect-evil"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +165,7 @@ func TestHandleProxyMediaHLSRewriteAndSSRF(t *testing.T) {
 	defer ts.Close()
 
 	// 1. Valid playlist rewrites relative segment, EXT-X-KEY URI, and EXT-X-MEDIA URI via /api/proxy/media.
-	res, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://archive.org/hls/master.m3u8"))
+	res, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://firsts3.ru/hls/master.m3u8"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,9 +179,9 @@ func TestHandleProxyMediaHLSRewriteAndSSRF(t *testing.T) {
 		t.Fatalf("expected mpegurl Content-Type, got %q", ct)
 	}
 	bodyStr := string(bodyBytes)
-	wantSeg := "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://archive.org/hls/seg001.ts")
-	wantKey := `URI="/api/proxy/media?mode=stream&url=` + url.QueryEscape("https://archive.org/hls/key.bin") + `"`
-	wantAud := `URI="/api/proxy/media?mode=stream&url=` + url.QueryEscape("https://archive.org/hls/audio/ja.m3u8") + `"`
+	wantSeg := "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://firsts3.ru/hls/seg001.ts")
+	wantKey := `URI="/api/proxy/media?mode=stream&url=` + url.QueryEscape("https://firsts3.ru/hls/key.bin") + `"`
+	wantAud := `URI="/api/proxy/media?mode=stream&url=` + url.QueryEscape("https://firsts3.ru/hls/audio/ja.m3u8") + `"`
 	for _, want := range []string{wantSeg, wantKey, wantAud} {
 		if !strings.Contains(bodyStr, want) {
 			t.Fatalf("rewritten playlist missing %q:\n%s", want, bodyStr)
@@ -186,7 +189,7 @@ func TestHandleProxyMediaHLSRewriteAndSSRF(t *testing.T) {
 	}
 
 	// 2. Playlist referencing an unallowed host is rejected by SSRF allowlist with 502.
-	badRes, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://archive.org/hls/evil.m3u8"))
+	badRes, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://firsts3.ru/hls/evil.m3u8"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +303,7 @@ func TestHandleProxyMediaHLSMasterQualityFiltering(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	// 1. Master playlist with 144p..1080p drops <720p and sorts 1080p before 720p.
+	// 1. Master playlist with 144p..1080p drops <480p and preserves 1080p -> 720p -> 480p (476p).
 	res, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape("https://rtbcdn.ru/hls/hd-master.m3u8"))
 	if err != nil {
 		t.Fatal(err)
@@ -311,15 +314,16 @@ func TestHandleProxyMediaHLSMasterQualityFiltering(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", res.StatusCode, string(hdBytes))
 	}
 	hdStr := string(hdBytes)
-	for _, unwanted := range []string{"144.m3u8", "360.m3u8", "476.m3u8"} {
+	for _, unwanted := range []string{"144.m3u8", "360.m3u8"} {
 		if strings.Contains(hdStr, unwanted) {
-			t.Fatalf("did not expect sub-720p variant %s in filtered master:\n%s", unwanted, hdStr)
+			t.Fatalf("did not expect sub-480p variant %s in filtered master:\n%s", unwanted, hdStr)
 		}
 	}
 	idx1080 := strings.Index(hdStr, "1080.m3u8")
 	idx720 := strings.Index(hdStr, "720.m3u8")
-	if idx1080 < 0 || idx720 < 0 || idx1080 > idx720 {
-		t.Fatalf("expected 1080p before 720p in filtered master:\n%s", hdStr)
+	idx476 := strings.Index(hdStr, "476.m3u8")
+	if idx1080 < 0 || idx720 < 0 || idx476 < 0 || idx1080 > idx720 || idx720 > idx476 {
+		t.Fatalf("expected 1080p -> 720p -> 480p (476p) in filtered master:\n%s", hdStr)
 	}
 
 	// 2. Old anime master without >=720p drops 240p/360p and preserves 480p.
@@ -353,6 +357,16 @@ func TestHandleProxyMediaDASHToHLS(t *testing.T) {
       <Representation id="low" mimeType="video/mp4" codecs="avc1.42c01f" bandwidth="600000" width="640" height="360">
         <SegmentTemplate timescale="90000" initialization="init-$RepresentationID$.m4s" media="chunk-$RepresentationID$-$Number%05d$.m4s" startNumber="1">
           <SegmentTimeline><S t="0" d="2700000" /></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+      <Representation id="sd" mimeType="video/mp4" codecs="avc1.4d401e" bandwidth="900000" width="854" height="480">
+        <SegmentTemplate timescale="90000" initialization="init-$RepresentationID$.m4s" media="chunk-$RepresentationID$-$Number%05d$.m4s" startNumber="1">
+          <SegmentTimeline><S t="0" d="2700000" r="1" /></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+      <Representation id="hd" mimeType="video/mp4" codecs="avc1.4d401f" bandwidth="1000000" width="1280" height="720">
+        <SegmentTemplate timescale="90000" initialization="init-$RepresentationID$.m4s" media="chunk-$RepresentationID$-$Number%05d$.m4s" startNumber="1">
+          <SegmentTimeline><S t="0" d="2700000" r="1" /></SegmentTimeline>
         </SegmentTemplate>
       </Representation>
       <Representation id="0" mimeType="video/mp4" codecs="avc1.4d4028" bandwidth="1200000" width="1920" height="1080">
@@ -413,7 +427,7 @@ func TestHandleProxyMediaDASHToHLS(t *testing.T) {
 
 	mpdURL := "https://old.tut-video.net/static13/video/a10661/subtitles/01/1080.mpd"
 
-	// 1. Master playlist selects 1920x1080 video and jpn audio.
+	// 1. Master playlist emits 1080p, 720p, and 480p (dropping 360p) with rep=<id> and jpn audio.
 	resMaster, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&url=" + url.QueryEscape(mpdURL))
 	if err != nil {
 		t.Fatal(err)
@@ -422,8 +436,23 @@ func TestHandleProxyMediaDASHToHLS(t *testing.T) {
 	_ = resMaster.Body.Close()
 	masterStr := string(masterBytes)
 	if resMaster.StatusCode != http.StatusOK || !strings.Contains(masterStr, "#EXT-X-VERSION:7") ||
-		!strings.Contains(masterStr, "RESOLUTION=1920x1080") || !strings.Contains(masterStr, "track=video") || !strings.Contains(masterStr, "track=audio") {
+		!strings.Contains(masterStr, "RESOLUTION=1920x1080") || !strings.Contains(masterStr, "RESOLUTION=1280x720") ||
+		!strings.Contains(masterStr, "RESOLUTION=854x480") || strings.Contains(masterStr, "640x360") ||
+		!strings.Contains(masterStr, "rep=0") || !strings.Contains(masterStr, "rep=hd") || !strings.Contains(masterStr, "rep=sd") ||
+		!strings.Contains(masterStr, "track=audio") {
 		t.Fatalf("unexpected DASH->HLS master output (status=%d):\n%s", resMaster.StatusCode, masterStr)
+	}
+
+	// 1b. Explicit rep=sd serves the 480p representation playlist.
+	resSD, err := http.Get(ts.URL + "/api/proxy/media?mode=stream&track=video&rep=sd&url=" + url.QueryEscape(mpdURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdBytes, _ := io.ReadAll(resSD.Body)
+	_ = resSD.Body.Close()
+	sdStr := string(sdBytes)
+	if resSD.StatusCode != http.StatusOK || !strings.Contains(sdStr, "init-sd.m4s") || !strings.Contains(sdStr, "chunk-sd-00001.m4s") {
+		t.Fatalf("unexpected DASH->HLS 480p rep playlist (status=%d):\n%s", resSD.StatusCode, sdStr)
 	}
 
 	// 2. Video media playlist expands init + 3 segments (r="2").
@@ -466,7 +495,7 @@ func TestHandleProxyMediaDASHToHLS(t *testing.T) {
 }
 
 func FuzzRewriteHLSAndDASH(f *testing.F) {
-	hlsBase, _ := url.Parse("https://archive.org/hls/master.m3u8")
+	hlsBase, _ := url.Parse("https://firsts3.ru/hls/master.m3u8")
 	dashBase, _ := url.Parse("https://aksor.tv/video/manifest.mpd")
 
 	f.Add([]byte("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720\nseg_720.m3u8\n"))
@@ -588,6 +617,31 @@ func TestCheckVideoSourcesAvailability(t *testing.T) {
 	if got[4].ID != "blocked" || got[4].Availability != videoAvailabilityUnavailable || got[4].AvailabilityError != "URL не разрешён" {
 		t.Fatalf("expected blocked unavailable, got %+v", got[4])
 	}
+
+	// Second non-forced check should reuse the 2-minute availability cache for the already-probed streams.
+	var cachedHits int
+	streamCheckHTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		cachedHits++
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader("#EXTM3U\n#EXT-X-VERSION:3\n")),
+			Header:     make(http.Header),
+			Request:    r,
+		}, nil
+	})
+	rechecked := srv.checkVideoSourcesAvailabilityOpts(context.Background(), []catalog.OnlineVideoSource{
+		{ID: "ok-hls", StreamURL: "https://ru.yummyani.me/ok.m3u8", StreamType: "hls"},
+	}, 6, 1800*time.Millisecond, false)
+	if rechecked[0].Availability != videoAvailabilityAvailable || cachedHits != 0 {
+		t.Fatalf("expected cached availability with 0 HTTP hits, got status=%q hits=%d", rechecked[0].Availability, cachedHits)
+	}
+	// Force refresh must bypass cache and probe again.
+	_ = srv.checkVideoSourcesAvailabilityOpts(context.Background(), []catalog.OnlineVideoSource{
+		{ID: "ok-hls", StreamURL: "https://ru.yummyani.me/ok.m3u8", StreamType: "hls"},
+	}, 6, 1800*time.Millisecond, true)
+	if cachedHits != 1 {
+		t.Fatalf("expected forceRefresh to trigger 1 HTTP probe, got %d", cachedHits)
+	}
 }
 
 func TestExtractEpisodeCharactersFromSubtitles(t *testing.T) {
@@ -621,5 +675,216 @@ func TestExtractEpisodeCharactersFromSubtitles(t *testing.T) {
 	}
 	if got[1].Name != "Аура" || got[2].Name != "Ферн" {
 		t.Fatalf("unexpected episode characters order/names: %+v", got)
+	}
+}
+
+func TestValidateDiscordWebhookURL(t *testing.T) {
+	valid := []struct {
+		raw      string
+		wantHost string
+		wantQ    string
+	}{
+		{"https://discord.com/api/webhooks/123456789012345678/test_tok_123456", "discord.com", "wait=true"},
+		{"https://discordapp.com/api/webhooks/123456789012345678/test_tok_123456", "discordapp.com", "wait=true"},
+		{"https://ptb.discord.com/api/v10/webhooks/123456789012345678/test_tok_123456", "ptb.discord.com", "wait=true"},
+		{"https://canary.discord.com/api/webhooks/123456789012345678/test_tok_123456?thread_id=987654321098765432&wait=false", "canary.discord.com", "thread_id=987654321098765432&wait=true"},
+	}
+	for _, tc := range valid {
+		u, err := validateDiscordWebhookURL(tc.raw)
+		if err != nil {
+			t.Fatalf("expected valid webhook URL %q, got error: %v", tc.raw, err)
+		}
+		if u.Host != tc.wantHost || u.RawQuery != tc.wantQ {
+			t.Fatalf("unexpected canonical URL for %q: host=%q query=%q", tc.raw, u.Host, u.RawQuery)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"http://discord.com/api/webhooks/123456789012345678/test_tok_123456",
+		"https://evil.example/api/webhooks/123456789012345678/test_tok_123456",
+		"https://evil.discord.com/api/webhooks/123456789012345678/test_tok_123456",
+		"https://127.0.0.1/api/webhooks/123456789012345678/test_tok_123456",
+		"https://localhost/api/webhooks/123456789012345678/test_tok_123456",
+		"https://discord.com:8443/api/webhooks/123456789012345678/test_tok_123456",
+		"https://user@discord.com/api/webhooks/123456789012345678/test_tok_123456",
+		"https://discord.com/api/webhooks/123456789012345678/test_tok_123456#frag",
+		"https://discord.com/api/webhooks/123456789012345678/test_tok_123456/extra",
+		"https://discord.com/api/webhooks/123456789012345678/..%2Fadmin",
+		"https://discord.com/api/webhooks/123456789012345678/test_tok_123456?avatar_url=https://evil.test",
+		"https://discord.com/api/webhooks/123456789012345678/test_tok_123456?thread_id=notanid",
+	}
+	for _, raw := range invalid {
+		if _, err := validateDiscordWebhookURL(raw); err == nil {
+			t.Fatalf("expected webhook URL %q to be rejected", raw)
+		}
+	}
+}
+
+func TestHandleDiscordWebhookRelay(t *testing.T) {
+	pngSample := []byte{
+		0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n',
+		0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0,
+	}
+
+	var mu sync.Mutex
+	var gotPayload string
+	var gotFileBytes []byte
+	var gotFileName string
+	var gotFileCT string
+
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "redirect_tok"):
+			http.Redirect(w, r, "https://evil.example/leak", http.StatusFound)
+			return
+		case strings.Contains(r.URL.Path, "missing_tok"):
+			http.Error(w, "unknown webhook", http.StatusNotFound)
+			return
+		default:
+			if err := r.ParseMultipartForm(4 << 20); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			f, hdr, err := r.FormFile("files[0]")
+			if err != nil {
+				http.Error(w, "missing files[0]", http.StatusBadRequest)
+				return
+			}
+			defer func() { _ = f.Close() }()
+			fb, _ := io.ReadAll(f)
+			mu.Lock()
+			gotPayload = r.FormValue("payload_json")
+			gotFileBytes = fb
+			gotFileName = hdr.Filename
+			gotFileCT = hdr.Header.Get("Content-Type")
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"1"}`))
+		}
+	}))
+	defer upstream.Close()
+
+	srv := NewServer(Dependencies{Version: "test"})
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test-only self-signed TLS server
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, upstream.Listener.Addr().String())
+		},
+	}
+	srv.discordWebhookClient.Transport = tr
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	postForm := func(webhookURL, content, filename string, fileBytes []byte) (int, string) {
+		t.Helper()
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("webhook_url", webhookURL)
+		if content != "" {
+			_ = mw.WriteField("content", content)
+		}
+		_ = mw.WriteField("username", "DubDesk Test")
+		if fileBytes != nil {
+			fw, err := mw.CreateFormFile("file", filename)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = fw.Write(fileBytes)
+		}
+		if err := mw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/integrations/discord/webhook", &buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+
+	// 1. Valid PNG + content + username succeeds and forwards payload_json + files[0].
+	code, body := postForm(
+		"https://discord.com/api/webhooks/123456789012345678/valid_tok_123456",
+		"Роли серии",
+		"../evil path/cast?.png",
+		pngSample,
+	)
+	if code != http.StatusOK || !strings.Contains(body, `"ok":true`) {
+		t.Fatalf("expected 200 ok, got %d: %s", code, body)
+	}
+	mu.Lock()
+	var parsedPayload struct {
+		Username string `json:"username"`
+		Content  string `json:"content"`
+	}
+	_ = json.Unmarshal([]byte(gotPayload), &parsedPayload)
+	if parsedPayload.Username != "DubDesk Test" || parsedPayload.Content != "Роли серии" {
+		mu.Unlock()
+		t.Fatalf("unexpected payload_json: %q", gotPayload)
+	}
+	if !bytes.Equal(gotFileBytes, pngSample) || gotFileCT != "image/png" || gotFileName != "cast.png" {
+		mu.Unlock()
+		t.Fatalf("unexpected forwarded file: name=%q ct=%q len=%d", gotFileName, gotFileCT, len(gotFileBytes))
+	}
+	mu.Unlock()
+
+	// 2. Non-image upload returns 400.
+	code, _ = postForm(
+		"https://discord.com/api/webhooks/123456789012345678/valid_tok_123456",
+		"",
+		"notes.txt",
+		[]byte("hello plain text"),
+	)
+	if code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for non-image upload, got %d", code)
+	}
+
+	// 3. Invalid webhook URL returns 400.
+	code, _ = postForm(
+		"https://evil.example/api/webhooks/123456789012345678/valid_tok_123456",
+		"",
+		"cast.png",
+		pngSample,
+	)
+	if code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for disallowed webhook host, got %d", code)
+	}
+
+	// 4. Upstream redirect is rejected (502).
+	code, body = postForm(
+		"https://discord.com/api/webhooks/123456789012345678/redirect_tok_123",
+		"",
+		"cast.png",
+		pngSample,
+	)
+	if code != http.StatusBadGateway {
+		t.Fatalf("expected 502 when upstream redirects, got %d: %s", code, body)
+	}
+	if strings.Contains(body, "redirect_tok_123") {
+		t.Fatalf("error body must not leak webhook token: %s", body)
+	}
+
+	// 5. Upstream 404 returns 400 and never leaks the token string.
+	code, body = postForm(
+		"https://discord.com/api/webhooks/123456789012345678/missing_tok_123",
+		"",
+		"cast.png",
+		pngSample,
+	)
+	if code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for upstream 404, got %d: %s", code, body)
+	}
+	if strings.Contains(body, "missing_tok_123") {
+		t.Fatalf("error body must not leak webhook token: %s", body)
 	}
 }

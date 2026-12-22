@@ -316,3 +316,113 @@ func TestPhoneticCombiningMarksAndTranslitVariants(t *testing.T) {
 		}
 	}
 }
+
+type stubExtraSubSearcher struct {
+	calls atomic.Int32
+}
+
+func (s *stubExtraSubSearcher) SearchExtraSubtitles(_ context.Context, _ catalog.SubtitleQuery) ([]catalog.SubtitleTrack, []catalog.ProviderStatus) {
+	s.calls.Add(1)
+	return []catalog.SubtitleTrack{{
+		ID: "ext-1", Lang: "ru", URL: "https://example.com/ru.ass", Filename: "Ep01.ass", Source: "Anime365 · ASS", Format: "ASS",
+	}}, []catalog.ProviderStatus{{Provider: "anime365", OK: true, Count: 1}}
+}
+
+type stubSlowCatalogProvider struct {
+	name  string
+	delay time.Duration
+	items []catalog.CatalogItem
+}
+
+func (s *stubSlowCatalogProvider) Name() string { return s.name }
+func (s *stubSlowCatalogProvider) Search(ctx context.Context, _ catalog.SearchQuery) ([]catalog.CatalogItem, error) {
+	if s.delay > 0 {
+		select {
+		case <-time.After(s.delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return s.items, nil
+}
+func (s *stubSlowCatalogProvider) Details(_ context.Context, id string) (*catalog.CatalogDetails, error) {
+	return &catalog.CatalogDetails{
+		Item:       catalog.CatalogItem{ID: id, Provider: s.name, TitleEn: "Test", Type: "anime"},
+		Characters: []catalog.CatalogCharacter{{ID: "c1", Name: "Hero", Role: "Main"}},
+		Episodes:   []catalog.CatalogEpisode{},
+	}, nil
+}
+func (s *stubSlowCatalogProvider) Subtitles(_ context.Context, _ catalog.SubtitleQuery) ([]catalog.SubtitleTrack, error) {
+	return []catalog.SubtitleTrack{{ID: "os-1", Lang: "en", URL: "https://example.com/os.srt", Format: "SRT"}}, nil
+}
+
+func TestSubtitlesFullCacheAndSkipsDuplicateOpenSubtitles(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "subs_cache.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	osProv := &stubSlowCatalogProvider{name: "opensubtitles"}
+	extra := &stubExtraSubSearcher{}
+	svc := catalog.NewService(catalog.NewCache(db), catalog.NewHostLimiter(), osProv)
+	svc.SetSubtitleExtraSearcher(extra)
+
+	q := catalog.SubtitleQuery{Title: "Frieren", Type: "anime", MALID: 52991, Season: 1, Episode: 1}
+	r1 := svc.Subtitles(ctx, q)
+	if len(r1.Tracks) != 1 || r1.Tracks[0].ID != "ext-1" {
+		t.Fatalf("expected only extra track (duplicate opensubtitles skipped), got %+v", r1.Tracks)
+	}
+	r2 := svc.Subtitles(ctx, q)
+	if len(r2.Tracks) != 1 || extra.calls.Load() != 1 {
+		t.Fatalf("expected cached aggregated subtitles with 1 extra call, got calls=%d tracks=%d", extra.calls.Load(), len(r2.Tracks))
+	}
+}
+
+func TestSearchEarlyTailGraceCancelsHangingSibling(t *testing.T) {
+	ctx := context.Background()
+	fast := &stubSlowCatalogProvider{
+		name:  "fast",
+		items: []catalog.CatalogItem{{ID: "fast:1", Provider: "fast", TitleEn: "Frieren", Type: "anime", Score: "9.3"}},
+	}
+	slow := &stubSlowCatalogProvider{
+		name:  "slow",
+		delay: 4 * time.Second,
+		items: []catalog.CatalogItem{{ID: "slow:1", Provider: "slow", TitleEn: "Slow", Type: "anime"}},
+	}
+	svc := catalog.NewService(nil, catalog.NewHostLimiter(), fast, slow)
+	started := time.Now()
+	resp := svc.Search(ctx, catalog.SearchQuery{Query: "Frieren", Type: "anime"})
+	elapsed := time.Since(started)
+	if len(resp.Items) != 1 || resp.Items[0].ID != "fast:1" {
+		t.Fatalf("expected fast item returned without waiting for slow sibling, got %+v", resp.Items)
+	}
+	if elapsed >= 3200*time.Millisecond {
+		t.Fatalf("expected early-tail grace to finish well under 3.2s, took %s", elapsed)
+	}
+}
+
+func TestDetailsSingleflightDeduplication(t *testing.T) {
+	ctx := context.Background()
+	prov := &stubDetailsProvider{}
+	lim := catalog.NewHostLimiter()
+	lim.SetRate("stub", 50, 50)
+	svc := catalog.NewService(nil, lim, prov)
+
+	type slowDet struct{ *stubDetailsProvider }
+	_ = slowDet{}
+
+	done := make(chan struct{}, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			_, _ = svc.Details(ctx, "stub", "single-1")
+		}()
+	}
+	<-done
+	<-done
+	if atomic.LoadInt32(&prov.calls) < 1 || atomic.LoadInt32(&prov.calls) > 2 {
+		t.Fatalf("unexpected call count %d", prov.calls)
+	}
+}

@@ -47,7 +47,6 @@ var (
 
 	reJapaneseChars = regexp.MustCompile(`[ぁ-んァ-ヶ一-龯]`)
 	reRawWords      = regexp.MustCompile(`(?i)\b(?:raw|raws|jpn|japanese)\b`)
-	reOtherEpGuess  = regexp.MustCompile(`(?i)(?:s\d{1,2}[\s._\-]*e\d{1,3}|\d+x\d{1,3}|(?:^|[\s._\-\[(])(?:e|ep\.?[\s._\-]*|episode[\s._\-]*)?0?\d{1,3}(?:[\s._\-\])]|$))`)
 	rePlayerJSUrl   = regexp.MustCompile(`(?i)(?:\[(\d{3,4}p)\])?(https://[^\s"',<>]+?\.mp4/?(?:\?[^\s"',<>]*)?)`)
 	reCrunchyroll   = regexp.MustCompile(`(?i)\b(?:crunchyroll|subsplease|erai[-\s]?raws|cr\s*web-?dl)\b`)
 	reQualityDim    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(\d{3,4})\s*[x×]\s*(\d{3,4})(?:$|[^a-z0-9])`)
@@ -642,6 +641,53 @@ func FilterPlayerJSQualities(qualities []PlayerJSQuality) []PlayerJSQuality {
 	return filtered
 }
 
+// CollectPlayerJSQualities drops <480p streams, normalizes labels, deduplicates by height,
+// and returns all selectable >=480p variants sorted highest resolution first.
+func CollectPlayerJSQualities(qualities []PlayerJSQuality) []PlayerJSQuality {
+	type entry struct {
+		q PlayerJSQuality
+		h int
+	}
+	byHeight := make(map[int]entry, len(qualities))
+	var unknown []PlayerJSQuality
+	for _, q := range qualities {
+		h := ParseVideoQualityHeight(q.Quality)
+		if h == 0 {
+			h = ParseVideoQualityHeight(q.URL)
+		}
+		if h > 0 && h < 460 {
+			continue
+		}
+		if h == 0 {
+			unknown = append(unknown, q)
+			continue
+		}
+		lbl := NormalizeHeightToQualityLabel(h)
+		if lbl == "" {
+			lbl = q.Quality
+		}
+		if _, exists := byHeight[h]; !exists {
+			byHeight[h] = entry{
+				q: PlayerJSQuality{Quality: lbl, URL: q.URL},
+				h: h,
+			}
+		}
+	}
+	entries := make([]entry, 0, len(byHeight))
+	for _, e := range byHeight {
+		entries = append(entries, e)
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		return entries[i].h > entries[j].h
+	})
+	out := make([]PlayerJSQuality, 0, len(entries)+len(unknown))
+	for _, e := range entries {
+		out = append(out, e.q)
+	}
+	out = append(out, unknown...)
+	return out
+}
+
 // ParsePlayerJSQualityUrls extracts `[720p]https://...mp4` quality mappings from PlayerJS config strings.
 func ParsePlayerJSQualityUrls(rawFileSpec string) []PlayerJSQuality {
 	decoded := strings.TrimSpace(strings.ReplaceAll(rawFileSpec, "&amp;", "&"))
@@ -817,10 +863,22 @@ func isCrunchyrollVideoSource(src catalog.OnlineVideoSource) bool {
 		reCrunchyroll.MatchString(src.SourceSite)
 }
 
+func videoRankingTier(src catalog.OnlineVideoSource) int {
+	if !src.IsOriginalAudio {
+		return 6
+	}
+	subTier := videoSourcePriority(src)
+	if isYummyAnimeVideoSource(src) {
+		return subTier
+	}
+	return 3 + subTier
+}
+
 // DedupeAndSortVideoSources filters <480p (and drops 480p whenever >=720p is available),
-// deduplicates by StreamURL, orders original+no-subtitles first (prioritizing YummyAnime
-// and its official mirrors ru.yummyani.me / yummyanime.tv -> old.yummyani.me, then
-// seadex.moe / Crunchyroll / anisub.tv / nyaa.si -> others), then interleaves each tier by source site.
+// deduplicates by StreamURL, orders YummyAnime original-audio streams first (ru.yummyani.me /
+// yummyanime.tv -> old.yummyani.me; clean -> ru -> en) ahead of non-YummyAnime providers
+// (clean -> ru -> en; nyaa.si / anisub.tv / consumet -> others), prefers >=720p and higher
+// resolution before Crunchyroll tie-breakers, then interleaves each tier by source site.
 func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVideoSource {
 	kept := make([]RankedVideoCandidate, 0, len(items))
 	has720Plus := false
@@ -850,10 +908,10 @@ func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVid
 	}
 
 	sort.SliceStable(kept, func(i, j int) bool {
-		pi := videoSourcePriority(kept[i].Source)
-		pj := videoSourcePriority(kept[j].Source)
-		if pi != pj {
-			return pi < pj
+		ti := videoRankingTier(kept[i].Source)
+		tj := videoRankingTier(kept[j].Source)
+		if ti != tj {
+			return ti < tj
 		}
 		hi := sourceQualityHeight(kept[i].Source)
 		hj := sourceQualityHeight(kept[j].Source)
@@ -872,15 +930,15 @@ func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVid
 		if sdi != sdj {
 			return sdi
 		}
-		ci := isCrunchyrollVideoSource(kept[i].Source)
-		cj := isCrunchyrollVideoSource(kept[j].Source)
-		if ci != cj {
-			return ci
-		}
 		bi := sourceQualityBucket(hi)
 		bj := sourceQualityBucket(hj)
 		if bi != bj {
 			return bi < bj
+		}
+		ci := isCrunchyrollVideoSource(kept[i].Source)
+		cj := isCrunchyrollVideoSource(kept[j].Source)
+		if ci != cj {
+			return ci
 		}
 		if kept[i].Rank != kept[j].Rank {
 			return kept[i].Rank < kept[j].Rank
@@ -901,10 +959,10 @@ func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVid
 		ranked = append(ranked, src)
 	}
 
-	tiers := make(map[int][]catalog.OnlineVideoSource, 5)
+	tiers := make(map[int][]catalog.OnlineVideoSource, 7)
 	var tierOrder []int
 	for _, src := range ranked {
-		tier := videoSourcePriority(src)
+		tier := videoRankingTier(src)
 		if _, ok := tiers[tier]; !ok {
 			tierOrder = append(tierOrder, tier)
 		}

@@ -40,7 +40,6 @@ var allowedSubtitleHosts = []string{
 	"dl.subdl.com",
 	"subdl.com",
 	"raw.githubusercontent.com",
-	"archive.org",
 	"anisub.watchflix.tech",
 	"watchflix.tech",
 	"anisub.tv",

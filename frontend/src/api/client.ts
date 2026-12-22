@@ -38,6 +38,7 @@ export type SubtitleTrack = components['schemas']['SubtitleTrack'];
 export type SearchResponse = NonNullArrays<components['schemas']['SearchResponse']>;
 export type SubtitlesResponse = NonNullArrays<components['schemas']['SubtitlesResponse']>;
 export type OnlineVideoSource = NonNullArrays<components['schemas']['OnlineVideoSource']>;
+export type VideoQualityVariant = components['schemas']['VideoQualityVariant'];
 export type VideosResponse = NonNullArrays<components['schemas']['VideosResponse']>;
 export type OnlineAudioTrack = components['schemas']['OnlineAudioTrack'];
 export type AudioTracksResponse = NonNullArrays<components['schemas']['AudioTracksResponse']>;
@@ -111,7 +112,7 @@ export function normalizeSubtitlesResponse(raw: components['schemas']['Subtitles
 
 export function normalizeVideosResponse(raw: components['schemas']['VideosResponse']): VideosResponse {
   return {
-    sources: (raw.sources || []).map((s) => ({ ...s, tracks: s.tracks || [] })),
+    sources: (raw.sources || []).map((s) => ({ ...s, tracks: s.tracks || [], qualities: s.qualities || [] })),
     statuses: raw.statuses || [],
   };
 }
@@ -146,7 +147,7 @@ export function normalizeKPMirrorStreamResponse(
   raw: components['schemas']['KPMirrorStreamResponse']
 ): KPMirrorStreamResponse {
   return {
-    sources: (raw.sources || []).map((s) => ({ ...s, tracks: s.tracks || [] })),
+    sources: (raw.sources || []).map((s) => ({ ...s, tracks: s.tracks || [], qualities: s.qualities || [] })),
     subtitles: raw.subtitles || [],
     players: raw.players || [],
     statuses: raw.statuses || [],
@@ -289,4 +290,39 @@ export async function uploadCueTakeMultipart(
   }
   const raw = (await res.json()) as components['schemas']['CueDTO'];
   return { ...raw, takes: raw.takes || [] };
+}
+
+export async function sendDiscordWebhookMultipart(opts: {
+  webhookUrl: string;
+  imageBlob: Blob;
+  filename: string;
+  content?: string;
+  username?: string;
+}): Promise<{ ok: boolean }> {
+  const fd = new FormData();
+  fd.append('webhook_url', opts.webhookUrl.trim());
+  const file =
+    opts.imageBlob instanceof File
+      ? opts.imageBlob
+      : new File([opts.imageBlob], opts.filename, { type: opts.imageBlob.type || 'image/png' });
+  fd.append('file', file, opts.filename);
+  if (opts.content?.trim()) fd.append('content', opts.content.trim());
+  if (opts.username?.trim()) fd.append('username', opts.username.trim());
+  const res = await fetch('/api/integrations/discord/webhook', {
+    method: 'POST',
+    body: fd,
+  });
+  if (!res.ok) {
+    const raw = await res.text();
+    let msg = '';
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      msg = parsed.error || '';
+    } catch {
+      msg = raw.trim();
+    }
+    throw new Error(msg || 'Не удалось отправить в Discord');
+  }
+  const data = (await res.json()) as { ok?: boolean };
+  return { ok: Boolean(data.ok) };
 }

@@ -959,6 +959,7 @@ export interface components {
             kind?: string;
             label?: string;
             proxy_required?: boolean;
+            qualities?: components["schemas"]["VideoQualityVariant"][] | null;
             source_site?: string;
             url: string;
         };
@@ -1703,6 +1704,7 @@ export interface components {
             language?: string;
             provider: string;
             proxy_required: boolean;
+            qualities?: components["schemas"]["VideoQualityVariant"][] | null;
             quality?: string;
             referer?: string;
             /** Format: int64 */
@@ -1831,6 +1833,8 @@ export interface components {
             low_bitrate_720p?: boolean;
             /** Format: double */
             start_sec?: number;
+            /** Format: int64 */
+            target_height?: number;
         };
         StartHLSOutBody: {
             /**
@@ -2154,6 +2158,14 @@ export interface components {
             readonly $schema?: string;
             sources: components["schemas"]["OnlineVideoSource"][] | null;
         };
+        VideoQualityVariant: {
+            codec?: string;
+            /** Format: int64 */
+            height: number;
+            quality: string;
+            stream_type?: string;
+            stream_url: string;
+        };
         VideosResponse: {
             /**
              * Format: uri
@@ -2423,6 +2435,7 @@ export interface operations {
                 type?: string;
                 title?: string;
                 source?: string;
+                skip_fanart?: boolean;
             };
             header?: never;
             path?: never;
@@ -2737,6 +2750,7 @@ export interface operations {
                 season?: number;
                 episode?: number;
                 original_only?: boolean;
+                skip_check?: boolean;
             };
             header?: never;
             path?: never;

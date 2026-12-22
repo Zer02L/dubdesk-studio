@@ -37,6 +37,16 @@ export interface CharacterSyncInfo {
   source: string;
 }
 
+const GENERIC_SPEAKER_RE =
+  /^(?:мужчина|женщина|стражник|охранник|солдат|толпа|массовка|диктор|голос|реб[её]нок|прохожий|парень|девушка|старик|старуха|учитель|ученик|продавец|торговец|полицейский|доктор|врач|ведущий|narrator|guard|man|woman|crowd|voice|boy|girl|old\s+man|soldier|student|teacher)(?:\s*#?\d+)?$/i;
+
+function isGenericSpeakerName(name: string): boolean {
+  const cleaned = name.trim();
+  if (!cleaned) return true;
+  if (GENERIC_SPEAKER_RE.test(cleaned)) return true;
+  return /\s*#\d+$/.test(cleaned) || /\s+\d+$/.test(cleaned);
+}
+
 export function buildEpisodeSyncKey(
   projectId: string,
   season?: number,
@@ -204,6 +214,7 @@ export function useCharacterEnrichment(deps: {
     const missing = snap.characters.filter(
       (ch) =>
         !ch.avatar_url &&
+        !isGenericSpeakerName(ch.name) &&
         (epCharIds.size === 0 || epCharIds.has(ch.id)) &&
         !attemptedAvatarEnrich.has(`${snap.project.id}:${ch.id}`)
     );
@@ -224,6 +235,7 @@ export function useCharacterEnrichment(deps: {
               episode: ep?.episode_num || undefined,
               type: ep?.media_type || undefined,
               title: title || undefined,
+              skip_fanart: true,
             },
           },
         });
@@ -245,7 +257,7 @@ export function useCharacterEnrichment(deps: {
         }
       }
 
-      const toQuery = stillMissing.slice(0, 12);
+      const toQuery = stillMissing.slice(0, 8);
       for (const ch of toQuery) {
         attemptedAvatarEnrich.add(`${snap.project.id}:${ch.id}`);
       }
@@ -268,6 +280,7 @@ export function useCharacterEnrichment(deps: {
                     mal_id: ep?.mal_id || undefined,
                     anidb_id: ep?.anidb_id || undefined,
                     type: ep?.media_type || undefined,
+                    skip_fanart: true,
                   },
                 },
               });

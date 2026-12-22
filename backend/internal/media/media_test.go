@@ -507,3 +507,28 @@ func TestSyntheticFFmpegPipeline(t *testing.T) {
 		t.Fatalf("expected valid video and audio streams in rendered output: %+v", renderedProbe)
 	}
 }
+
+func TestBuildHLSArgsTargetHeights(t *testing.T) {
+	remux := BuildHLSArgs(HLSRequest{SourcePath: "in.mp4", ProxyDir: "/tmp/hls", Tier: Tier1Remux, TargetHeight: 0})
+	if !containsPair(remux, "-c:v", "copy") {
+		t.Fatalf("expected remux copy when TargetHeight=0, got %v", remux)
+	}
+
+	for _, tc := range []struct {
+		height int
+		scale  string
+		br     string
+	}{
+		{1080, `scale=-2:min(ih\,1080)`, "3500k"},
+		{720, `scale=-2:min(ih\,720)`, "1800k"},
+		{480, `scale=-2:min(ih\,480)`, "900k"},
+	} {
+		args := BuildHLSArgs(HLSRequest{SourcePath: "in.mp4", ProxyDir: "/tmp/hls", Tier: Tier1Remux, TargetHeight: tc.height})
+		if containsPair(args, "-c:v", "copy") {
+			t.Fatalf("expected transcode for TargetHeight=%d, got %v", tc.height, args)
+		}
+		if !containsPair(args, "-vf", tc.scale) || !containsPair(args, "-b:v", tc.br) {
+			t.Fatalf("expected -vf %s and -b:v %s for TargetHeight=%d, got %v", tc.scale, tc.br, tc.height, args)
+		}
+	}
+}

@@ -151,20 +151,14 @@ func rewriteHLSPlaylist(body []byte, baseURL *url.URL) ([]byte, error) {
 
 	if len(variants) > 0 {
 		minH := 0
-		has720 := false
-		has480 := false
+		has480Plus := false
 		for _, v := range variants {
-			if v.effH >= 720 {
-				has720 = true
+			if v.effH >= 480 {
+				has480Plus = true
 				break
 			}
-			if v.effH >= 480 {
-				has480 = true
-			}
 		}
-		if has720 {
-			minH = 720
-		} else if has480 {
+		if has480Plus {
 			minH = 480
 		}
 

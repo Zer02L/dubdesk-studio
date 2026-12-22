@@ -4,7 +4,6 @@ import {
   apiClient,
   normalizeCharacterSearchResponse,
   normalizeSnapshot,
-  normalizeSubtitlesResponse,
   normalizeVideosResponse,
   type CatalogDetails,
   type OnlineVideoSource,
@@ -71,6 +70,15 @@ export function useEpisodeDetails(opts: {
     }
     const arr = [...set].sort((a, b) => a - b);
     return arr.length > 0 ? arr : [1];
+  });
+
+  const seasonCounts = computed(() => {
+    const counts: Record<number, number> = {};
+    for (const ep of episodes.value) {
+      const s = ep.season && ep.season > 0 ? ep.season : 1;
+      counts[s] = (counts[s] || 0) + 1;
+    }
+    return counts;
   });
 
   const filteredEpisodes = computed(() => {
@@ -182,33 +190,29 @@ export function useEpisodeDetails(opts: {
     resetEpisodeMedia();
   }
 
-  async function loadVideos(): Promise<void> {
+  async function loadVideos(force = false): Promise<void> {
     if (!item.value) return;
     videosLoading.value = true;
     try {
-      const { data } = await apiClient.GET('/api/catalog/videos', {
-        params: {
-          query: {
-            title: item.value.title_en || item.value.title_ru,
-            title_en: item.value.title_en,
-            title_ru: item.value.title_ru,
-            title_romaji: item.value.title_romaji,
-            title_ja: item.value.title_ja,
-            imdb_id: item.value.imdb_id,
-            mal_id: item.value.mal_id,
-            anilibria_id: item.value.anilibria_id,
-            season: isMovie.value ? 0 : selectedSeason.value,
-            episode: isMovie.value ? 0 : selectedEpisode.value,
-            type: item.value.type,
-            original_only: true,
-          },
+      const norm = await catalogStore.fetchEpisodeVideos(
+        {
+          title: item.value.title_en || item.value.title_ru,
+          title_en: item.value.title_en,
+          title_ru: item.value.title_ru,
+          title_romaji: item.value.title_romaji,
+          title_ja: item.value.title_ja,
+          imdb_id: item.value.imdb_id,
+          mal_id: item.value.mal_id,
+          anilibria_id: item.value.anilibria_id,
+          season: isMovie.value ? 0 : selectedSeason.value,
+          episode: isMovie.value ? 0 : selectedEpisode.value,
+          type: item.value.type,
+          original_only: true,
         },
-      });
-      if (data) {
-        const norm = normalizeVideosResponse(data);
-        videos.value = norm.sources.filter((src) => !src.has_russian_dub);
-        videoStatuses.value = norm.statuses;
-      }
+        { force }
+      );
+      videos.value = norm.sources;
+      videoStatuses.value = norm.statuses;
     } finally {
       videosLoading.value = false;
     }
@@ -230,30 +234,26 @@ export function useEpisodeDetails(opts: {
     }
   }
 
-  async function loadSubtitles(): Promise<void> {
+  async function loadSubtitles(force = false): Promise<void> {
     if (!item.value) return;
     subsLoading.value = true;
     try {
-      const { data } = await apiClient.GET('/api/catalog/subtitles', {
-        params: {
-          query: {
-            title: item.value.title_en || item.value.title_ru,
-            title_en: item.value.title_en,
-            title_ru: item.value.title_ru,
-            imdb_id: item.value.imdb_id,
-            type: item.value.type,
-            mal_id: item.value.mal_id,
-            anilibria_id: item.value.anilibria_id,
-            season: isMovie.value ? 0 : selectedSeason.value,
-            episode: isMovie.value ? 0 : selectedEpisode.value,
-          },
+      const norm = await catalogStore.fetchEpisodeSubtitles(
+        {
+          title: item.value.title_en || item.value.title_ru,
+          title_en: item.value.title_en,
+          title_ru: item.value.title_ru,
+          imdb_id: item.value.imdb_id,
+          type: item.value.type,
+          mal_id: item.value.mal_id,
+          anilibria_id: item.value.anilibria_id,
+          season: isMovie.value ? 0 : selectedSeason.value,
+          episode: isMovie.value ? 0 : selectedEpisode.value,
         },
-      });
-      if (data) {
-        const norm = normalizeSubtitlesResponse(data);
-        subtitles.value = norm.tracks;
-        subStatuses.value = norm.statuses;
-      }
+        { force }
+      );
+      subtitles.value = norm.tracks;
+      subStatuses.value = norm.statuses;
     } finally {
       subsLoading.value = false;
     }
@@ -301,6 +301,9 @@ export function useEpisodeDetails(opts: {
       }
       projectStore.applySnapshot(normalizeSnapshot(data));
       await projectStore.refreshWorkload();
+      if (!asSecondary) {
+        catalogStore.activeSubtitleUrl = url;
+      }
       toastStore.success(asSecondary ? 'Второй язык привязан' : 'Субтитры импортированы в проект');
     } finally {
       importingSub.value = false;
@@ -479,6 +482,7 @@ export function useEpisodeDetails(opts: {
     episodes,
     characters,
     seasons,
+    seasonCounts,
     filteredEpisodes,
     availableEpisodes,
     filteredVideos,

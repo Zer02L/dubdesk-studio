@@ -2,12 +2,10 @@ package api
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"net/http"
 	"os/exec"
 	"strings"
-	"time"
 )
 
 func (s *Server) registerProxyRoutes() {
@@ -24,15 +22,9 @@ func (s *Server) handleProxyImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client := &http.Client{
-		Timeout: 8 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return errors.New("too many redirects")
-			}
-			_, verr := validateProxyURL(req.URL.String())
-			return verr
-		},
+	client := s.imageProxyClient
+	if client == nil {
+		client = newImageProxyClient()
 	}
 
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, parsed.String(), nil)
@@ -160,7 +152,8 @@ func (s *Server) handleProxyMedia(w http.ResponseWriter, r *http.Request) {
 		}
 		if bytes.Contains(rawBytes, []byte("<MPD")) {
 			track := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("track")))
-			hlsBytes, cerr := convertDASHToHLS(rawBytes, finalURL, track)
+			rep := strings.TrimSpace(r.URL.Query().Get("rep"))
+			hlsBytes, cerr := convertDASHToHLSRep(rawBytes, finalURL, track, rep)
 			if cerr != nil {
 				http.Error(w, cerr.Error(), http.StatusBadGateway)
 				return

@@ -236,6 +236,15 @@
           "proxy_required": {
             "type": "boolean"
           },
+          "qualities": {
+            "items": {
+              "$ref": "#/components/schemas/VideoQualityVariant"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "source_site": {
             "type": "string"
           },
@@ -2437,6 +2446,15 @@
           "proxy_required": {
             "type": "boolean"
           },
+          "qualities": {
+            "items": {
+              "$ref": "#/components/schemas/VideoQualityVariant"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "quality": {
             "type": "string"
           },
@@ -2868,6 +2886,10 @@
           "start_sec": {
             "format": "double",
             "type": "number"
+          },
+          "target_height": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -3739,6 +3761,33 @@
         ],
         "type": "object"
       },
+      "VideoQualityVariant": {
+        "additionalProperties": false,
+        "properties": {
+          "codec": {
+            "type": "string"
+          },
+          "height": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "quality": {
+            "type": "string"
+          },
+          "stream_type": {
+            "type": "string"
+          },
+          "stream_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "quality",
+          "height",
+          "stream_url"
+        ],
+        "type": "object"
+      },
       "VideosResponse": {
         "additionalProperties": false,
         "properties": {
@@ -4243,6 +4292,14 @@
             "name": "source",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "skip_fanart",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -4872,6 +4929,14 @@
             "explode": false,
             "in": "query",
             "name": "original_only",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "skip_check",
             "schema": {
               "type": "boolean"
             }

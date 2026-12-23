@@ -1224,8 +1224,8 @@ func FetchYIFYSubtitles(ctx context.Context, client *http.Client, baseURL, imdbI
 			rating, _ = strconv.Atoi(rm[1])
 		}
 		release := slug
-		if relm := reYifyRelease.FindStringSubmatch(rowHTML); len(relm) > 1 {
-			if cleaned := strings.Join(strings.Fields(html.UnescapeString(relm[1])), " "); cleaned != "" {
+		if relMatch := reYifyRelease.FindStringSubmatch(rowHTML); len(relMatch) > 1 {
+			if cleaned := strings.Join(strings.Fields(html.UnescapeString(relMatch[1])), " "); cleaned != "" {
 				release = cleaned
 			}
 		}

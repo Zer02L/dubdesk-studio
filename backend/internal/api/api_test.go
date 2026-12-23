@@ -1010,20 +1010,18 @@ func TestCharacterVoiceSampleEndpoint(t *testing.T) {
 		}
 	}
 
-	// 1. Without any video attached, endpoint returns 404.
-	noVidRes, err := http.Get(ts.URL + "/api/projects/" + pid + "/characters/" + spike.ID + "/voice-sample?index=0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = noVidRes.Body.Close()
-	if noVidRes.StatusCode != http.StatusNotFound {
-		t.Fatalf("expected 404 when no video attached, got %d", noVidRes.StatusCode)
-	}
-
 	ffmpegPath, ffprobePath := media.NewDetector("", "").ResolvePaths()
 	if ffmpegPath == "" || ffprobePath == "" {
 		if os.Getenv("DUBDESK_REQUIRE_FFMPEG") == "1" {
 			t.Fatalf("DUBDESK_REQUIRE_FFMPEG=1 but ffmpeg/ffprobe not found")
+		}
+		noFFmpegRes, err := http.Get(ts.URL + "/api/projects/" + pid + "/characters/" + spike.ID + "/voice-sample?index=0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = noFFmpegRes.Body.Close()
+		if noFFmpegRes.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 when ffmpeg unavailable, got %d", noFFmpegRes.StatusCode)
 		}
 		t.Skip("ffmpeg/ffprobe unavailable; skipping voice sample extraction test")
 	}
@@ -1035,6 +1033,16 @@ func TestCharacterVoiceSampleEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = cfgRes.Body.Close()
+
+	// 1. Without any video attached, endpoint returns 404.
+	noVidRes, err := http.Get(ts.URL + "/api/projects/" + pid + "/characters/" + spike.ID + "/voice-sample?index=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = noVidRes.Body.Close()
+	if noVidRes.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 when no video attached, got %d", noVidRes.StatusCode)
+	}
 
 	// 2. Generate 6s synthetic MP4 and upload via /media/upload.
 	mp4Path := filepath.Join(t.TempDir(), "voice_src.mp4")

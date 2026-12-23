@@ -32,18 +32,28 @@ func SubtitleCandidateScore(tr SubtitleTrack) float64 {
 	switch {
 	case strings.Contains(lowerSource, "anime365"):
 		score += 36
+	case strings.Contains(lowerSource, "animetosho"):
+		score += 26
 	case strings.Contains(lowerSource, "subdl"):
 		score += 24
+	case strings.Contains(lowerSource, "subf2m"):
+		score += 18
+	case strings.Contains(lowerSource, "yifysubtitles"):
+		score += 16
 	case strings.Contains(lowerSource, "opensubtitles"):
 		score += 12
 	case strings.Contains(lowerSource, "anisub"):
 		score += 14
-	case strings.Contains(lowerSource, "subtitlecat"), strings.Contains(lowerSource, "archive.org"):
+	case strings.Contains(lowerSource, "subtitlecat"):
 		score += 4
 	}
-	if reCrunchyrollSub.MatchString(tr.Filename) || reCrunchyrollSub.MatchString(tr.Source) {
+	lowerMeta := strings.ToLower(tr.Filename + " " + tr.Source)
+	switch {
+	case strings.Contains(lowerMeta, "crunchyroll"):
+		score += 32
+	case reCrunchyrollSub.MatchString(tr.Filename) || reCrunchyrollSub.MatchString(tr.Source):
 		score += 24
-	} else if reRuFansubGroup.MatchString(tr.Filename) {
+	case reRuFansubGroup.MatchString(tr.Filename):
 		score += 10
 	}
 	if tr.Downloads > 0 {
@@ -78,10 +88,17 @@ type Service struct {
 	detailsEnricher  DetailsEnricher
 	bestSubsFetcher  BestSubtitlesFetcher
 	subExtraSearcher SubtitleExtraSearcher
+	seasonalRec      SeasonalRecommender
 
 	searchMu       sync.Mutex
 	searchMem      map[string]cachedSearchEntry
 	searchInFlight map[string]*searchCall
+
+	detailsSF *ttlSingleflight[*CatalogDetails]
+	subsSF    *ttlSingleflight[SubtitlesResponse]
+	videosSF  *ttlSingleflight[VideosResponse]
+	charsSF   *ttlSingleflight[CharacterSearchResponse]
+	recSF     *ttlSingleflight[RecommendationsResponse]
 }
 
 type cachedSearchEntry struct {
@@ -107,6 +124,11 @@ func NewService(cache *Cache, limiter *HostLimiter, providers ...CatalogProvider
 		cacheTTL:       15 * time.Minute,
 		searchMem:      make(map[string]cachedSearchEntry),
 		searchInFlight: make(map[string]*searchCall),
+		detailsSF:      newTTLSingleflight[*CatalogDetails](128),
+		subsSF:         newTTLSingleflight[SubtitlesResponse](128),
+		videosSF:       newTTLSingleflight[VideosResponse](128),
+		charsSF:        newTTLSingleflight[CharacterSearchResponse](128),
+		recSF:          newTTLSingleflight[RecommendationsResponse](16),
 	}
 }
 
@@ -125,6 +147,7 @@ func (s *Service) SetBestSubtitlesFetcher(b BestSubtitlesFetcher) { s.bestSubsFe
 func (s *Service) SetSubtitleExtraSearcher(x SubtitleExtraSearcher) {
 	s.subExtraSearcher = x
 }
+func (s *Service) SetSeasonalRecommender(r SeasonalRecommender) { s.seasonalRec = r }
 
 func cloneSearchResponseCached(resp SearchResponse) SearchResponse {
 	items := make([]CatalogItem, len(resp.Items))
@@ -185,6 +208,21 @@ func (s *Service) Search(ctx context.Context, q SearchQuery) SearchResponse {
 	results := make([]provResult, len(s.providers))
 	var wg sync.WaitGroup
 
+	fanoutCtx, cancelFanout := context.WithCancel(ctx)
+	defer cancelFanout()
+	var (
+		graceOnce  sync.Once
+		graceMu    sync.Mutex
+		graceTimer *time.Timer
+	)
+	triggerGrace := func() {
+		graceOnce.Do(func() {
+			graceMu.Lock()
+			graceTimer = time.AfterFunc(1800*time.Millisecond, cancelFanout)
+			graceMu.Unlock()
+		})
+	}
+
 	ttl := s.cacheTTL
 	if normQuery == "" && ttl < time.Hour {
 		ttl = time.Hour
@@ -221,10 +259,13 @@ func (s *Service) Search(ctx context.Context, q SearchQuery) SearchResponse {
 						Count:     len(cached),
 					},
 				}
+				if len(cached) > 0 {
+					triggerGrace()
+				}
 				return
 			}
 
-			pctx, cancel := context.WithTimeout(ctx, s.timeout)
+			pctx, cancel := context.WithTimeout(fanoutCtx, s.timeout)
 			defer cancel()
 
 			if err := s.limiter.Wait(pctx, prov.Name()); err != nil {
@@ -267,9 +308,17 @@ func (s *Service) Search(ctx context.Context, q SearchQuery) SearchResponse {
 					Count:     len(items),
 				},
 			}
+			if len(items) > 0 {
+				triggerGrace()
+			}
 		}(i, p)
 	}
 	wg.Wait()
+	graceMu.Lock()
+	if graceTimer != nil {
+		graceTimer.Stop()
+	}
+	graceMu.Unlock()
 
 	resp := SearchResponse{
 		Items:    make([]CatalogItem, 0),
@@ -311,157 +360,216 @@ func (s *Service) Details(ctx context.Context, providerName, externalID string) 
 		return nil, fmt.Errorf("catalog: unknown provider %q", providerName)
 	}
 
-	cacheKey := fmt.Sprintf("details:v2:%s:%s", prov.Name(), externalID)
-	var cached CatalogDetails
-	if s.cache != nil && s.cache.Get(ctx, cacheKey, &cached) {
-		return &cached, nil
-	}
+	cacheKey := fmt.Sprintf("details:v4:%s:%s", prov.Name(), externalID)
+	det, _, err := s.detailsSF.Do(
+		ctx,
+		cacheKey,
+		s.cache != nil,
+		min(s.cacheTTL, 10*time.Minute),
+		func(d *CatalogDetails) bool { return d != nil && len(d.Characters) > 0 },
+		func(fctx context.Context) (*CatalogDetails, error) {
+			var cached CatalogDetails
+			if s.cache != nil && s.cache.Get(fctx, cacheKey, &cached) {
+				return &cached, nil
+			}
 
-	pctx, cancel := context.WithTimeout(ctx, 7*time.Second)
-	defer cancel()
-	if err := s.limiter.Wait(pctx, prov.Name()); err != nil {
-		return nil, err
-	}
+			pctx, cancel := context.WithTimeout(fctx, 7*time.Second)
+			defer cancel()
+			if err := s.limiter.Wait(pctx, prov.Name()); err != nil {
+				return nil, err
+			}
 
-	details, err := prov.Details(pctx, externalID)
-	if err != nil {
-		return nil, err
-	}
-	if s.detailsEnricher != nil && details != nil {
-		ectx, ecancel := context.WithTimeout(ctx, 10*time.Second)
-		if enriched, eerr := s.detailsEnricher.EnrichDetails(ectx, prov.Name(), externalID, details); eerr == nil && enriched != nil {
-			details = enriched
+			details, err := prov.Details(pctx, externalID)
+			if err != nil {
+				return nil, err
+			}
+			if s.detailsEnricher != nil && details != nil {
+				ectx, ecancel := context.WithTimeout(fctx, 10*time.Second)
+				if enriched, eerr := s.detailsEnricher.EnrichDetails(ectx, prov.Name(), externalID, details); eerr == nil && enriched != nil {
+					details = enriched
+				}
+				ecancel()
+			}
+			if s.cache != nil && details != nil && len(details.Characters) > 0 {
+				s.cache.Set(fctx, cacheKey, prov.Name(), details, s.cacheTTL)
+			}
+			return details, nil
+		},
+	)
+	return det, err
+}
+
+func cloneSubtitlesResponseCached(resp SubtitlesResponse) SubtitlesResponse {
+	tracks := make([]SubtitleTrack, len(resp.Tracks))
+	copy(tracks, resp.Tracks)
+	statuses := make([]ProviderStatus, len(resp.Statuses))
+	for i, st := range resp.Statuses {
+		if st.OK && st.Count > 0 {
+			st.Cached = true
 		}
-		ecancel()
+		statuses[i] = st
 	}
-	if s.cache != nil && details != nil && len(details.Characters) > 0 {
-		s.cache.Set(ctx, cacheKey, prov.Name(), details, s.cacheTTL)
-	}
-	return details, nil
+	return SubtitlesResponse{Tracks: tracks, Statuses: statuses}
 }
 
 // Subtitles fans out subtitle searches across all providers supporting subtitles.
 func (s *Service) Subtitles(ctx context.Context, q SubtitleQuery) SubtitlesResponse {
-	type subRes struct {
-		tracks []SubtitleTrack
-		status ProviderStatus
-	}
+	aggKey := fmt.Sprintf("subs:v6:%s:%s:%s:%s:%d:%d:%d",
+		strings.ToLower(strings.TrimSpace(q.Title)),
+		strings.ToLower(strings.TrimSpace(q.TitleEn)),
+		q.IMDbID, q.Type, q.MALID, q.Season, q.Episode,
+	)
+	resp, cachedHit, err := s.subsSF.Do(
+		ctx,
+		aggKey,
+		s.cache != nil,
+		10*time.Minute,
+		func(r SubtitlesResponse) bool { return len(r.Tracks) > 0 },
+		func(fctx context.Context) (SubtitlesResponse, error) {
+			var cachedAgg SubtitlesResponse
+			if s.cache != nil && s.cache.Get(fctx, aggKey, &cachedAgg) && len(cachedAgg.Tracks) > 0 {
+				return cloneSubtitlesResponseCached(cachedAgg), nil
+			}
 
-	var extraTracks []SubtitleTrack
-	var extraStatuses []ProviderStatus
-	var wgExtra sync.WaitGroup
-	if s.subExtraSearcher != nil {
-		wgExtra.Add(1)
-		go func() {
-			defer wgExtra.Done()
-			ectx, ecancel := context.WithTimeout(ctx, 9*time.Second)
-			defer ecancel()
-			extraTracks, extraStatuses = s.subExtraSearcher.SearchExtraSubtitles(ectx, q)
-		}()
-	}
+			type subRes struct {
+				tracks []SubtitleTrack
+				status ProviderStatus
+			}
 
-	results := make([]subRes, len(s.providers))
-	var wg sync.WaitGroup
-	for i, p := range s.providers {
-		wg.Add(1)
-		go func(idx int, prov CatalogProvider) {
-			defer wg.Done()
-			started := time.Now()
-			cacheKey := fmt.Sprintf("subs:v2:%s:%s:%s:%s:%s:%d:%d:%d", prov.Name(), strings.ToLower(q.Title), strings.ToLower(q.TitleEn), q.IMDbID, q.Type, q.MALID, q.Season, q.Episode)
-			var cached []SubtitleTrack
-			if s.cache != nil && s.cache.Get(ctx, cacheKey, &cached) {
-				results[idx] = subRes{
-					tracks: cached,
-					status: ProviderStatus{
-						Provider:  prov.Name(),
-						OK:        true,
-						Cached:    true,
-						LatencyMs: time.Since(started).Milliseconds(),
-						Count:     len(cached),
-					},
+			var extraTracks []SubtitleTrack
+			var extraStatuses []ProviderStatus
+			var wgExtra sync.WaitGroup
+			if s.subExtraSearcher != nil {
+				wgExtra.Add(1)
+				go func() {
+					defer wgExtra.Done()
+					ectx, ecancel := context.WithTimeout(fctx, 9*time.Second)
+					defer ecancel()
+					extraTracks, extraStatuses = s.subExtraSearcher.SearchExtraSubtitles(ectx, q)
+				}()
+			}
+
+			results := make([]subRes, len(s.providers))
+			var wg sync.WaitGroup
+			for i, p := range s.providers {
+				// SearchExtraSubtitles already queries OpenSubtitles Stremio v3 + REST.
+				if s.subExtraSearcher != nil && strings.EqualFold(p.Name(), "opensubtitles") {
+					results[i] = subRes{
+						status: ProviderStatus{Provider: p.Name(), OK: true, Count: 0},
+					}
+					continue
 				}
-				return
-			}
+				wg.Add(1)
+				go func(idx int, prov CatalogProvider) {
+					defer wg.Done()
+					started := time.Now()
+					cacheKey := fmt.Sprintf("subs:v4:%s:%s:%s:%s:%s:%d:%d:%d", prov.Name(), strings.ToLower(q.Title), strings.ToLower(q.TitleEn), q.IMDbID, q.Type, q.MALID, q.Season, q.Episode)
+					var cached []SubtitleTrack
+					if s.cache != nil && s.cache.Get(fctx, cacheKey, &cached) {
+						results[idx] = subRes{
+							tracks: cached,
+							status: ProviderStatus{
+								Provider:  prov.Name(),
+								OK:        true,
+								Cached:    true,
+								LatencyMs: time.Since(started).Milliseconds(),
+								Count:     len(cached),
+							},
+						}
+						return
+					}
 
-			pctx, cancel := context.WithTimeout(ctx, s.timeout)
-			defer cancel()
-			if err := s.limiter.Wait(pctx, prov.Name()); err != nil {
-				results[idx] = subRes{
-					status: ProviderStatus{Provider: prov.Name(), OK: false, LatencyMs: time.Since(started).Milliseconds(), Error: err.Error()},
+					pctx, cancel := context.WithTimeout(fctx, s.timeout)
+					defer cancel()
+					if err := s.limiter.Wait(pctx, prov.Name()); err != nil {
+						results[idx] = subRes{
+							status: ProviderStatus{Provider: prov.Name(), OK: false, LatencyMs: time.Since(started).Milliseconds(), Error: err.Error()},
+						}
+						return
+					}
+
+					tracks, err := prov.Subtitles(pctx, q)
+					if err != nil {
+						results[idx] = subRes{
+							status: ProviderStatus{Provider: prov.Name(), OK: false, LatencyMs: time.Since(started).Milliseconds(), Error: err.Error()},
+						}
+						return
+					}
+					if s.cache != nil && len(tracks) > 0 {
+						s.cache.Set(fctx, cacheKey, prov.Name(), tracks, s.cacheTTL)
+					}
+					results[idx] = subRes{
+						tracks: tracks,
+						status: ProviderStatus{
+							Provider:  prov.Name(),
+							OK:        true,
+							LatencyMs: time.Since(started).Milliseconds(),
+							Count:     len(tracks),
+						},
+					}
+				}(i, p)
+			}
+			wg.Wait()
+			wgExtra.Wait()
+
+			out := SubtitlesResponse{
+				Tracks:   make([]SubtitleTrack, 0),
+				Statuses: make([]ProviderStatus, 0, len(results)+len(extraStatuses)),
+			}
+			seenURLs := make(map[string]struct{})
+			for _, r := range results {
+				out.Statuses = append(out.Statuses, r.status)
+				for _, t := range r.tracks {
+					if t.URL == "" {
+						continue
+					}
+					if _, ok := seenURLs[t.URL]; ok {
+						continue
+					}
+					seenURLs[t.URL] = struct{}{}
+					out.Tracks = append(out.Tracks, t)
 				}
-				return
 			}
-
-			tracks, err := prov.Subtitles(pctx, q)
-			if err != nil {
-				results[idx] = subRes{
-					status: ProviderStatus{Provider: prov.Name(), OK: false, LatencyMs: time.Since(started).Milliseconds(), Error: err.Error()},
+			out.Statuses = append(out.Statuses, extraStatuses...)
+			for _, t := range extraTracks {
+				if t.URL == "" {
+					continue
 				}
-				return
+				if _, ok := seenURLs[t.URL]; ok {
+					continue
+				}
+				seenURLs[t.URL] = struct{}{}
+				out.Tracks = append(out.Tracks, t)
 			}
-			if s.cache != nil && len(tracks) > 0 {
-				s.cache.Set(ctx, cacheKey, prov.Name(), tracks, s.cacheTTL)
+			subLangRank := func(lang string) int {
+				switch strings.ToLower(lang) {
+				case "ru":
+					return 0
+				case "en":
+					return 1
+				default:
+					return 2
+				}
 			}
-			results[idx] = subRes{
-				tracks: tracks,
-				status: ProviderStatus{
-					Provider:  prov.Name(),
-					OK:        true,
-					LatencyMs: time.Since(started).Milliseconds(),
-					Count:     len(tracks),
-				},
+			sort.SliceStable(out.Tracks, func(i, j int) bool {
+				li, lj := subLangRank(out.Tracks[i].Lang), subLangRank(out.Tracks[j].Lang)
+				if li != lj {
+					return li < lj
+				}
+				return SubtitleCandidateScore(out.Tracks[i]) > SubtitleCandidateScore(out.Tracks[j])
+			})
+			if s.cache != nil && len(out.Tracks) > 0 {
+				s.cache.Set(fctx, aggKey, "subtitles", out, s.cacheTTL)
 			}
-		}(i, p)
+			return out, nil
+		},
+	)
+	if err != nil {
+		return SubtitlesResponse{Tracks: []SubtitleTrack{}, Statuses: []ProviderStatus{}}
 	}
-	wg.Wait()
-	wgExtra.Wait()
-
-	resp := SubtitlesResponse{
-		Tracks:   make([]SubtitleTrack, 0),
-		Statuses: make([]ProviderStatus, 0, len(results)+len(extraStatuses)),
+	if cachedHit {
+		return cloneSubtitlesResponseCached(resp)
 	}
-	seenURLs := make(map[string]struct{})
-	for _, r := range results {
-		resp.Statuses = append(resp.Statuses, r.status)
-		for _, t := range r.tracks {
-			if t.URL == "" {
-				continue
-			}
-			if _, ok := seenURLs[t.URL]; ok {
-				continue
-			}
-			seenURLs[t.URL] = struct{}{}
-			resp.Tracks = append(resp.Tracks, t)
-		}
-	}
-	resp.Statuses = append(resp.Statuses, extraStatuses...)
-	for _, t := range extraTracks {
-		if t.URL == "" {
-			continue
-		}
-		if _, ok := seenURLs[t.URL]; ok {
-			continue
-		}
-		seenURLs[t.URL] = struct{}{}
-		resp.Tracks = append(resp.Tracks, t)
-	}
-	subLangRank := func(lang string) int {
-		switch strings.ToLower(lang) {
-		case "ru":
-			return 0
-		case "en":
-			return 1
-		default:
-			return 2
-		}
-	}
-	sort.SliceStable(resp.Tracks, func(i, j int) bool {
-		li, lj := subLangRank(resp.Tracks[i].Lang), subLangRank(resp.Tracks[j].Lang)
-		if li != lj {
-			return li < lj
-		}
-		return SubtitleCandidateScore(resp.Tracks[i]) > SubtitleCandidateScore(resp.Tracks[j])
-	})
 	return resp
 }
 
@@ -478,7 +586,7 @@ func (s *Service) SearchVideos(ctx context.Context, q VideoQuery) VideosResponse
 			q.Episode = 1
 		}
 	}
-	cacheKey := fmt.Sprintf("videos:v6:%s:%s:%s:%s:%s:%s:%s:%d:%d:%d:%d:%v",
+	cacheKey := fmt.Sprintf("videos:v10:%s:%s:%s:%s:%s:%s:%s:%d:%d:%d:%d:%v",
 		strings.ToLower(strings.TrimSpace(q.Title)),
 		strings.ToLower(strings.TrimSpace(q.TitleEn)),
 		strings.ToLower(strings.TrimSpace(q.TitleRu)),
@@ -486,32 +594,45 @@ func (s *Service) SearchVideos(ctx context.Context, q VideoQuery) VideosResponse
 		strings.ToLower(strings.TrimSpace(q.TitleJa)),
 		q.IMDbID, q.Type, q.MALID, q.AniLibriaID, q.Season, q.Episode, q.OriginalOnly,
 	)
-	var cached VideosResponse
-	if s.cache != nil && s.cache.Get(ctx, cacheKey, &cached) {
-		return cached
-	}
-	vctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	sources, statuses, err := s.videoDiscoverer.SearchVideos(vctx, q)
+	resp, _, err := s.videosSF.Do(
+		ctx,
+		cacheKey,
+		s.cache != nil,
+		10*time.Minute,
+		func(r VideosResponse) bool { return len(r.Sources) > 0 },
+		func(fctx context.Context) (VideosResponse, error) {
+			var cached VideosResponse
+			if s.cache != nil && s.cache.Get(fctx, cacheKey, &cached) {
+				return cached, nil
+			}
+			vctx, cancel := context.WithTimeout(fctx, 12*time.Second)
+			defer cancel()
+			sources, statuses, verr := s.videoDiscoverer.SearchVideos(vctx, q)
+			if verr != nil {
+				return VideosResponse{
+					Sources: []OnlineVideoSource{},
+					Statuses: []ProviderStatus{{
+						Provider: "video_discovery",
+						OK:       false,
+						Error:    verr.Error(),
+					}},
+				}, nil
+			}
+			if sources == nil {
+				sources = []OnlineVideoSource{}
+			}
+			if statuses == nil {
+				statuses = []ProviderStatus{}
+			}
+			out := VideosResponse{Sources: sources, Statuses: statuses}
+			if s.cache != nil && len(sources) > 0 {
+				s.cache.Set(fctx, cacheKey, "videos", out, 10*time.Minute)
+			}
+			return out, nil
+		},
+	)
 	if err != nil {
-		return VideosResponse{
-			Sources: []OnlineVideoSource{},
-			Statuses: []ProviderStatus{{
-				Provider: "video_discovery",
-				OK:       false,
-				Error:    err.Error(),
-			}},
-		}
-	}
-	if sources == nil {
-		sources = []OnlineVideoSource{}
-	}
-	if statuses == nil {
-		statuses = []ProviderStatus{}
-	}
-	resp := VideosResponse{Sources: sources, Statuses: statuses}
-	if s.cache != nil && len(sources) > 0 {
-		s.cache.Set(ctx, cacheKey, "videos", resp, 10*time.Minute)
+		return VideosResponse{Sources: []OnlineVideoSource{}, Statuses: []ProviderStatus{}}
 	}
 	return resp
 }
@@ -527,7 +648,7 @@ func (s *Service) SearchAudio(ctx context.Context, q AudioQuery) AudioTracksResp
 	if q.Episode <= 0 {
 		q.Episode = 1
 	}
-	cacheKey := fmt.Sprintf("audio:v2:%s:%s:%s:%d:%d:%d:%d",
+	cacheKey := fmt.Sprintf("audio:v3:%s:%s:%s:%d:%d:%d:%d",
 		strings.ToLower(strings.TrimSpace(q.Title)),
 		strings.ToLower(strings.TrimSpace(q.TitleEn)),
 		strings.ToLower(strings.TrimSpace(q.TitleRu)),
@@ -568,33 +689,169 @@ func (s *Service) SearchCharacters(ctx context.Context, q CharacterSearchQuery) 
 	if s.charSearcher == nil {
 		return CharacterSearchResponse{Characters: []CharacterSearchResult{}, Source: "disabled"}
 	}
-	cacheKey := fmt.Sprintf("chars:v7:%s:%d:%d:%s:%d:%d:%s:%s",
+	cacheKey := fmt.Sprintf("chars:v9:%s:%d:%d:%s:%d:%d:%s:%s:%v",
 		strings.ToLower(strings.TrimSpace(q.Query)),
 		q.MALID, q.AniDBID,
 		q.IMDbID, q.Season, q.Episode, q.Type,
 		strings.ToLower(strings.TrimSpace(q.Title)),
+		q.SkipFanArt,
 	)
-	var cached CharacterSearchResponse
-	if s.cache != nil && s.cache.Get(ctx, cacheKey, &cached) {
-		return cached
+	resp, _, err := s.charsSF.Do(
+		ctx,
+		cacheKey,
+		s.cache != nil,
+		15*time.Minute,
+		func(r CharacterSearchResponse) bool { return len(r.Characters) > 0 },
+		func(fctx context.Context) (CharacterSearchResponse, error) {
+			var cached CharacterSearchResponse
+			if s.cache != nil && s.cache.Get(fctx, cacheKey, &cached) {
+				return cached, nil
+			}
+			cctx, cancel := context.WithTimeout(fctx, 10*time.Second)
+			defer cancel()
+			out, cerr := s.charSearcher.SearchCharacters(cctx, q)
+			if cerr != nil || out == nil {
+				errMsg := ""
+				if cerr != nil {
+					errMsg = cerr.Error()
+				}
+				return CharacterSearchResponse{Characters: []CharacterSearchResult{}, Warning: errMsg}, nil
+			}
+			if out.Characters == nil {
+				out.Characters = []CharacterSearchResult{}
+			}
+			if s.cache != nil && len(out.Characters) > 0 {
+				s.cache.Set(fctx, cacheKey, "characters", *out, 15*time.Minute)
+			}
+			return *out, nil
+		},
+	)
+	if err != nil {
+		return CharacterSearchResponse{Characters: []CharacterSearchResult{}, Warning: err.Error()}
 	}
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	resp, err := s.charSearcher.SearchCharacters(cctx, q)
-	if err != nil || resp == nil {
-		errMsg := ""
-		if err != nil {
-			errMsg = err.Error()
+	return resp
+}
+
+// Recommendations returns recently completed anime from the previous count broadcast seasons.
+func (s *Service) Recommendations(ctx context.Context, seasonsCount, limit int) RecommendationsResponse {
+	if seasonsCount <= 0 {
+		seasonsCount = 3
+	}
+	if seasonsCount > 4 {
+		seasonsCount = 4
+	}
+	if limit <= 0 {
+		limit = 24
+	}
+	if limit > 40 {
+		limit = 40
+	}
+
+	windows := RecentCompletedAnimeSeasons(time.Now().UTC(), seasonsCount)
+	if s.seasonalRec == nil {
+		return RecommendationsResponse{
+			Seasons: windows,
+			Items:   []CatalogItem{},
+			Status: ProviderStatus{
+				Provider: "recommendations",
+				OK:       true,
+				Count:    0,
+			},
 		}
-		return CharacterSearchResponse{Characters: []CharacterSearchResult{}, Warning: errMsg}
 	}
-	if resp.Characters == nil {
-		resp.Characters = []CharacterSearchResult{}
+
+	keys := make([]string, len(windows))
+	for i, w := range windows {
+		keys[i] = w.Key
 	}
-	if s.cache != nil && len(resp.Characters) > 0 {
-		s.cache.Set(ctx, cacheKey, "characters", *resp, 15*time.Minute)
+	cacheKey := fmt.Sprintf("rec:v1:%s:%d", strings.Join(keys, ","), limit)
+
+	cloneCached := func(resp RecommendationsResponse) RecommendationsResponse {
+		items := make([]CatalogItem, len(resp.Items))
+		copy(items, resp.Items)
+		seasons := make([]SeasonWindow, len(resp.Seasons))
+		copy(seasons, resp.Seasons)
+		st := resp.Status
+		if st.OK && len(items) > 0 {
+			st.Cached = true
+		}
+		return RecommendationsResponse{Seasons: seasons, Items: items, Status: st}
 	}
-	return *resp
+
+	resp, cachedHit, err := s.recSF.Do(
+		ctx,
+		cacheKey,
+		s.cache != nil,
+		15*time.Minute,
+		func(r RecommendationsResponse) bool { return len(r.Items) > 0 },
+		func(fctx context.Context) (RecommendationsResponse, error) {
+			started := time.Now()
+			var cached RecommendationsResponse
+			if s.cache != nil && s.cache.Get(fctx, cacheKey, &cached) && len(cached.Items) > 0 {
+				cached.Status.Cached = true
+				cached.Status.LatencyMs = time.Since(started).Milliseconds()
+				if cached.Seasons == nil {
+					cached.Seasons = windows
+				}
+				return cloneCached(cached), nil
+			}
+
+			rctx, cancel := context.WithTimeout(fctx, 7*time.Second)
+			defer cancel()
+			items, rerr := s.seasonalRec.RecentCompletedAnime(rctx, windows, limit)
+			if rerr != nil {
+				return RecommendationsResponse{
+					Seasons: windows,
+					Items:   []CatalogItem{},
+					Status: ProviderStatus{
+						Provider:  "recommendations",
+						OK:        false,
+						LatencyMs: time.Since(started).Milliseconds(),
+						Error:     rerr.Error(),
+						Count:     0,
+					},
+				}, nil
+			}
+			if items == nil {
+				items = []CatalogItem{}
+			}
+			out := RecommendationsResponse{
+				Seasons: windows,
+				Items:   items,
+				Status: ProviderStatus{
+					Provider:  "recommendations",
+					OK:        true,
+					LatencyMs: time.Since(started).Milliseconds(),
+					Count:     len(items),
+				},
+			}
+			if s.cache != nil && len(items) > 0 {
+				s.cache.Set(fctx, cacheKey, "recommendations", out, 2*time.Hour)
+			}
+			return out, nil
+		},
+	)
+	if err != nil {
+		return RecommendationsResponse{
+			Seasons: windows,
+			Items:   []CatalogItem{},
+			Status: ProviderStatus{
+				Provider: "recommendations",
+				OK:       false,
+				Error:    err.Error(),
+			},
+		}
+	}
+	if resp.Seasons == nil {
+		resp.Seasons = windows
+	}
+	if resp.Items == nil {
+		resp.Items = []CatalogItem{}
+	}
+	if cachedHit {
+		return cloneCached(resp)
+	}
+	return resp
 }
 
 // FetchBestSubtitles downloads the highest-scoring RU primary and EN secondary subtitle files.

@@ -11,15 +11,15 @@ import (
 
 // ProjectExport describes a self-contained project snapshot using relative POSIX paths only.
 type ProjectExport struct {
-	Title          string
-	FPSNum         int64
-	FPSDen         int64
-	DurationMs     int64
-	VideoRelPath   string // e.g., "media/source.mkv"
-	MERelPath      string // e.g., "media/me_instrumental.flac"
-	SampleRate     int64
-	Cues           []CueExport
-	Tracks         []TrackExport
+	Title        string
+	FPSNum       int64
+	FPSDen       int64
+	DurationMs   int64
+	VideoRelPath string // e.g., "media/source.mkv"
+	MERelPath    string // e.g., "media/me_instrumental.flac"
+	SampleRate   int64
+	Cues         []CueExport
+	Tracks       []TrackExport
 }
 
 // CueExport describes one cue line for REAPER markers/regions/notes and OTIO markers.

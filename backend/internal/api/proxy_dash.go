@@ -281,6 +281,10 @@ func buildDASHMediaPlaylist(repBase *url.URL, rep mpdRepresentation, tmpl *mpdSe
 }
 
 func convertDASHToHLS(body []byte, baseURL *url.URL, track string) ([]byte, error) {
+	return convertDASHToHLSRep(body, baseURL, track, "")
+}
+
+func convertDASHToHLSRep(body []byte, baseURL *url.URL, track, repID string) ([]byte, error) {
 	if baseURL == nil {
 		return nil, errors.New("missing base URL for DASH manifest")
 	}
@@ -363,23 +367,16 @@ func convertDASHToHLS(body []byte, baseURL *url.URL, track string) ([]byte, erro
 	}
 
 	minH := 0
-	has720 := false
-	has480 := false
+	has480Plus := false
 	for _, vr := range videoReps {
-		if vr.effH >= 720 {
-			has720 = true
+		if vr.effH >= 480 {
+			has480Plus = true
 			break
 		}
-		if vr.effH >= 480 {
-			has480 = true
-		}
 	}
-	switch {
-	case has720:
-		minH = 720
-	case has480:
+	if has480Plus {
 		minH = 480
-	default:
+	} else {
 		// Reject purely <480p manifests when dimensions are explicit.
 		allExplicitSub480 := true
 		for _, vr := range videoReps {
@@ -406,7 +403,20 @@ func convertDASHToHLS(body []byte, baseURL *url.URL, track string) ([]byte, erro
 		}
 		return filteredVideos[i].rep.Bandwidth > filteredVideos[j].rep.Bandwidth
 	})
-	bestVideo := filteredVideos[0]
+	dedupedVideos := make([]selectedRep, 0, len(filteredVideos))
+	seenHeights := make(map[int]struct{}, len(filteredVideos))
+	for _, vr := range filteredVideos {
+		if vr.effH > 0 {
+			if _, exists := seenHeights[vr.effH]; exists {
+				continue
+			}
+			seenHeights[vr.effH] = struct{}{}
+		}
+		dedupedVideos = append(dedupedVideos, vr)
+	}
+	if len(dedupedVideos) == 0 {
+		return nil, errors.New("DASH manifest contains no usable video representation")
+	}
 
 	var bestAudio *selectedRep
 	if len(audioReps) > 0 {
@@ -423,7 +433,16 @@ func convertDASHToHLS(body []byte, baseURL *url.URL, track string) ([]byte, erro
 
 	switch track {
 	case "video":
-		return buildDASHMediaPlaylist(bestVideo.repBase, bestVideo.rep, bestVideo.tmpl, totalDurSec)
+		chosen := dedupedVideos[0]
+		if repID != "" {
+			for _, vr := range dedupedVideos {
+				if vr.rep.ID == repID {
+					chosen = vr
+					break
+				}
+			}
+		}
+		return buildDASHMediaPlaylist(chosen.repBase, chosen.rep, chosen.tmpl, totalDurSec)
 	case "audio":
 		if bestAudio == nil {
 			return nil, errors.New("DASH manifest contains no audio representation")
@@ -432,8 +451,10 @@ func convertDASHToHLS(body []byte, baseURL *url.URL, track string) ([]byte, erro
 	}
 
 	// Validate segments in the master request too so disallowed segment hosts fail fast.
-	if _, err := buildDASHMediaPlaylist(bestVideo.repBase, bestVideo.rep, bestVideo.tmpl, totalDurSec); err != nil {
-		return nil, err
+	for _, vr := range dedupedVideos {
+		if _, err := buildDASHMediaPlaylist(vr.repBase, vr.rep, vr.tmpl, totalDurSec); err != nil {
+			return nil, err
+		}
 	}
 	if bestAudio != nil {
 		if _, err := buildDASHMediaPlaylist(bestAudio.repBase, bestAudio.rep, bestAudio.tmpl, totalDurSec); err != nil {
@@ -442,37 +463,42 @@ func convertDASHToHLS(body []byte, baseURL *url.URL, track string) ([]byte, erro
 	}
 
 	escapedMPD := url.QueryEscape(baseURL.String())
-	bw := bestVideo.rep.Bandwidth
-	if bw <= 0 {
-		bw = 1500000
-	}
-	var codecs []string
-	if bestVideo.rep.Codecs != "" {
-		codecs = append(codecs, bestVideo.rep.Codecs)
-	}
-	if bestAudio != nil {
-		bw += bestAudio.rep.Bandwidth
-		if bestAudio.rep.Codecs != "" {
-			codecs = append(codecs, bestAudio.rep.Codecs)
-		}
-	}
-
 	var out strings.Builder
 	out.WriteString("#EXTM3U\n#EXT-X-VERSION:7\n")
 	if bestAudio != nil {
 		fmt.Fprintf(&out, `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Original",DEFAULT=YES,AUTOSELECT=YES,URI="/api/proxy/media?mode=stream&track=audio&url=%s"`+"\n", escapedMPD)
 	}
-	fmt.Fprintf(&out, "#EXT-X-STREAM-INF:BANDWIDTH=%d", bw)
-	if bestVideo.rep.Width > 0 && bestVideo.rep.Height > 0 {
-		fmt.Fprintf(&out, ",RESOLUTION=%dx%d", bestVideo.rep.Width, bestVideo.rep.Height)
+	for _, vr := range dedupedVideos {
+		bw := vr.rep.Bandwidth
+		if bw <= 0 {
+			bw = 1500000
+		}
+		var codecs []string
+		if vr.rep.Codecs != "" {
+			codecs = append(codecs, vr.rep.Codecs)
+		}
+		if bestAudio != nil {
+			bw += bestAudio.rep.Bandwidth
+			if bestAudio.rep.Codecs != "" {
+				codecs = append(codecs, bestAudio.rep.Codecs)
+			}
+		}
+		fmt.Fprintf(&out, "#EXT-X-STREAM-INF:BANDWIDTH=%d", bw)
+		if vr.rep.Width > 0 && vr.rep.Height > 0 {
+			fmt.Fprintf(&out, ",RESOLUTION=%dx%d", vr.rep.Width, vr.rep.Height)
+		}
+		if len(codecs) > 0 {
+			fmt.Fprintf(&out, `,CODECS="%s"`, strings.Join(codecs, ","))
+		}
+		if bestAudio != nil {
+			out.WriteString(`,AUDIO="aud"`)
+		}
+		out.WriteByte('\n')
+		if vr.rep.ID != "" {
+			fmt.Fprintf(&out, "/api/proxy/media?mode=stream&track=video&rep=%s&url=%s\n", url.QueryEscape(vr.rep.ID), escapedMPD)
+		} else {
+			fmt.Fprintf(&out, "/api/proxy/media?mode=stream&track=video&url=%s\n", escapedMPD)
+		}
 	}
-	if len(codecs) > 0 {
-		fmt.Fprintf(&out, `,CODECS="%s"`, strings.Join(codecs, ","))
-	}
-	if bestAudio != nil {
-		out.WriteString(`,AUDIO="aud"`)
-	}
-	out.WriteByte('\n')
-	fmt.Fprintf(&out, "/api/proxy/media?mode=stream&track=video&url=%s\n", escapedMPD)
 	return []byte(out.String()), nil
 }

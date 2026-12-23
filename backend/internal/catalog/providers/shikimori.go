@@ -5,13 +5,114 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 )
+
+var (
+	reShikiBBTag     = regexp.MustCompile(`(?i)\[/?(?:character|anime|manga|person|url|spoiler|quote|b|i|u|s|size|color|center|right|left|img)(?:=[^\]]*)?\]`)
+	reShikiMultiSp   = regexp.MustCompile(`[ \t]{2,}`)
+	reShikiMultiLine = regexp.MustCompile(`\n{3,}`)
+)
+
+func formatShikimoriScore(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if f, err := strconv.ParseFloat(trimmed, 64); err == nil && f > 0 {
+		return fmt.Sprintf("%.2f", f)
+	}
+	return trimmed
+}
+
+func cleanShikimoriBBCode(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	cleaned := strings.ReplaceAll(raw, "\r\n", "\n")
+	cleaned = reShikiBBTag.ReplaceAllString(cleaned, "")
+	lines := strings.Split(cleaned, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimSpace(reShikiMultiSp.ReplaceAllString(line, " "))
+	}
+	cleaned = strings.Join(lines, "\n")
+	cleaned = reShikiMultiLine.ReplaceAllString(cleaned, "\n\n")
+	return strings.TrimSpace(cleaned)
+}
+
+func resolveItemSeasonWindow(airedOn, releasedOn string, windows []catalog.SeasonWindow) (string, string) {
+	names := [4]string{"winter", "spring", "summer", "fall"}
+	labels := [4]string{"Зима", "Весна", "Лето", "Осень"}
+	byKey := make(map[string]catalog.SeasonWindow, len(windows))
+	for _, w := range windows {
+		byKey[w.Key] = w
+	}
+
+	parseDate := func(raw string) (time.Time, bool) {
+		raw = strings.TrimSpace(raw)
+		if len(raw) < 10 {
+			return time.Time{}, false
+		}
+		t, err := time.Parse("2006-01-02", raw[:10])
+		if err != nil {
+			return time.Time{}, false
+		}
+		return t, true
+	}
+
+	snappedKey := func(t time.Time) (int, int) {
+		y, m, d := t.Year(), int(t.Month()), t.Day()
+		switch {
+		case m == 12 && d >= 24:
+			return y + 1, 0
+		case m == 3 && d >= 26:
+			return y, 1
+		case m == 6 && d >= 26:
+			return y, 2
+		case m == 9 && d >= 26:
+			return y, 3
+		default:
+			return y, (m - 1) / 3
+		}
+	}
+
+	if t, ok := parseDate(airedOn); ok {
+		sy, sq := snappedKey(t)
+		sKey := fmt.Sprintf("%s_%d", names[sq], sy)
+		if w, hit := byKey[sKey]; hit {
+			return w.Key, w.Label
+		}
+		ry, rq := t.Year(), (int(t.Month())-1)/3
+		rKey := fmt.Sprintf("%s_%d", names[rq], ry)
+		if w, hit := byKey[rKey]; hit {
+			return w.Key, w.Label
+		}
+		if rt, rok := parseDate(releasedOn); rok {
+			ey, eq := rt.Year(), (int(rt.Month())-1)/3
+			eKey := fmt.Sprintf("%s_%d", names[eq], ey)
+			if w, hit := byKey[eKey]; hit {
+				return w.Key, w.Label
+			}
+		}
+		return rKey, fmt.Sprintf("%s %d", labels[rq], ry)
+	}
+	if rt, ok := parseDate(releasedOn); ok {
+		ry, rq := rt.Year(), (int(rt.Month())-1)/3
+		rKey := fmt.Sprintf("%s_%d", names[rq], ry)
+		if w, hit := byKey[rKey]; hit {
+			return w.Key, w.Label
+		}
+		return rKey, fmt.Sprintf("%s %d", labels[rq], ry)
+	}
+	return "", ""
+}
 
 // Shikimori implements CatalogProvider for shikimori.io JSON API.
 type Shikimori struct {
@@ -74,9 +175,10 @@ func (s *Shikimori) Search(ctx context.Context, q catalog.SearchQuery) ([]catalo
 				poster = s.BaseURL + a.Image.Original
 			}
 		}
+		score := formatShikimoriScore(a.Score)
 		var scoreSources []catalog.CatalogScoreSource
-		if strings.TrimSpace(a.Score) != "" {
-			scoreSources = []catalog.CatalogScoreSource{{Source: "shikimori", Label: "Shikimori", Score: a.Score}}
+		if score != "" {
+			scoreSources = []catalog.CatalogScoreSource{{Source: "shikimori", Label: "Shikimori", Score: score}}
 		}
 		items = append(items, catalog.CatalogItem{
 			ID:            fmt.Sprintf("shikimori:%d", a.ID),
@@ -89,7 +191,7 @@ func (s *Shikimori) Search(ctx context.Context, q catalog.SearchQuery) ([]catalo
 			Year:          year,
 			EpisodesCount: a.Episodes,
 			Poster:        poster,
-			Score:         a.Score,
+			Score:         score,
 			ScoreSources:  scoreSources,
 		})
 	}
@@ -150,9 +252,10 @@ func (s *Shikimori) Details(ctx context.Context, externalID string) (*catalog.Ca
 		year, _ = strconv.Atoi(info.AiredOn[:4])
 	}
 	poster := resolveShikimoriAssetURL(s.BaseURL, info.Image.Original)
+	score := formatShikimoriScore(info.Score)
 	var scoreSources []catalog.CatalogScoreSource
-	if strings.TrimSpace(info.Score) != "" {
-		scoreSources = []catalog.CatalogScoreSource{{Source: "shikimori", Label: "Shikimori", Score: info.Score}}
+	if score != "" {
+		scoreSources = []catalog.CatalogScoreSource{{Source: "shikimori", Label: "Shikimori", Score: score}}
 	}
 	return &catalog.CatalogDetails{
 		Item: catalog.CatalogItem{
@@ -165,9 +268,9 @@ func (s *Shikimori) Details(ctx context.Context, externalID string) (*catalog.Ca
 			Year:          year,
 			EpisodesCount: info.Episodes,
 			Poster:        poster,
-			Score:         info.Score,
+			Score:         score,
 			ScoreSources:  scoreSources,
-			Synopsis:      info.Desc,
+			Synopsis:      cleanShikimoriBBCode(info.Desc),
 		},
 		Characters: chars,
 		Episodes:   eps,
@@ -314,6 +417,129 @@ func SearchShikimoriAnimeMALID(ctx context.Context, client *http.Client, baseURL
 
 func (s *Shikimori) Subtitles(_ context.Context, _ catalog.SubtitleQuery) ([]catalog.SubtitleTrack, error) {
 	return nil, nil
+}
+
+// RecentCompletedAnime fetches fully released TV/ONA anime from the given broadcast seasons.
+func (s *Shikimori) RecentCompletedAnime(ctx context.Context, seasons []catalog.SeasonWindow, limit int) ([]catalog.CatalogItem, error) {
+	if len(seasons) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 24
+	}
+	fetchLimit := min(50, max(limit+16, 40))
+	seasonKeys := make([]string, len(seasons))
+	for i, w := range seasons {
+		seasonKeys[i] = w.Key
+	}
+	endpoint := fmt.Sprintf(
+		"%s/api/animes?season=%s&status=released&kind=tv,ona&order=popularity&score=7&censored=true&limit=%d",
+		s.BaseURL,
+		strings.Join(seasonKeys, ","),
+		fetchLimit,
+	)
+
+	var rows []struct {
+		ID         int64  `json:"id"`
+		Name       string `json:"name"`
+		Russian    string `json:"russian"`
+		Score      string `json:"score"`
+		Status     string `json:"status"`
+		Kind       string `json:"kind"`
+		Episodes   int    `json:"episodes"`
+		AiredOn    string `json:"aired_on"`
+		ReleasedOn string `json:"released_on"`
+		Image      struct {
+			Original string `json:"original"`
+		} `json:"image"`
+	}
+	if err := doGetJSON(ctx, s.Client, endpoint, map[string]string{"User-Agent": "DubDeskStudio/2.0"}, &rows); err != nil {
+		return nil, err
+	}
+
+	today := time.Now().UTC().Format("2006-01-02")
+	seen := make(map[int64]struct{}, len(rows))
+	items := make([]catalog.CatalogItem, 0, min(limit, len(rows)))
+	for _, a := range rows {
+		if a.ID <= 0 || !strings.EqualFold(a.Status, "released") || a.Episodes < 4 {
+			continue
+		}
+		if a.ReleasedOn == "" || a.ReleasedOn > today {
+			continue
+		}
+		if _, dup := seen[a.ID]; dup {
+			continue
+		}
+		poster := resolveShikimoriAssetURL(s.BaseURL, a.Image.Original)
+		if poster == "" {
+			continue
+		}
+		seen[a.ID] = struct{}{}
+
+		year := 0
+		if len(a.AiredOn) >= 4 {
+			year, _ = strconv.Atoi(a.AiredOn[:4])
+		}
+		score := formatShikimoriScore(a.Score)
+		var scoreSources []catalog.CatalogScoreSource
+		if score != "" {
+			scoreSources = []catalog.CatalogScoreSource{{Source: "shikimori", Label: "Shikimori", Score: score}}
+		}
+		seasonKey, seasonLabel := resolveItemSeasonWindow(a.AiredOn, a.ReleasedOn, seasons)
+		items = append(items, catalog.CatalogItem{
+			ID:            fmt.Sprintf("shikimori:%d", a.ID),
+			Provider:      s.Name(),
+			MALID:         a.ID,
+			TitleEn:       a.Name,
+			TitleRomaji:   a.Name,
+			TitleRu:       a.Russian,
+			Type:          "anime",
+			Year:          year,
+			EpisodesCount: a.Episodes,
+			Poster:        poster,
+			Score:         score,
+			ScoreSources:  scoreSources,
+			SeasonKey:     seasonKey,
+			SeasonLabel:   seasonLabel,
+			ReleasedOn:    a.ReleasedOn,
+		})
+		if len(items) >= limit {
+			break
+		}
+	}
+	return items, nil
+}
+
+// SeasonalRecommendationService queries Shikimori first and falls back to Jikan for completed seasonal anime.
+type SeasonalRecommendationService struct {
+	Shikimori *Shikimori
+	Jikan     *Jikan
+}
+
+// NewSeasonalRecommender wires Shikimori primary + Jikan fallback seasonal recommendations.
+func NewSeasonalRecommender(shiki *Shikimori, jikan *Jikan) *SeasonalRecommendationService {
+	return &SeasonalRecommendationService{Shikimori: shiki, Jikan: jikan}
+}
+
+func (sr *SeasonalRecommendationService) RecentCompletedAnime(ctx context.Context, seasons []catalog.SeasonWindow, limit int) ([]catalog.CatalogItem, error) {
+	var shikiErr error
+	if sr.Shikimori != nil {
+		items, err := sr.Shikimori.RecentCompletedAnime(ctx, seasons, limit)
+		if err == nil && len(items) > 0 {
+			return items, nil
+		}
+		shikiErr = err
+	}
+	if sr.Jikan != nil {
+		items, err := sr.Jikan.RecentCompletedAnime(ctx, seasons, limit)
+		if err == nil && len(items) > 0 {
+			return items, nil
+		}
+		if shikiErr == nil {
+			return nil, err
+		}
+	}
+	return nil, shikiErr
 }
 
 // FetchShikimoriAnimeScore fetches the Shikimori rating string for a MAL/Shikimori anime ID.

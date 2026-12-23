@@ -47,14 +47,30 @@ func FetchWikidataCastByIMDbWithEndpoint(ctx context.Context, client *http.Clien
 	var resp struct {
 		Results struct {
 			Bindings []struct {
-				Char        struct{ Value string `json:"value"` } `json:"char"`
-				CharLabel   struct{ Value string `json:"value"` } `json:"charLabel"`
-				CharEnLabel struct{ Value string `json:"value"` } `json:"charEnLabel"`
-				CharGender  struct{ Value string `json:"value"` } `json:"charGender"`
-				ActorGender struct{ Value string `json:"value"` } `json:"actorGender"`
-				ActorLabel  struct{ Value string `json:"value"` } `json:"actorLabel"`
-				CharImage   struct{ Value string `json:"value"` } `json:"charImage"`
-				ActorImage  struct{ Value string `json:"value"` } `json:"actorImage"`
+				Char struct {
+					Value string `json:"value"`
+				} `json:"char"`
+				CharLabel struct {
+					Value string `json:"value"`
+				} `json:"charLabel"`
+				CharEnLabel struct {
+					Value string `json:"value"`
+				} `json:"charEnLabel"`
+				CharGender struct {
+					Value string `json:"value"`
+				} `json:"charGender"`
+				ActorGender struct {
+					Value string `json:"value"`
+				} `json:"actorGender"`
+				ActorLabel struct {
+					Value string `json:"value"`
+				} `json:"actorLabel"`
+				CharImage struct {
+					Value string `json:"value"`
+				} `json:"charImage"`
+				ActorImage struct {
+					Value string `json:"value"`
+				} `json:"actorImage"`
 			} `json:"bindings"`
 		} `json:"results"`
 	}

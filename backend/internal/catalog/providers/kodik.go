@@ -7,24 +7,27 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 )
 
 var (
-	reKodikOrigLabel     = regexp.MustCompile(`(?i)субтитр|subtitles?|оригинал|original|raw|японск|japanese|без\s*субтитр|no\s*sub`)
-	reKodikSubTag        = regexp.MustCompile(`(?i)субтитр|sub`)
-	reKodikBezSub        = regexp.MustCompile(`(?i)(?:без\s*субтитр[а-яё]*|(?:no|without)\s*sub(?:titles?)?)`)
-	reKodikCleanOrig     = regexp.MustCompile(`(?i)оригинал|original|raw|без\s*субтитр|японск|japanese|no\s*sub`)
-	reKodikHttpPrefix    = regexp.MustCompile(`(?i)^(?:https?:)?//[a-z0-9.-]+/`)
-	reKodikUrlParams     = regexp.MustCompile(`urlParams\s*=\s*'([^']+)'`)
-	reKodikVInfoType     = regexp.MustCompile(`vInfo\.type\s*=\s*["']([^"']+)["']`)
-	reKodikVarType       = regexp.MustCompile(`var\s+type\s*=\s*["']([^"']+)["']`)
-	reKodikVInfoID       = regexp.MustCompile(`vInfo\.id\s*=\s*["']([^"']+)["']`)
-	reKodikVarVideoID    = regexp.MustCompile(`var\s+videoId\s*=\s*["']([^"']+)["']`)
-	reKodikVInfoHash     = regexp.MustCompile(`vInfo\.hash\s*=\s*["']([^"']+)["']`)
-	reKodikAnirise       = regexp.MustCompile(`(?i)anirise|kazoku|medusa|sanae|sovetromantica`)
+	reKodikOrigLabel   = regexp.MustCompile(`(?i)субтитр|subtitles?|оригинал|original|raw|японск|japanese|без\s*субтитр|без\s*озвучк|no\s*sub|сабы|фансаб|fansub`)
+	reKodikSubTag      = regexp.MustCompile(`(?i)субтитр|sub|сабы|фансаб`)
+	reKodikBezSub      = regexp.MustCompile(`(?i)(?:без\s*субтитр[а-яё]*|(?:no|without)\s*sub(?:titles?)?)`)
+	reKodikBezOzvuchki = regexp.MustCompile(`(?i)без\s*озвучк[а-яё]*`)
+	reKodikOrigVoice   = regexp.MustCompile(`(?i)(?:озвучк[а-яё]*\s+(?:оригинал[а-яё]*|original|японск[а-яё]*|japanese)|(?:оригинал[а-яё]*|original|японск[а-яё]*|japanese)\s+озвучк[а-яё]*)`)
+	reKodikCleanOrig   = regexp.MustCompile(`(?i)оригинал|original|raw|без\s*субтитр|без\s*озвучк|японск|japanese|no\s*sub`)
+	reKodikHttpPrefix  = regexp.MustCompile(`(?i)^(?:https?:)?//[a-z0-9.-]+/`)
+	reKodikUrlParams   = regexp.MustCompile(`urlParams\s*=\s*'([^']+)'`)
+	reKodikVInfoType   = regexp.MustCompile(`vInfo\.type\s*=\s*["']([^"']+)["']`)
+	reKodikVarType     = regexp.MustCompile(`var\s+type\s*=\s*["']([^"']+)["']`)
+	reKodikVInfoID     = regexp.MustCompile(`vInfo\.id\s*=\s*["']([^"']+)["']`)
+	reKodikVarVideoID  = regexp.MustCompile(`var\s+videoId\s*=\s*["']([^"']+)["']`)
+	reKodikVInfoHash   = regexp.MustCompile(`vInfo\.hash\s*=\s*["']([^"']+)["']`)
+	reKodikAnirise     = regexp.MustCompile(`(?i)anirise|kazoku|medusa|sanae|sovetromantica`)
 )
 
 // IsAllowedKodikIframe validates that an iframe URL points to an allowed Kodik domain over HTTPS.
@@ -53,7 +56,9 @@ func IsAllowedKodikTranslation(label string) bool {
 	if !reKodikOrigLabel.MatchString(lower) {
 		return false
 	}
-	if HasForeignDubMarker(lower) && !reKodikSubTag.MatchString(lower) {
+	cleaned := reKodikBezOzvuchki.ReplaceAllString(lower, " ")
+	cleaned = reKodikOrigVoice.ReplaceAllString(cleaned, " ")
+	if HasForeignDubMarker(cleaned) && !reKodikSubTag.MatchString(lower) {
 		return false
 	}
 	return true
@@ -127,8 +132,9 @@ func DecodeKodikLink(encodedSrc string) string {
 }
 
 type KodikStreamResult struct {
-	URL     string
-	Quality string
+	URL       string
+	Quality   string
+	Qualities []catalog.VideoQualityVariant
 }
 
 // ResolveKodikDirectHLS resolves direct .m3u8 links from a Kodik embed page via /ftor.
@@ -215,14 +221,29 @@ func ResolveKodikDirectHLS(ctx context.Context, client *http.Client, rawIframeUR
 		return nil
 	}
 
+	var variants []catalog.VideoQualityVariant
 	for _, q := range []string{"2160", "1440", "1080", "720", "480"} {
 		entries := ftorResp.Links[q]
 		if len(entries) == 0 || entries[0].Src == "" {
 			continue
 		}
 		if decoded := DecodeKodikLink(entries[0].Src); strings.HasPrefix(decoded, "https://") {
-			return &KodikStreamResult{URL: decoded, Quality: q + "p"}
+			h, _ := strconv.Atoi(q)
+			variants = append(variants, catalog.VideoQualityVariant{
+				Quality:    q + "p",
+				Height:     h,
+				StreamURL:  decoded,
+				StreamType: "hls",
+				Codec:      "HLS",
+			})
 		}
 	}
-	return nil
+	if len(variants) == 0 {
+		return nil
+	}
+	return &KodikStreamResult{
+		URL:       variants[0].StreamURL,
+		Quality:   variants[0].Quality,
+		Qualities: variants,
+	}
 }

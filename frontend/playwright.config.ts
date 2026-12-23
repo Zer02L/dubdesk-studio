@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig } from '@playwright/test';
@@ -34,8 +34,6 @@ function resolveChromiumExecutable(): string | undefined {
   return findNixChromium();
 }
 
-rmSync(E2E_DATA_DIR, { recursive: true, force: true });
-
 export default defineConfig({
   testDir: './e2e',
   timeout: 45_000,
@@ -60,7 +58,7 @@ export default defineConfig({
     },
   },
   webServer: {
-    command: `../backend/dist/dubdesk --addr 127.0.0.1:${E2E_PORT} --data-dir "${E2E_DATA_DIR}"`,
+    command: `node -e "require('node:fs').rmSync(process.argv[1], { recursive: true, force: true })" "${E2E_DATA_DIR}" && ../backend/dist/dubdesk --addr 127.0.0.1:${E2E_PORT} --data-dir "${E2E_DATA_DIR}"`,
     url: `${E2E_BASE_URL}/api/system/health`,
     reuseExistingServer: false,
     timeout: 60_000,

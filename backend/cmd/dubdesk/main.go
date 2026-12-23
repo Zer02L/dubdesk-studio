@@ -173,25 +173,30 @@ func runMain(cfg mainConfig) error {
 		}()
 	}
 
-	httpClient := &http.Client{Timeout: 10 * time.Second}
+	httpClient := newCatalogHTTPClient()
+	shikiProv := providers.NewShikimori("", httpClient)
+	jikanProv := providers.NewJikan("", httpClient)
 	catSvc := catalog.NewService(
 		catalog.NewCache(db),
 		catalog.NewHostLimiter(),
-		providers.NewShikimori("", httpClient),
+		shikiProv,
 		providers.NewAniLibria("", "", httpClient),
 		providers.NewYummyAnimeCatalog("", httpClient),
-		providers.NewJikan("", httpClient),
+		jikanProv,
 		providers.NewCinemeta("", httpClient),
 		providers.NewOpenSubtitles("", "", httpClient),
 	)
 	torrServeURL := providers.ResolveTorrServeURL(os.Getenv("DUBDESK_TORRSERVE_URL"))
 	consumetURL := providers.ResolveConsumetURL(os.Getenv("DUBDESK_CONSUMET_URL"))
+	metaCache := providers.NewMetadataCache()
 	videoDisc := providers.NewVideoDiscoveryService(httpClient, "", mediaEnv.FFprobePath)
 	videoDisc.TorrServeURL = torrServeURL
 	videoDisc.ConsumetURL = consumetURL
 	audioDisc := providers.NewAudioDiscoveryService(httpClient, videoDisc)
 	charSearch := providers.NewCharacterSearchService(httpClient)
+	charSearch.SetMetadataCache(metaCache)
 	detEnrich := providers.NewDetailsEnrichmentService(httpClient, "", "", "")
+	detEnrich.SetMetadataCache(metaCache)
 	subDisc := providers.NewSubtitleDiscoveryService(httpClient)
 	catSvc.SetVideoDiscoverer(videoDisc)
 	catSvc.SetAudioDiscoverer(audioDisc)
@@ -199,6 +204,7 @@ func runMain(cfg mainConfig) error {
 	catSvc.SetDetailsEnricher(detEnrich)
 	catSvc.SetBestSubtitlesFetcher(subDisc)
 	catSvc.SetSubtitleExtraSearcher(subDisc)
+	catSvc.SetSeasonalRecommender(providers.NewSeasonalRecommender(shikiProv, jikanProv))
 
 	if extProvs, perr := providers.LoadManifestProviders(filepath.Join(cfg.absDataDir, "providers"), httpClient); perr == nil {
 		for _, p := range extProvs {
@@ -303,6 +309,25 @@ func runMain(cfg mainConfig) error {
 		}
 	}
 	return nil
+}
+
+func newCatalogHTTPClient() *http.Client {
+	var tr *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		tr = base.Clone()
+	} else {
+		tr = &http.Transport{}
+	}
+	tr.MaxIdleConns = 128
+	tr.MaxIdleConnsPerHost = 16
+	tr.MaxConnsPerHost = 24
+	tr.IdleConnTimeout = 90 * time.Second
+	tr.TLSHandshakeTimeout = 5 * time.Second
+	tr.ForceAttemptHTTP2 = true
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: tr,
+	}
 }
 
 func listenWithFallback(ctx context.Context, addr string, allowFallback bool) (net.Listener, string, error) {

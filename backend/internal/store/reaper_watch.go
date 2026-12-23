@@ -46,11 +46,11 @@ type watchTarget struct {
 }
 
 type pendingFile struct {
-	timer     *time.Timer
-	lastSize  int64
-	target    watchTarget
-	fullPath  string
-	relPath   string
+	timer    *time.Timer
+	lastSize int64
+	target   watchTarget
+	fullPath string
+	relPath  string
 }
 
 // NewReaperWatcher creates a cross-platform fsnotify watcher with 400ms debounce.

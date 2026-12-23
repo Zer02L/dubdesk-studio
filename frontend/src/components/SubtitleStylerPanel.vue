@@ -1,9 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { Check, Plus, Subtitles, Trash2, Upload } from '@lucide/vue';
-import { apiClient, normalizeSnapshot, uploadSubtitlesMultipart, type SubtitleStyle } from '../api/client';
+import { Check, Download, Loader2, Plus, RefreshCw, Scan, Subtitles, Trash2, Upload } from '@lucide/vue';
+import {
+  apiClient,
+  normalizeSnapshot,
+  uploadSubtitlesMultipart,
+  type SubtitleStyle,
+  type SubtitleTrack,
+} from '../api/client';
+import { useCatalogStore } from '../stores/catalog';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
+import { useTransportStore } from '../stores/transport';
 import {
   SUBTITLE_FONTS,
   normalizeSubtitleBgMode,
@@ -11,9 +19,12 @@ import {
   normalizeSubtitleFontFamily,
   parseOriginalVideoCodecInfo,
 } from '../utils/studioConstants';
+import { formatVideoSubtitleMatchToast, resolveOriginalVideoSubtitleMatch } from '../utils/videoSubtitleMatcher';
 
+const catalogStore = useCatalogStore();
 const projectStore = useProjectStore();
 const toastStore = useToastStore();
+const transport = useTransportStore();
 
 const encodingHint = ref('auto');
 const importMode = ref<'replace' | 'secondary'>('replace');
@@ -22,6 +33,11 @@ const savingStyle = ref(false);
 const extractingStream = ref<number | null>(null);
 const newPresetName = ref('');
 const creatingPreset = ref(false);
+const teamSubs = ref<SubtitleTrack[]>([]);
+const teamSubsLoading = ref(false);
+const importingTeamSub = ref(false);
+const selectedTeamSubUrl = ref('');
+let teamSubsSeq = 0;
 
 const activeRecord = computed(() => {
   const list = projectStore.snapshot?.subtitle_styles || [];
@@ -33,6 +49,12 @@ const embeddedSubStreams = computed(
 );
 
 const draft = ref<SubtitleStyle | null>(null);
+const preMatchValues = ref<{
+  fontSize: number;
+  bottomOffset: number;
+  lineHeight: number;
+  maxWidthPercent: number;
+} | null>(null);
 let syncingFromRecord = false;
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -47,7 +69,52 @@ function normalizeDraftStyle(src: SubtitleStyle): SubtitleStyle {
     outlineEnabled: src.outlineEnabled !== false,
     shadowEnabled: src.shadowEnabled !== false,
     speakerColorFromTrack: src.speakerColorFromTrack !== false,
+    matchOriginalVideo: Boolean(src.matchOriginalVideo),
   };
+}
+
+function applyMatchOriginalVideo(): void {
+  if (!draft.value) return;
+  const detected = transport.requestMeasureVideoSubtitles({
+    bgMode: draft.value.bgMode,
+    bgPaddingY: draft.value.bgPaddingY,
+  });
+  const matched = resolveOriginalVideoSubtitleMatch({
+    detected,
+    assMetrics: projectStore.snapshot?.subtitle_source_metrics,
+    currentStyle: draft.value,
+  });
+  draft.value.matchOriginalVideo = true;
+  draft.value.fontSize = matched.fontSize;
+  draft.value.bottomOffset = matched.bottomOffset;
+  draft.value.lineHeight = matched.lineHeight;
+  if (matched.maxWidthPercent && matched.maxWidthPercent > draft.value.maxWidthPercent) {
+    draft.value.maxWidthPercent = matched.maxWidthPercent;
+  }
+  toastStore.info(formatVideoSubtitleMatchToast(matched));
+}
+
+function toggleMatchOriginalVideo(e: Event): void {
+  if (!draft.value) return;
+  const checked = (e.target as HTMLInputElement).checked;
+  if (checked) {
+    preMatchValues.value = {
+      fontSize: draft.value.fontSize,
+      bottomOffset: draft.value.bottomOffset,
+      lineHeight: draft.value.lineHeight,
+      maxWidthPercent: draft.value.maxWidthPercent,
+    };
+    applyMatchOriginalVideo();
+  } else {
+    draft.value.matchOriginalVideo = false;
+    if (preMatchValues.value) {
+      draft.value.fontSize = preMatchValues.value.fontSize;
+      draft.value.bottomOffset = preMatchValues.value.bottomOffset;
+      draft.value.lineHeight = preMatchValues.value.lineHeight;
+      draft.value.maxWidthPercent = preMatchValues.value.maxWidthPercent;
+      preMatchValues.value = null;
+    }
+  }
 }
 
 watch(
@@ -109,6 +176,9 @@ async function importSubtitleFile(file: File): Promise<void> {
   try {
     const res = await uploadSubtitlesMultipart(projectStore.projectId, file, encodingHint.value, importMode.value);
     projectStore.applySnapshot(res.snapshot);
+    if (importMode.value === 'replace') {
+      projectStore.resetSessionCueShift();
+    }
     await projectStore.refreshWorkload();
     toastStore.success(`Загружено ${res.count} реплик (${res.format.toUpperCase()} · ${res.encoding})`);
   } catch (err) {
@@ -142,6 +212,7 @@ async function extractMkvSubtitles(streamIndex: number): Promise<void> {
       return;
     }
     projectStore.applySnapshot(normalizeSnapshot(data));
+    projectStore.resetSessionCueShift();
     await projectStore.refreshWorkload();
     toastStore.success(`Извлечена дорожка субтитров #${streamIndex}`);
   } finally {
@@ -201,6 +272,101 @@ async function removePreset(styleId: string): Promise<void> {
   }
 }
 
+function currentSubParams() {
+  const snap = projectStore.snapshot;
+  if (!snap) return null;
+  const ep = snap.episode;
+  const titleEn = snap.project.title_en || '';
+  const titleRu = snap.project.title_ru || '';
+  if (!titleEn && !titleRu && !ep?.mal_id && !ep?.imdb_id) return null;
+  const isMovie = ep?.media_type === 'movie' || (!ep?.season && !ep?.episode_num && !ep?.mal_id);
+  return {
+    title: titleEn || titleRu,
+    title_en: titleEn || undefined,
+    title_ru: titleRu || undefined,
+    imdb_id: ep?.imdb_id || undefined,
+    type: ep?.media_type || 'anime',
+    mal_id: ep?.mal_id || undefined,
+    anilibria_id: ep?.anilibria_id || undefined,
+    season: isMovie ? 0 : ep?.season || 1,
+    episode: isMovie ? 0 : ep?.episode_num || 1,
+  };
+}
+
+function syncCachedTeamSubtitles(): void {
+  const params = currentSubParams();
+  if (!params) {
+    teamSubs.value = [];
+    selectedTeamSubUrl.value = '';
+    return;
+  }
+  const cached = catalogStore.getCachedSubtitles(params);
+  if (cached) {
+    teamSubs.value = cached.tracks;
+    if (!cached.tracks.some((t) => t.url === selectedTeamSubUrl.value)) {
+      selectedTeamSubUrl.value = cached.tracks[0]?.url || '';
+    }
+  } else {
+    teamSubs.value = [];
+    selectedTeamSubUrl.value = '';
+  }
+}
+
+async function loadTeamSubtitles(force = false): Promise<void> {
+  const params = currentSubParams();
+  if (!params) return;
+
+  const seq = ++teamSubsSeq;
+  teamSubsLoading.value = true;
+  try {
+    const norm = await catalogStore.fetchEpisodeSubtitles(params, { force });
+    if (seq !== teamSubsSeq) return;
+    teamSubs.value = norm.tracks;
+    if (!norm.tracks.some((t) => t.url === selectedTeamSubUrl.value)) {
+      selectedTeamSubUrl.value = norm.tracks[0]?.url || '';
+    }
+  } finally {
+    if (seq === teamSubsSeq) {
+      teamSubsLoading.value = false;
+    }
+  }
+}
+
+watch(
+  () =>
+    [
+      projectStore.projectId,
+      projectStore.snapshot?.episode?.mal_id || 0,
+      projectStore.snapshot?.episode?.season || 0,
+      projectStore.snapshot?.episode?.episode_num || 0,
+    ].join(':'),
+  () => {
+    syncCachedTeamSubtitles();
+  },
+  { immediate: true }
+);
+
+async function importSelectedTeamSubtitle(): Promise<void> {
+  if (!selectedTeamSubUrl.value || importingTeamSub.value) return;
+  importingTeamSub.value = true;
+  try {
+    const ok = await projectStore.importSubtitlesFromUrl(selectedTeamSubUrl.value, importMode.value === 'secondary');
+    if (!ok) {
+      toastStore.error('Не удалось загрузить выбранную дорожку (источник недоступен)');
+      return;
+    }
+    if (importMode.value !== 'secondary') {
+      catalogStore.activeSubtitleUrl = selectedTeamSubUrl.value;
+    }
+    const chosen = teamSubs.value.find((t) => t.url === selectedTeamSubUrl.value);
+    toastStore.success(`Субтитры загружены: ${chosen?.source || chosen?.filename || 'дорожка команды'}`);
+  } catch (err) {
+    toastStore.error(err instanceof Error ? err.message : 'Ошибка загрузки субтитров команды');
+  } finally {
+    importingTeamSub.value = false;
+  }
+}
+
 onBeforeUnmount(() => {
   if (autoSaveTimer !== null) {
     clearTimeout(autoSaveTimer);
@@ -247,6 +413,51 @@ onBeforeUnmount(() => {
         <span>Файл ASS / SRT / VTT</span>
         <input type="file" accept=".ass,.ssa,.srt,.vtt,.csv,.txt" class="sr-only" @change="handleSubtitleFile" />
       </label>
+    </div>
+
+    <!-- Online subtitle tracks from different dub / fansub teams -->
+    <div class="space-y-1.5 rounded border border-hairline bg-elevated/60 p-2">
+      <div class="flex items-center justify-between gap-1.5 text-[11px]">
+        <span class="font-medium text-ink-muted">
+          Субтитры команд
+          <span v-if="teamSubs.length > 0" class="font-mono-tabular text-[10px] text-teal">
+            ({{ teamSubs.length }})
+          </span>
+        </span>
+        <button
+          type="button"
+          :disabled="teamSubsLoading"
+          title="Найти или обновить список субтитров разных команд"
+          class="flex items-center gap-1 rounded border border-hairline bg-canvas px-1.5 py-0.5 text-[10px] text-ink-muted hover:border-amber/50 hover:text-ink disabled:opacity-50"
+          @click="loadTeamSubtitles(true)"
+        >
+          <RefreshCw class="h-2.5 w-2.5" :class="teamSubsLoading ? 'animate-spin' : ''" />
+          <span>{{ teamSubsLoading ? 'Поиск...' : teamSubs.length > 0 ? 'Обновить' : 'Найти' }}</span>
+        </button>
+      </div>
+
+      <div v-if="teamSubs.length > 0" class="flex items-center gap-1.5">
+        <select
+          v-model="selectedTeamSubUrl"
+          aria-label="Выбор субтитров команды"
+          class="min-w-0 flex-1 rounded border border-hairline bg-canvas px-2 py-1 text-[11px] text-ink"
+        >
+          <option v-for="tr in teamSubs" :key="tr.id" :value="tr.url">
+            [{{ (tr.lang || 'ru').toUpperCase() }} · {{ tr.format || 'SUB' }}] {{ tr.source || tr.filename }}
+          </option>
+        </select>
+        <button
+          type="button"
+          :disabled="importingTeamSub || !selectedTeamSubUrl"
+          class="flex shrink-0 items-center gap-1 rounded bg-teal/20 px-2 py-1 text-[11px] font-semibold text-teal hover:bg-teal/30 disabled:opacity-50"
+          @click="importSelectedTeamSubtitle"
+        >
+          <Loader2 v-if="importingTeamSub" class="h-3 w-3 animate-spin" />
+          <Download v-else class="h-3 w-3" />
+          <span>{{ importingTeamSub ? '...' : 'Выбрать' }}</span>
+        </button>
+      </div>
+      <p v-else-if="!teamSubsLoading" class="text-[10px] text-ink-subtle">Дорожки команд для серии не найдены.</p>
     </div>
 
     <!-- Embedded MKV subtitle tracks -->
@@ -307,6 +518,31 @@ onBeforeUnmount(() => {
 
     <!-- Typography & Actor Color Inspector -->
     <div v-if="draft" class="space-y-3 border-t border-hairline pt-2.5">
+      <div class="space-y-1.5 rounded border border-hairline bg-canvas p-2">
+        <label class="flex cursor-pointer items-center justify-between gap-2 text-[11px] font-medium text-ink">
+          <span>Подгонять под титры видео</span>
+          <input
+            data-testid="match-original-video-toggle"
+            type="checkbox"
+            class="accent-amber"
+            :checked="Boolean(draft.matchOriginalVideo)"
+            @change="toggleMatchOriginalVideo"
+          />
+        </label>
+        <p class="text-[10px] leading-snug text-ink-subtle">
+          Фиксирует титры по кадру видео без подъёма от панели и подбирает высоту и размер по кадру или ASS.
+        </p>
+        <button
+          type="button"
+          data-testid="match-original-video-btn"
+          class="flex w-full items-center justify-center gap-1.5 rounded border border-amber/40 bg-amber/15 py-1 text-[11px] font-semibold text-amber hover:bg-amber/25"
+          @click="applyMatchOriginalVideo"
+        >
+          <Scan class="h-3.5 w-3.5" />
+          <span>Подогнать по кадру</span>
+        </button>
+      </div>
+
       <div>
         <label class="mb-1 block text-[11px] text-ink-muted">Шрифт титров</label>
         <select
@@ -451,9 +687,9 @@ onBeforeUnmount(() => {
           <input
             v-model.number="draft.bottomOffset"
             type="range"
-            min="2"
+            min="0"
             max="35"
-            step="1"
+            step="0.5"
             class="studio-slider w-full"
           />
         </div>
@@ -470,6 +706,20 @@ onBeforeUnmount(() => {
             class="studio-slider w-full"
           />
         </div>
+      </div>
+
+      <div>
+        <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted"
+          >Межстрочный интервал: {{ (draft.lineHeight || 1.3).toFixed(2) }}</label
+        >
+        <input
+          v-model.number="draft.lineHeight"
+          type="range"
+          min="1"
+          max="1.6"
+          step="0.02"
+          class="studio-slider w-full"
+        />
       </div>
 
       <div>

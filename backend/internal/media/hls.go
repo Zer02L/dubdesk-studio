@@ -24,6 +24,7 @@ type HLSRequest struct {
 	Tier           TranscodeTier
 	HWEncoder      string
 	LowBitrate720p bool // optional 720p ~1.8 Mbps stream for remote room participants
+	TargetHeight   int  // optional output height cap: 1080 | 720 | 480
 }
 
 type hlsSession struct {
@@ -92,7 +93,11 @@ func BuildHLSArgs(req HLSRequest) []string {
 		args = append(args, "-map", "0:a:0?")
 	}
 
-	if req.Tier == Tier1Remux && !req.LowBitrate720p {
+	targetH := req.TargetHeight
+	if targetH == 0 && req.LowBitrate720p {
+		targetH = 720
+	}
+	if req.Tier == Tier1Remux && targetH == 0 {
 		args = append(args, "-c:v", "copy")
 	} else {
 		enc := req.HWEncoder
@@ -103,10 +108,18 @@ func BuildHLSArgs(req HLSRequest) []string {
 		if enc == "libx264" {
 			args = append(args, "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p")
 		} else {
-			args = append(args, "-pix_fmt", "yuv420p", "-b:v", "3500k")
+			args = append(args, "-pix_fmt", "yuv420p")
+			if targetH == 0 {
+				args = append(args, "-b:v", "3500k")
+			}
 		}
-		if req.LowBitrate720p {
-			args = append(args, "-vf", "scale=-2:720", "-b:v", "1800k", "-maxrate", "2200k", "-bufsize", "4400k")
+		switch {
+		case targetH >= 1080:
+			args = append(args, "-vf", `scale=-2:min(ih\,1080)`, "-b:v", "3500k", "-maxrate", "4500k", "-bufsize", "9000k")
+		case targetH >= 720:
+			args = append(args, "-vf", `scale=-2:min(ih\,720)`, "-b:v", "1800k", "-maxrate", "2200k", "-bufsize", "4400k")
+		case targetH >= 480:
+			args = append(args, "-vf", `scale=-2:min(ih\,480)`, "-b:v", "900k", "-maxrate", "1200k", "-bufsize", "2400k")
 		}
 	}
 

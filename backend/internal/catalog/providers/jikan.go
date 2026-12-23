@@ -239,3 +239,124 @@ func (j *Jikan) Details(ctx context.Context, externalID string) (*catalog.Catalo
 func (j *Jikan) Subtitles(_ context.Context, _ catalog.SubtitleQuery) ([]catalog.SubtitleTrack, error) {
 	return nil, nil
 }
+
+// RecentCompletedAnime queries Jikan seasonal endpoints concurrently and returns completed series.
+func (j *Jikan) RecentCompletedAnime(ctx context.Context, seasons []catalog.SeasonWindow, limit int) ([]catalog.CatalogItem, error) {
+	if len(seasons) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 24
+	}
+	type rankedItem struct {
+		item    catalog.CatalogItem
+		members int
+		score   float64
+	}
+	perWindow := make([][]rankedItem, len(seasons))
+	var wg sync.WaitGroup
+	for idx, w := range seasons {
+		wg.Add(1)
+		go func(i int, win catalog.SeasonWindow) {
+			defer wg.Done()
+			endpoint := fmt.Sprintf("%s/seasons/%d/%s?sfw=true&limit=25", j.BaseURL, win.Year, url.PathEscape(win.Name))
+			var payload struct {
+				Data []struct {
+					MalID         int64   `json:"mal_id"`
+					Title         string  `json:"title"`
+					TitleEnglish  string  `json:"title_english"`
+					TitleJapanese string  `json:"title_japanese"`
+					Year          int     `json:"year"`
+					Episodes      int     `json:"episodes"`
+					Status        string  `json:"status"`
+					Score         float64 `json:"score"`
+					Members       int     `json:"members"`
+					Aired         struct {
+						To string `json:"to"`
+					} `json:"aired"`
+					Images struct {
+						JPG struct {
+							LargeImageURL string `json:"large_image_url"`
+							ImageURL      string `json:"image_url"`
+						} `json:"jpg"`
+					} `json:"images"`
+				} `json:"data"`
+			}
+			if err := doGetJSON(ctx, j.Client, endpoint, nil, &payload); err != nil {
+				return
+			}
+			out := make([]rankedItem, 0, len(payload.Data))
+			for _, a := range payload.Data {
+				if a.MalID <= 0 || !strings.EqualFold(a.Status, "Finished Airing") || a.Episodes < 4 || a.Score < 7.0 {
+					continue
+				}
+				poster := a.Images.JPG.LargeImageURL
+				if poster == "" {
+					poster = a.Images.JPG.ImageURL
+				}
+				poster = catalog.SanitizeHTTPSURL(poster)
+				if poster == "" {
+					continue
+				}
+				titleEn := a.TitleEnglish
+				if titleEn == "" {
+					titleEn = a.Title
+				}
+				score := fmt.Sprintf("%.2f", a.Score)
+				releasedOn := ""
+				if len(a.Aired.To) >= 10 {
+					releasedOn = a.Aired.To[:10]
+				}
+				out = append(out, rankedItem{
+					item: catalog.CatalogItem{
+						ID:            fmt.Sprintf("jikan:%d", a.MalID),
+						Provider:      j.Name(),
+						MALID:         a.MalID,
+						TitleEn:       titleEn,
+						TitleRomaji:   a.Title,
+						TitleJa:       a.TitleJapanese,
+						Type:          "anime",
+						Year:          a.Year,
+						EpisodesCount: a.Episodes,
+						Poster:        poster,
+						Score:         score,
+						ScoreSources:  []catalog.CatalogScoreSource{{Source: "mal", Label: "MAL", Score: score}},
+						SeasonKey:     win.Key,
+						SeasonLabel:   win.Label,
+						ReleasedOn:    releasedOn,
+					},
+					members: a.Members,
+					score:   a.Score,
+				})
+			}
+			perWindow[i] = out
+		}(idx, w)
+	}
+	wg.Wait()
+
+	seen := make(map[int64]struct{})
+	merged := make([]rankedItem, 0)
+	for _, list := range perWindow {
+		for _, entry := range list {
+			if _, dup := seen[entry.item.MALID]; dup {
+				continue
+			}
+			seen[entry.item.MALID] = struct{}{}
+			merged = append(merged, entry)
+		}
+	}
+	sort.SliceStable(merged, func(i, j int) bool {
+		if merged[i].members != merged[j].members {
+			return merged[i].members > merged[j].members
+		}
+		return merged[i].score > merged[j].score
+	})
+	if len(merged) > limit {
+		merged = merged[:limit]
+	}
+	items := make([]catalog.CatalogItem, len(merged))
+	for i, entry := range merged {
+		items[i] = entry.item
+	}
+	return items, nil
+}

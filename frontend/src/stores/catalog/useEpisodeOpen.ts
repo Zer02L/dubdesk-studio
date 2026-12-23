@@ -1,13 +1,8 @@
 import type { ComputedRef, Ref } from 'vue';
-import {
-  apiClient,
-  normalizeVideosResponse,
-  type CatalogDetails,
-  type CatalogItem,
-  type OnlineVideoSource,
-} from '../../api/client';
+import type { CatalogDetails, CatalogItem, OnlineVideoSource, ProviderStatus, SubtitleTrack } from '../../api/client';
 import { formatVideoSourceSite, resolveStreamKind } from '../../utils/studioConstants';
-import type { useProjectStore } from '../project';
+import type { EpisodeSubtitlesParams, EpisodeVideosParams } from '../catalog';
+import { charactersInCurrentEpisode, type useProjectStore } from '../project';
 import type { useRoomStore } from '../room';
 import type { useToastStore } from '../toast';
 import type { useTransportStore } from '../transport';
@@ -17,7 +12,13 @@ import {
   type OpenInStudioOptions,
   type SortedCatalogEpisode,
 } from './catalogHelpers';
-import { buildVideoLabel, classifyVideoStatus, isCleanOriginalVideo, isDifferentProjectTitle } from './mediaHelpers';
+import {
+  buildVideoLabel,
+  classifyVideoStatus,
+  defaultVideoPriority,
+  isDifferentProjectTitle,
+  pickDefaultVideoIndex,
+} from './mediaHelpers';
 import type { SyncCharacterInput } from './useCharacterEnrichment';
 
 type ProjectStore = ReturnType<typeof useProjectStore>;
@@ -36,8 +37,17 @@ export function useEpisodeOpen(deps: {
   details: Ref<CatalogDetails | null>;
   matchingDetails: ComputedRef<CatalogDetails | null>;
   episodePrep: Ref<EpisodePrepState | null>;
+  activeSubtitleUrl?: Ref<string>;
   getAdjacentEpisode: (delta: -1 | 1) => SortedCatalogEpisode | null;
   fetchDetailsFor: (item: CatalogItem) => Promise<CatalogDetails>;
+  fetchEpisodeVideos: (
+    params: EpisodeVideosParams,
+    opts?: { force?: boolean; skipCheck?: boolean }
+  ) => Promise<{ sources: OnlineVideoSource[]; statuses: ProviderStatus[] }>;
+  fetchEpisodeSubtitles: (
+    params: EpisodeSubtitlesParams,
+    opts?: { force?: boolean }
+  ) => Promise<{ tracks: SubtitleTrack[]; statuses: ProviderStatus[] }>;
   syncEpisodeCharacters: (opts: {
     item: CatalogItem;
     season: number;
@@ -48,6 +58,7 @@ export function useEpisodeOpen(deps: {
     initialCharacters: SyncCharacterInput[];
     isStale: () => boolean;
   }) => Promise<void>;
+  enrichMissingCharacterAvatars?: () => Promise<number>;
 }) {
   const {
     projectStore,
@@ -60,41 +71,89 @@ export function useEpisodeOpen(deps: {
     details,
     matchingDetails,
     episodePrep,
+    activeSubtitleUrl,
     getAdjacentEpisode,
     fetchDetailsFor,
+    fetchEpisodeVideos,
+    fetchEpisodeSubtitles,
     syncEpisodeCharacters,
+    enrichMissingCharacterAvatars,
   } = deps;
 
   let loadSeq = 0;
+  let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearPrefetchTimer(): void {
+    if (prefetchTimer !== null) {
+      clearTimeout(prefetchTimer);
+      prefetchTimer = null;
+    }
+  }
+
+  function scheduleNextEpisodePrefetch(item: CatalogItem, token: number): void {
+    clearPrefetchTimer();
+    if (item.type === 'movie') return;
+    prefetchTimer = setTimeout(() => {
+      prefetchTimer = null;
+      if (token !== loadSeq) return;
+      const next = getAdjacentEpisode(1);
+      if (!next) return;
+      void fetchEpisodeVideos(
+        {
+          title: item.title_en || item.title_ru,
+          title_en: item.title_en,
+          title_ru: item.title_ru,
+          title_romaji: item.title_romaji,
+          title_ja: item.title_ja,
+          imdb_id: item.imdb_id,
+          mal_id: item.mal_id,
+          anilibria_id: item.anilibria_id,
+          season: next.season,
+          episode: next.number,
+          type: item.type,
+          original_only: true,
+        },
+        { skipCheck: true }
+      ).catch(() => {});
+      void fetchEpisodeSubtitles({
+        title: item.title_en || item.title_ru,
+        title_en: item.title_en,
+        title_ru: item.title_ru,
+        imdb_id: item.imdb_id,
+        mal_id: item.mal_id,
+        anilibria_id: item.anilibria_id,
+        season: next.season,
+        episode: next.number,
+        type: item.type,
+      }).catch(() => {});
+    }, 3000);
+  }
 
   async function fetchVideosFor(
     target: CatalogItem,
     season: number,
     episode: number,
-    originalOnly: boolean
+    originalOnly: boolean,
+    force = false
   ): Promise<OnlineVideoSource[]> {
-    const { data, error } = await apiClient.GET('/api/catalog/videos', {
-      params: {
-        query: {
-          title: target.title_en || target.title_ru,
-          title_en: target.title_en,
-          title_ru: target.title_ru,
-          title_romaji: target.title_romaji,
-          title_ja: target.title_ja,
-          imdb_id: target.imdb_id,
-          mal_id: target.mal_id,
-          anilibria_id: target.anilibria_id,
-          season,
-          episode,
-          type: target.type,
-          original_only: originalOnly,
-        },
+    const res = await fetchEpisodeVideos(
+      {
+        title: target.title_en || target.title_ru,
+        title_en: target.title_en,
+        title_ru: target.title_ru,
+        title_romaji: target.title_romaji,
+        title_ja: target.title_ja,
+        imdb_id: target.imdb_id,
+        mal_id: target.mal_id,
+        anilibria_id: target.anilibria_id,
+        season,
+        episode,
+        type: target.type,
+        original_only: originalOnly,
       },
-    });
-    if (error || !data) {
-      return [];
-    }
-    return normalizeVideosResponse(data).sources.filter((s) => !s.has_russian_dub);
+      { force, skipCheck: true }
+    );
+    return res.sources;
   }
 
   function attachCatalogVideo(
@@ -113,7 +172,8 @@ export function useEpisodeOpen(deps: {
       buildVideoLabel(src, epTag),
       src.proxy_required,
       durSec > 0 ? durSec * 1000 : undefined,
-      site
+      site,
+      src.qualities
     );
     projectStore.catalogLoading = false;
     projectStore.catalogLoadingStatus = '';
@@ -126,9 +186,13 @@ export function useEpisodeOpen(deps: {
   }
 
   async function openItemInStudio(item: CatalogItem, opts?: OpenInStudioOptions): Promise<void> {
+    clearPrefetchTimer();
     const token = ++loadSeq;
     const isStale = () => token !== loadSeq;
     selectedId.value = item.id;
+    if (activeSubtitleUrl) {
+      activeSubtitleUrl.value = '';
+    }
 
     const isMovie = item.type === 'movie';
     const season = isMovie ? 0 : (opts?.season ?? 1);
@@ -173,8 +237,8 @@ export function useEpisodeOpen(deps: {
       projectStore.setCatalogVideoSources([]);
       projectStore.catalogLoading = true;
       projectStore.catalogLoadingStatus = isMovie
-        ? `Подключение «${displayTitle}»: поиск чистого оригинала...`
-        : `Подключение «${displayTitle}» (S${String(season).padStart(2, '0')}${epTag}): поиск видеопотока...`;
+        ? `Подключение «${displayTitle}»: поиск оригинального потока (YummyAnime)...`
+        : `Подключение «${displayTitle}» (S${String(season).padStart(2, '0')}${epTag}): поиск оригинального потока (YummyAnime)...`;
     }
 
     episodePrep.value = {
@@ -182,10 +246,12 @@ export function useEpisodeOpen(deps: {
       subtitle: isMovie ? 'Полнометражный фильм' : `S${String(season).padStart(2, '0')}${epTag}`,
       mediaType: item.type,
       videoStatus: videoAttached ? classifyVideoStatus(activeSrc) : 'loading',
-      videoLabel: activeSrc ? buildVideoLabel(activeSrc, epTag) : 'Поиск чистого оригинала без вшитых сабов...',
+      videoLabel: activeSrc ? buildVideoLabel(activeSrc, epTag) : 'Поиск оригинального потока (YummyAnime)...',
       videoSourceSite: activeSrc
         ? formatVideoSourceSite(activeSrc.provider, activeSrc.source_site, activeSrc.stream_url)
         : '',
+      subtitleStatus: 'loading',
+      subtitleLang: '',
       subtitlesCount: 0,
       charactersCount: 0,
     };
@@ -205,9 +271,12 @@ export function useEpisodeOpen(deps: {
         ? Promise.resolve<OnlineVideoSource[]>([])
         : fetchVideosFor(item, season, epNum, originalOnly).then((sources) => {
             if (!isStale() && !videoAttached && sources.length > 0) {
-              const attached = attachCatalogVideo(sources, 0, epTag);
-              videoAttached = true;
-              activeSrc = attached.src;
+              const bestIdx = pickDefaultVideoIndex(sources);
+              if (bestIdx >= 0) {
+                const attached = attachCatalogVideo(sources, bestIdx, epTag);
+                videoAttached = true;
+                activeSrc = attached.src;
+              }
             }
             return sources;
           });
@@ -246,11 +315,26 @@ export function useEpisodeOpen(deps: {
           resolvedEpNum !== epNum;
 
         if (videoAttached) {
-          if (!isCleanOriginalVideo(activeSrc) && detailsEnriched) {
-            const upgraded = await fetchVideosFor(resolvedItem, resolvedSeason, resolvedEpNum, originalOnly);
+          if (resolvedEpNum !== epNum) {
+            const upgraded = await fetchVideosFor(resolvedItem, resolvedSeason, resolvedEpNum, originalOnly, true);
             if (isStale()) return;
-            if (upgraded.length > 0 && isCleanOriginalVideo(upgraded[0])) {
-              activeSrc = attachCatalogVideo(upgraded, 0, resolvedEpTag, epObj?.duration_sec || 0).src;
+            const bestIdx = pickDefaultVideoIndex(upgraded);
+            if (bestIdx >= 0) {
+              activeSrc = attachCatalogVideo(upgraded, bestIdx, resolvedEpTag, epObj?.duration_sec || 0).src;
+            }
+          } else if (detailsEnriched) {
+            const currentPrio = defaultVideoPriority(activeSrc);
+            const needsYummyUpgrade = currentPrio >= 2;
+            const canUnlockCleanYummy =
+              currentPrio === 1 &&
+              ((!item.title_ru && Boolean(resolvedItem.title_ru)) || (!item.mal_id && Boolean(resolvedItem.mal_id)));
+            if (needsYummyUpgrade || canUnlockCleanYummy) {
+              const upgraded = await fetchVideosFor(resolvedItem, resolvedSeason, resolvedEpNum, originalOnly, true);
+              if (isStale()) return;
+              const bestIdx = pickDefaultVideoIndex(upgraded);
+              if (bestIdx >= 0 && defaultVideoPriority(upgraded[bestIdx]) < currentPrio) {
+                activeSrc = attachCatalogVideo(upgraded, bestIdx, resolvedEpTag, epObj?.duration_sec || 0).src;
+              }
             }
           }
         } else {
@@ -258,12 +342,13 @@ export function useEpisodeOpen(deps: {
           let candidates: OnlineVideoSource[] = [];
 
           if (detailsEnriched) {
-            candidates = await fetchVideosFor(resolvedItem, resolvedSeason, resolvedEpNum, originalOnly);
+            candidates = await fetchVideosFor(resolvedItem, resolvedSeason, resolvedEpNum, originalOnly, true);
             if (isStale()) return;
           }
 
-          if (candidates.length > 0) {
-            activeSrc = attachCatalogVideo(candidates, 0, resolvedEpTag, epObj?.duration_sec || 0).src;
+          const bestIdx = pickDefaultVideoIndex(candidates);
+          if (bestIdx >= 0) {
+            activeSrc = attachCatalogVideo(candidates, bestIdx, resolvedEpTag, epObj?.duration_sec || 0).src;
             videoAttached = true;
           } else {
             projectStore.setCatalogVideoSources([], 0);
@@ -299,14 +384,14 @@ export function useEpisodeOpen(deps: {
         title_ru: resolvedTitle,
         title_en: resolvedItem.title_en,
         duration_ms: epObj?.duration_sec ? epObj.duration_sec * 1000 : undefined,
-        mal_id: resolvedItem.mal_id || undefined,
-        imdb_id: resolvedItem.imdb_id || undefined,
-        anilibria_id: resolvedItem.anilibria_id || undefined,
-        anidb_id: resolvedItem.anidb_id || undefined,
+        mal_id: resolvedItem.mal_id || 0,
+        imdb_id: resolvedItem.imdb_id || '',
+        anilibria_id: resolvedItem.anilibria_id || 0,
+        anidb_id: resolvedItem.anidb_id || 0,
         season: resolvedSeason,
         episode_num: resolvedEpNum,
         episode_title: resolvedIsMovie ? resolvedTitle : epObj?.title || `Серия ${resolvedEpNum}`,
-        poster_url: resolvedItem.poster || undefined,
+        poster_url: resolvedItem.poster || '',
         media_type: normalizedMediaType,
       });
       if (isStale()) return;
@@ -340,12 +425,26 @@ export function useEpisodeOpen(deps: {
         });
         if (isStale()) return;
         if (episodePrep.value) {
+          episodePrep.value.subtitleStatus = subRes.count > 0 ? 'ready' : 'none';
+          episodePrep.value.subtitleLang = subRes.primary_lang || '';
           episodePrep.value.subtitlesCount = subRes.count;
+          const epChars = charactersInCurrentEpisode(projectStore.snapshot);
           episodePrep.value.charactersCount =
-            projectStore.snapshot?.characters.length || episodePrep.value.charactersCount;
+            epChars.length || projectStore.snapshot?.characters.length || episodePrep.value.charactersCount;
+        }
+        if (subRes.count > 0 && enrichMissingCharacterAvatars) {
+          void enrichMissingCharacterAvatars();
+        }
+        if (!resolvedIsMovie && !isStale()) {
+          scheduleNextEpisodePrefetch(resolvedItem, token);
         }
       } catch {
-        // Optional if no external subs found for rare episodes
+        if (episodePrep.value) {
+          episodePrep.value.subtitleStatus = 'none';
+          episodePrep.value.subtitleLang = '';
+          episodePrep.value.subtitlesCount = 0;
+        }
+        toastStore.info('Субтитры с указанием персонажей (RU/EN) не найдены');
       }
     } finally {
       if (!isStale()) {

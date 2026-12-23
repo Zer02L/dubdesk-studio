@@ -365,11 +365,9 @@ func ResolveAniZipMapping(ctx context.Context, client *http.Client, malID, anidb
 		}
 	}
 	for k, ep := range payload.Episodes {
-		num := ep.EpisodeNumber
-		if num <= 0 {
-			num, _ = strconv.Atoi(k)
-		}
-		if num <= 0 {
+		// Accept only numeric map keys so special entries ("S1", "C1", ...) with high episodeNumber never inflate episode counts.
+		num, err := strconv.Atoi(strings.TrimSpace(k))
+		if err != nil || num <= 0 {
 			continue
 		}
 		title := ep.Title["ru"]

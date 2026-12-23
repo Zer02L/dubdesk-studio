@@ -40,10 +40,10 @@ type Room struct {
 	broadcast  chan broadcastMsg
 	barrierExp chan string
 
-	clients map[*Client]struct{}
-	anchor  AnchorState
+	clients     map[*Client]struct{}
+	anchor      AnchorState
 	resumeState string // "playing" | "paused" while waiting_for
-	barrier *barrierState
+	barrier     *barrierState
 }
 
 func newRoom(projectID string) *Room {

@@ -4,6 +4,7 @@ import type { useProjectStore } from '../../stores/project';
 import type { useRoomStore } from '../../stores/room';
 import type { useToastStore } from '../../stores/toast';
 import type { useTransportStore } from '../../stores/transport';
+import { detectVideoSubtitleFromElement } from '../../utils/videoSubtitleMatcher';
 
 type ProjectStore = ReturnType<typeof useProjectStore>;
 type RoomStore = ReturnType<typeof useRoomStore>;
@@ -27,6 +28,7 @@ interface UseVideoTransportOptions {
   toastStore: ToastStore;
   transport: TransportStore;
   sync: RoomPlaybackSyncHandle;
+  consumeQualitySwitchResume?: () => { sec: number; wasPlaying: boolean } | null;
 }
 
 /**
@@ -34,7 +36,17 @@ interface UseVideoTransportOptions {
  * DubPreviewMixer track synchronization, and external mpv commands.
  */
 export function useVideoTransport(opts: UseVideoTransportOptions) {
-  const { videoEl, resolvedPlaybackUrl, sortedCues, projectStore, roomStore, toastStore, transport, sync } = opts;
+  const {
+    videoEl,
+    resolvedPlaybackUrl,
+    sortedCues,
+    projectStore,
+    roomStore,
+    toastStore,
+    transport,
+    sync,
+    consumeQualitySwitchResume,
+  } = opts;
 
   const selectedAudioStream = ref(0);
   let virtualRafId: number | null = null;
@@ -125,13 +137,17 @@ export function useVideoTransport(opts: UseVideoTransportOptions) {
     if (v && Number.isFinite(v.duration) && v.duration > 0) {
       projectStore.mediaDurationSec = v.duration;
     }
+    const switchResume = consumeQualitySwitchResume ? consumeQualitySwitchResume() : null;
     if (v) {
       v.playbackRate = transport.rate;
       v.preservesPitch = true;
-      const pendingSec = transport.currentTimeSec;
+      const pendingSec = switchResume ? switchResume.sec : transport.currentTimeSec;
       if (pendingSec > 0.1 && Math.abs(v.currentTime - pendingSec) > 0.25 && !roomStore.connected) {
         const maxDur = getPlayableDuration(v);
         v.currentTime = maxDur > 0 ? Math.min(pendingSec, maxDur) : pendingSec;
+      }
+      if (switchResume?.wasPlaying) {
+        sync.playVideoElement(v);
       }
     }
     handleTimeUpdate();
@@ -393,7 +409,11 @@ export function useVideoTransport(opts: UseVideoTransportOptions) {
   );
 
   onMounted(() => {
-    unregisterHandlers = transport.registerHandlers({ togglePlay, seekTo });
+    unregisterHandlers = transport.registerHandlers({
+      togglePlay,
+      seekTo,
+      measureVideoSubtitles: (matchOpts) => detectVideoSubtitleFromElement(videoEl.value, matchOpts),
+    });
   });
 
   onBeforeUnmount(() => {

@@ -243,7 +243,7 @@ function onPointerUp(e: PointerEvent): void {
 </script>
 
 <template>
-  <div class="shrink-0 bg-scrubber px-3 pt-2 pb-1">
+  <div class="shrink-0 bg-scrubber/80 px-3 pt-2 pb-1 backdrop-blur-md">
     <div
       ref="trackEl"
       :aria-label="scrubberAriaLabel"

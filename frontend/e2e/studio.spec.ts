@@ -44,6 +44,17 @@ async function stubExternalCatalog(page: Page): Promise<void> {
       body: JSON.stringify({ items: [], statuses: [] }),
     });
   });
+  await page.route('**/api/catalog/recommendations*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        seasons: [],
+        items: [],
+        status: { provider: 'recommendations', ok: true, cached: false, latency_ms: 0, count: 0 },
+      }),
+    });
+  });
 }
 
 test.describe('DubDesk Studio binary E2E smoke', () => {
@@ -82,6 +93,9 @@ test.describe('DubDesk Studio binary E2E smoke', () => {
     await expect(page.getByText('Актёры и нагрузка')).toBeVisible();
 
     await page.getByRole('button', { name: /Плеер/ }).click();
+    await expect(page.getByText('Сценарий')).not.toBeVisible();
+    await expect(page.getByRole('button', { name: 'Режим монтажа' })).toBeVisible();
+    await page.getByRole('button', { name: 'Режим монтажа' }).click();
     await expect(page.getByText('Сценарий')).toBeVisible();
 
     await page

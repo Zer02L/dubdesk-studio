@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { apiClient, uploadAudioTrackMultipart } from '../api/client';
+import { apiClient, normalizeWorkload, uploadAudioTrackMultipart } from '../api/client';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
 import { useTransportStore } from '../stores/transport';
@@ -9,6 +9,7 @@ import {
   drawTimelineCanvas,
   getTimelineLabelWidth,
   TIMELINE_LAYOUT,
+  UNASSIGNED_LANE_ID,
   type TimelineLane,
   type TimelineMode,
 } from './timeline/timelineRenderer';
@@ -27,6 +28,7 @@ const mode = ref<TimelineMode>('characters');
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const containerRef = ref<HTMLDivElement | null>(null);
 const audioInputEl = ref<HTMLInputElement | null>(null);
+const balancing = ref(false);
 
 const sortedCues = computed(() => {
   const cues = projectStore.snapshot?.cues || [];
@@ -39,13 +41,51 @@ const charToActor = computed(
 
 const actorNameById = computed(() => new Map((projectStore.snapshot?.actors || []).map((a) => [a.id, a.name])));
 
+const cueCountByChar = computed(() => {
+  const counts = new Map<string, number>();
+  for (const c of projectStore.snapshot?.cues || []) {
+    if (c.character_id) {
+      counts.set(c.character_id, (counts.get(c.character_id) || 0) + 1);
+    }
+  }
+  return counts;
+});
+
+const unassignedActorCueCount = computed(() => {
+  const map = charToActor.value;
+  let count = 0;
+  for (const c of projectStore.snapshot?.cues || []) {
+    if (!map.get(c.character_id || '')) {
+      count++;
+    }
+  }
+  return count;
+});
+
+const canAutoBalance = computed(
+  () => unassignedActorCueCount.value > 0 && (projectStore.snapshot?.actors.length || 0) > 0
+);
+
 const lanes = computed<TimelineLane[]>(() => {
   const snap = projectStore.snapshot;
   if (!snap) return [];
 
   if (mode.value === 'characters') {
     const actors = actorNameById.value;
-    return snap.characters.map((ch) => ({
+    const counts = cueCountByChar.value;
+    const charIds = new Set(snap.characters.map((c) => c.id));
+    const hasUnassignedCharCue = snap.cues.some((c) => !c.character_id || !charIds.has(c.character_id));
+    const orderedChars = snap.characters
+      .map((ch, idx) => ({ ch, idx, cues: counts.get(ch.id) || 0 }))
+      .sort((a, b) => {
+        if (a.cues > 0 !== b.cues > 0) return b.cues > 0 ? 1 : -1;
+        if (a.cues !== b.cues) return b.cues - a.cues;
+        const aMain = (a.ch.role || '').toLowerCase() === 'main' ? 1 : 0;
+        const bMain = (b.ch.role || '').toLowerCase() === 'main' ? 1 : 0;
+        if (aMain !== bMain) return bMain - aMain;
+        return a.idx - b.idx;
+      });
+    const out: TimelineLane[] = orderedChars.map(({ ch }) => ({
       id: ch.id,
       label: ch.name,
       sub: (ch.actor_id ? actors.get(ch.actor_id) : undefined) || 'Не назначен',
@@ -54,10 +94,28 @@ const lanes = computed<TimelineLane[]>(() => {
       solo: ch.solo,
       kind: 'char',
     }));
+    if (hasUnassignedCharCue) {
+      out.push({
+        id: UNASSIGNED_LANE_ID,
+        label: 'Без персонажа',
+        sub: 'Перетащите на дорожку',
+        color: '#64748B',
+        muted: false,
+        solo: false,
+        kind: 'unassigned',
+      });
+    }
+    return out;
   }
 
   if (mode.value === 'actors') {
-    return snap.actors.map((a) => ({
+    const actorIds = new Set(snap.actors.map((a) => a.id));
+    const actorMap = charToActor.value;
+    const hasUnassignedActorCue = snap.cues.some((c) => {
+      const aid = actorMap.get(c.character_id || '') || '';
+      return !aid || !actorIds.has(aid);
+    });
+    const out: TimelineLane[] = snap.actors.map((a) => ({
       id: a.id,
       label: a.name,
       sub: a.voice_type,
@@ -66,6 +124,18 @@ const lanes = computed<TimelineLane[]>(() => {
       solo: false,
       kind: 'actor',
     }));
+    if (hasUnassignedActorCue) {
+      out.push({
+        id: UNASSIGNED_LANE_ID,
+        label: 'Без актёра',
+        sub: 'Назначьте в Кастинге',
+        color: '#64748B',
+        muted: false,
+        solo: false,
+        kind: 'unassigned',
+      });
+    }
+    return out;
   }
 
   return snap.audio_tracks.map((tr) => ({
@@ -102,6 +172,53 @@ async function toggleCharMute(charId: string, nextMuted: boolean): Promise<void>
   await projectStore.refreshProjectSnapshot();
 }
 
+async function runQuickAutoBalance(): Promise<void> {
+  if (!projectStore.projectId || balancing.value) return;
+  balancing.value = true;
+  try {
+    const { data } = await apiClient.POST('/api/projects/{id}/casting/autobalance', {
+      params: { path: { id: projectStore.projectId } },
+      body: { reassign_all: false },
+    });
+    if (data) {
+      projectStore.workload = normalizeWorkload(data.workload);
+      await projectStore.refreshProjectSnapshot();
+      toastStore.success('Роли распределены по актёрам');
+    }
+  } finally {
+    balancing.value = false;
+  }
+}
+
+async function moveCueToLane(cueId: string, targetLane: TimelineLane, startMs: number, endMs: number): Promise<void> {
+  if (targetLane.kind === 'char') {
+    await projectStore.updateCue(cueId, { character_id: targetLane.id, start_ms: startMs, end_ms: endMs });
+    return;
+  }
+  if (targetLane.kind === 'actor') {
+    const cue = projectStore.snapshot?.cues.find((c) => c.id === cueId);
+    if (!cue || !projectStore.projectId) return;
+    if (cue.character_id) {
+      await apiClient.PATCH('/api/characters/{charId}', {
+        params: { path: { charId: cue.character_id } },
+        body: { actor_id: targetLane.id },
+      });
+      if (startMs !== cue.start_ms || endMs !== cue.end_ms) {
+        await projectStore.updateCue(cueId, { start_ms: startMs, end_ms: endMs });
+      } else {
+        await projectStore.refreshProjectSnapshot();
+      }
+      return;
+    }
+    const owned = projectStore.snapshot?.characters.find((c) => c.actor_id === targetLane.id);
+    if (owned) {
+      await projectStore.updateCue(cueId, { character_id: owned.id, start_ms: startMs, end_ms: endMs });
+    } else {
+      toastStore.info('Сначала привяжите персонажа к этому актёру в Кастинге');
+    }
+  }
+}
+
 const {
   cursorStyle,
   getDragState,
@@ -135,6 +252,7 @@ const {
   onUpdateCueTiming: async (cueId, startMs, endMs) => {
     await projectStore.updateCue(cueId, { start_ms: startMs, end_ms: endMs });
   },
+  onMoveCueToLane: moveCueToLane,
   onToggleLaneMute: (ln) => {
     if (ln.kind === 'char') {
       void toggleCharMute(ln.id, !ln.muted);
@@ -235,10 +353,14 @@ onMounted(() => {
       :show-waveform="transport.showWaveform"
       :auto-follow="transport.autoFollow"
       :zoom-px-per-sec="transport.zoomPxPerSec"
+      :can-auto-balance="canAutoBalance"
+      :unassigned-cue-count="unassignedActorCueCount"
+      :balancing="balancing"
       @update:mode="mode = $event"
       @add-cue="addCueHere"
       @trigger-audio-upload="audioInputEl?.click()"
       @open-online-audio="emit('open-online-audio')"
+      @auto-balance="runQuickAutoBalance"
       @seek="emit('seek', $event)"
       @shift-cues="projectStore.shiftAllCues($event)"
       @toggle-waveform="transport.showWaveform = !transport.showWaveform"

@@ -26,6 +26,7 @@ export type ProviderStatus = components['schemas']['ProviderStatus'];
 export type AudioTrackDTO = components['schemas']['AudioTrackDTO'];
 export type SubtitleStyle = components['schemas']['SubtitleStyle'];
 export type SubtitleStyleRecordDTO = components['schemas']['SubtitleStyleRecordDTO'];
+export type SubtitleSourceMetrics = components['schemas']['SubtitleSourceMetrics'];
 export type MediaAssetDTO = components['schemas']['MediaAssetDTO'];
 export type RenderJobDTO = components['schemas']['RenderJobDTO'];
 export type WorkloadReport = NonNullArrays<components['schemas']['WorkloadReport']>;
@@ -34,15 +35,22 @@ export type ActorWorkload = NonNullArrays<components['schemas']['ActorWorkload']
 export type SystemHealth = NonNullArrays<components['schemas']['SystemHealthOutputBody']>;
 export type CatalogItem = NonNullArrays<components['schemas']['CatalogItem']>;
 export type CatalogDetails = NonNullArrays<components['schemas']['CatalogDetails']>;
+export type SeasonWindow = components['schemas']['SeasonWindow'];
+export type RecommendationsResponse = NonNullArrays<components['schemas']['RecommendationsResponse']>;
 export type SubtitleTrack = components['schemas']['SubtitleTrack'];
 export type SearchResponse = NonNullArrays<components['schemas']['SearchResponse']>;
 export type SubtitlesResponse = NonNullArrays<components['schemas']['SubtitlesResponse']>;
 export type OnlineVideoSource = NonNullArrays<components['schemas']['OnlineVideoSource']>;
+export type VideoQualityVariant = components['schemas']['VideoQualityVariant'];
 export type VideosResponse = NonNullArrays<components['schemas']['VideosResponse']>;
 export type OnlineAudioTrack = components['schemas']['OnlineAudioTrack'];
 export type AudioTracksResponse = NonNullArrays<components['schemas']['AudioTracksResponse']>;
 export type CharacterSearchResult = NonNullArrays<components['schemas']['CharacterSearchResult']>;
 export type CharacterSearchResponse = NonNullArrays<components['schemas']['CharacterSearchResponse']>;
+export type KPMirrorItem = components['schemas']['KPMirrorItem'];
+export type KPMirrorPlayerOption = components['schemas']['KPMirrorPlayerOption'];
+export type KPMirrorSearchResponse = NonNullArrays<components['schemas']['KPMirrorSearchResponse']>;
+export type KPMirrorStreamResponse = NonNullArrays<components['schemas']['KPMirrorStreamResponse']>;
 export type AIJobStatus = components['schemas']['JobStatus'];
 
 export function normalizeCharacterDTO(c: components['schemas']['CharacterDTO']): CharacterDTO {
@@ -98,6 +106,16 @@ export function normalizeSearchResponse(raw: components['schemas']['SearchRespon
   };
 }
 
+export function normalizeRecommendationsResponse(
+  raw: components['schemas']['RecommendationsResponse']
+): RecommendationsResponse {
+  return {
+    seasons: raw.seasons || [],
+    items: (raw.items || []).map(normalizeCatalogItem),
+    status: raw.status,
+  };
+}
+
 export function normalizeSubtitlesResponse(raw: components['schemas']['SubtitlesResponse']): SubtitlesResponse {
   return {
     tracks: raw.tracks || [],
@@ -107,7 +125,7 @@ export function normalizeSubtitlesResponse(raw: components['schemas']['Subtitles
 
 export function normalizeVideosResponse(raw: components['schemas']['VideosResponse']): VideosResponse {
   return {
-    sources: (raw.sources || []).map((s) => ({ ...s, tracks: s.tracks || [] })),
+    sources: (raw.sources || []).map((s) => ({ ...s, tracks: s.tracks || [], qualities: s.qualities || [] })),
     statuses: raw.statuses || [],
   };
 }
@@ -125,6 +143,27 @@ export function normalizeCharacterSearchResponse(
   return {
     ...raw,
     characters: (raw.characters || []).map((c) => ({ ...c, aliases: c.aliases || [], avatars: c.avatars || [] })),
+  };
+}
+
+export function normalizeKPMirrorSearchResponse(
+  raw: components['schemas']['KPMirrorSearchResponse']
+): KPMirrorSearchResponse {
+  return {
+    mirrors: raw.mirrors || [],
+    items: raw.items || [],
+    statuses: raw.statuses || [],
+  };
+}
+
+export function normalizeKPMirrorStreamResponse(
+  raw: components['schemas']['KPMirrorStreamResponse']
+): KPMirrorStreamResponse {
+  return {
+    sources: (raw.sources || []).map((s) => ({ ...s, tracks: s.tracks || [], qualities: s.qualities || [] })),
+    subtitles: raw.subtitles || [],
+    players: raw.players || [],
+    statuses: raw.statuses || [],
   };
 }
 
@@ -162,6 +201,12 @@ export function subtitleExportUrl(
   includeSpeaker = true
 ): string {
   return `/api/projects/${encodeURIComponent(projectId)}/subtitles/export?format=${format}&includeSpeaker=${includeSpeaker ? 'true' : 'false'}`;
+}
+
+export function characterVoiceSampleUrl(projectId: string, charId: string, index = 0, cacheBust?: string): string {
+  const qs = new URLSearchParams({ index: String(index) });
+  if (cacheBust) qs.set('v', cacheBust);
+  return `/api/projects/${encodeURIComponent(projectId)}/characters/${encodeURIComponent(charId)}/voice-sample?${qs.toString()}`;
 }
 
 export async function uploadChunkBinary(meta: PendingChunkMeta, pcm: ArrayBuffer): Promise<void> {
@@ -264,4 +309,39 @@ export async function uploadCueTakeMultipart(
   }
   const raw = (await res.json()) as components['schemas']['CueDTO'];
   return { ...raw, takes: raw.takes || [] };
+}
+
+export async function sendDiscordWebhookMultipart(opts: {
+  webhookUrl: string;
+  imageBlob: Blob;
+  filename: string;
+  content?: string;
+  username?: string;
+}): Promise<{ ok: boolean }> {
+  const fd = new FormData();
+  fd.append('webhook_url', opts.webhookUrl.trim());
+  const file =
+    opts.imageBlob instanceof File
+      ? opts.imageBlob
+      : new File([opts.imageBlob], opts.filename, { type: opts.imageBlob.type || 'image/png' });
+  fd.append('file', file, opts.filename);
+  if (opts.content?.trim()) fd.append('content', opts.content.trim());
+  if (opts.username?.trim()) fd.append('username', opts.username.trim());
+  const res = await fetch('/api/integrations/discord/webhook', {
+    method: 'POST',
+    body: fd,
+  });
+  if (!res.ok) {
+    const raw = await res.text();
+    let msg = '';
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      msg = parsed.error || '';
+    } catch {
+      msg = raw.trim();
+    }
+    throw new Error(msg || 'Не удалось отправить в Discord');
+  }
+  const data = (await res.json()) as { ok?: boolean };
+  return { ok: Boolean(data.ok) };
 }

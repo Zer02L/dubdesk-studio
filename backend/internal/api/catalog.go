@@ -38,6 +38,31 @@ func (s *Server) registerCatalogRoutes() {
 		return &SearchOut{Body: resp}, nil
 	})
 
+	type RecommendationsIn struct {
+		Seasons int `query:"seasons"`
+		Limit   int `query:"limit"`
+	}
+	type RecommendationsOut struct {
+		Body catalog.RecommendationsResponse
+	}
+	huma.Register(s.huma, huma.Operation{
+		OperationID: "get-catalog-recommendations",
+		Method:      http.MethodGet,
+		Path:        "/api/catalog/recommendations",
+		Summary:     "Get recently completed anime recommendations from previous broadcast seasons",
+		Tags:        []string{"Catalog"},
+	}, func(ctx context.Context, in *RecommendationsIn) (*RecommendationsOut, error) {
+		if s.deps.Catalog == nil {
+			return &RecommendationsOut{Body: catalog.RecommendationsResponse{
+				Seasons: catalog.RecentCompletedAnimeSeasons(time.Now().UTC(), in.Seasons),
+				Items:   []catalog.CatalogItem{},
+				Status:  catalog.ProviderStatus{Provider: "recommendations", OK: true, Count: 0},
+			}}, nil
+		}
+		resp := s.deps.Catalog.Recommendations(ctx, in.Seasons, in.Limit)
+		return &RecommendationsOut{Body: resp}, nil
+	})
+
 	type DetailsIn struct {
 		Provider string `query:"provider" required:"true"`
 		ID       string `query:"id" required:"true"`
@@ -117,6 +142,7 @@ func (s *Server) registerCatalogRoutes() {
 		Season       int    `query:"season"`
 		Episode      int    `query:"episode"`
 		OriginalOnly bool   `query:"original_only"`
+		SkipCheck    bool   `query:"skip_check"`
 	}
 	type VideoSearchOut struct {
 		Body catalog.VideosResponse
@@ -145,7 +171,33 @@ func (s *Server) registerCatalogRoutes() {
 			Episode:      in.Episode,
 			OriginalOnly: in.OriginalOnly,
 		})
+		if !in.SkipCheck {
+			resp.Sources = s.checkVideoSourcesAvailabilityOpts(ctx, resp.Sources, 6, 1800*time.Millisecond, false)
+		}
 		return &VideoSearchOut{Body: resp}, nil
+	})
+
+	type VideoAvailabilityCheckIn struct {
+		Body struct {
+			Sources []catalog.OnlineVideoSource `json:"sources"`
+		}
+	}
+	type VideoAvailabilityCheckOut struct {
+		Body struct {
+			Sources []catalog.OnlineVideoSource `json:"sources"`
+		}
+	}
+	huma.Register(s.huma, huma.Operation{
+		OperationID: "check-catalog-videos",
+		Method:      http.MethodPost,
+		Path:        "/api/catalog/videos/check",
+		Summary:     "Check availability of candidate online video streams",
+		Tags:        []string{"Catalog"},
+	}, func(ctx context.Context, in *VideoAvailabilityCheckIn) (*VideoAvailabilityCheckOut, error) {
+		checked := s.checkVideoSourcesAvailabilityOpts(ctx, in.Body.Sources, len(in.Body.Sources), 2500*time.Millisecond, true)
+		var out VideoAvailabilityCheckOut
+		out.Body.Sources = checked
+		return &out, nil
 	})
 
 	type AudioSearchIn struct {
@@ -185,15 +237,16 @@ func (s *Server) registerCatalogRoutes() {
 	})
 
 	type CharSearchIn struct {
-		Query   string `query:"q"`
-		MALID   int64  `query:"mal_id"`
-		AniDBID int64  `query:"anidb_id"`
-		IMDbID  string `query:"imdb_id"`
-		Season  int    `query:"season"`
-		Episode int    `query:"episode"`
-		Type    string `query:"type"`
-		Title   string `query:"title"`
-		Source  string `query:"source"`
+		Query      string `query:"q"`
+		MALID      int64  `query:"mal_id"`
+		AniDBID    int64  `query:"anidb_id"`
+		IMDbID     string `query:"imdb_id"`
+		Season     int    `query:"season"`
+		Episode    int    `query:"episode"`
+		Type       string `query:"type"`
+		Title      string `query:"title"`
+		Source     string `query:"source"`
+		SkipFanArt bool   `query:"skip_fanart"`
 	}
 	type CharSearchOut struct {
 		Body catalog.CharacterSearchResponse
@@ -209,20 +262,22 @@ func (s *Server) registerCatalogRoutes() {
 			return &CharSearchOut{Body: catalog.CharacterSearchResponse{Characters: []catalog.CharacterSearchResult{}}}, nil
 		}
 		resp := s.deps.Catalog.SearchCharacters(ctx, catalog.CharacterSearchQuery{
-			Query:   in.Query,
-			MALID:   in.MALID,
-			AniDBID: in.AniDBID,
-			IMDbID:  in.IMDbID,
-			Season:  in.Season,
-			Episode: in.Episode,
-			Type:    in.Type,
-			Title:   in.Title,
-			Source:  in.Source,
+			Query:      in.Query,
+			MALID:      in.MALID,
+			AniDBID:    in.AniDBID,
+			IMDbID:     in.IMDbID,
+			Season:     in.Season,
+			Episode:    in.Episode,
+			Type:       in.Type,
+			Title:      in.Title,
+			Source:     in.Source,
+			SkipFanArt: in.SkipFanArt,
 		})
 		return &CharSearchOut{Body: resp}, nil
 	})
 
 	s.registerCatalogImportRoutes()
+	s.registerKinopoiskMirrorRoutes()
 
 	type TorrentSearchIn struct {
 		Query       string `query:"q"`

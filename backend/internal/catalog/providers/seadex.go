@@ -13,10 +13,10 @@ import (
 )
 
 var (
-	SeaDexBaseURLOverride         = ""
-	AniListGraphQLURLOverride     = ""
-	seaDexALCacheMu               sync.RWMutex
-	seaDexMALToALCache            = make(map[int]int)
+	SeaDexBaseURLOverride     = ""
+	AniListGraphQLURLOverride = ""
+	seaDexALCacheMu           sync.RWMutex
+	seaDexMALToALCache        = make(map[int]int)
 )
 
 // SeaDexFile describes a file entry inside a SeaDex torrent record.

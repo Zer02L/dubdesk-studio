@@ -18,15 +18,25 @@ type ParseResult struct {
 }
 
 var (
-	assTagRe        = regexp.MustCompile(`\{\\[^}]*\}`)
-	htmlTagRe       = regexp.MustCompile(`<[^>]+>`)
-	timingLineRe    = regexp.MustCompile(`^((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)`)
-	microDvdRe      = regexp.MustCompile(`^\{(\d+)\}\{(\d+)\}(.+)$`)
-	speakerColonRe  = regexp.MustCompile(`(?s)^([A-Za-zА-Яа-яЁё0-9 _.-]{2,26}):\s+(.+)$`)
-	speakerBrackRe  = regexp.MustCompile(`(?s)^\[([A-Za-zА-Яа-яЁё0-9 _.-]{2,26})\]\s*(.+)$`)
-	subAdRe         = regexp.MustCompile(`(?i)(opensubtitles\.(org|com)|tryray\.app|advertise your product|support us and become vip|sync and corrections by|subtitles by\s+www\.|api\.opensubtitles)`)
-	digitsOnlyRe    = regexp.MustCompile(`^\d+$`)
+	assTagRe           = regexp.MustCompile(`\{\\[^}]*\}`)
+	assDrawingRe       = regexp.MustCompile(`\{[^}]*\\p[1-9](?:[^a-zA-Z]|$)`)
+	htmlTagRe          = regexp.MustCompile(`<[^>]+>`)
+	timingLineRe       = regexp.MustCompile(`^((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)`)
+	microDvdRe         = regexp.MustCompile(`^\{(\d+)\}\{(\d+)\}(.+)$`)
+	speakerColonRe     = regexp.MustCompile(`(?s)^([A-Za-zА-Яа-яЁё0-9 _.-]{2,26}):\s+(.+)$`)
+	speakerBrackRe     = regexp.MustCompile(`(?s)^\[([A-Za-zА-Яа-яЁё0-9 _.-]{2,26})\]\s*(.+)$`)
+	reNonSpeakerPrefix = regexp.MustCompile(`(?i)^(?:глава|серия|эпизод|часть|акт|сцена|пролог|эпилог|далее|ранее|в\s+предыдущей|итого|внимание|примечание|сноска|chapter|episode|part|act|scene|next|previously|note|tip)(?:$|\s|[.,!?;:-])`)
+	subAdRe            = regexp.MustCompile(`(?i)(opensubtitles\.(org|com)|tryray\.app|advertise your product|support us and become vip|sync and corrections by|subtitles by\s+www\.|api\.opensubtitles)`)
+	digitsOnlyRe       = regexp.MustCompile(`^\d+$`)
 )
+
+var nonSpeakerVerbTokens = map[string]struct{}{
+	"сказал": {}, "сказала": {}, "сказали": {}, "говорит": {}, "говорил": {}, "говорила": {},
+	"ответил": {}, "ответила": {}, "спросил": {}, "спросила": {}, "крикнул": {}, "крикнула": {},
+	"прошептал": {}, "прошептала": {}, "подумал": {}, "подумала": {}, "думает": {}, "думал": {}, "думала": {},
+	"развеять": {}, "просто": {}, "значит": {}, "выходит": {}, "получается": {},
+	"said": {}, "says": {}, "asked": {}, "replied": {}, "whispered": {}, "shouted": {}, "thought": {},
+}
 
 // Parse decodes raw subtitle bytes (auto-detecting UTF-8, UTF-16, or Windows-1251)
 // and parses ASS/SSA, SRT, WebVTT, MicroDVD, or CSV without any 450-cue cap.
@@ -140,14 +150,18 @@ func parseASS(content string) []Cue {
 
 			speaker := ""
 			if nameIdx >= 0 && nameIdx < len(parts) {
-				speaker = strings.TrimSpace(parts[nameIdx])
-				if strings.EqualFold(speaker, "default") {
+				speaker = strings.Join(strings.Fields(parts[nameIdx]), " ")
+				if strings.EqualFold(speaker, "default") || strings.EqualFold(speaker, "*default") {
 					speaker = ""
 				}
 			}
 			styleName := ""
 			if styleIdx >= 0 && styleIdx < len(parts) {
 				styleName = strings.TrimSpace(parts[styleIdx])
+			}
+
+			if assDrawingRe.MatchString(parts[textIdx]) || IsNonSpeechSpeaker(speaker) || IsNonSpeechStyle(styleName) {
+				continue
 			}
 
 			text := stripSubtitleMarkup(parts[textIdx])
@@ -314,11 +328,38 @@ func parseCSV(content string) []Cue {
 	return results
 }
 
+func isPlausibleSRTSpeakerLabel(rawPrefix, rest string) bool {
+	prefix := strings.TrimSpace(rawPrefix)
+	if prefix == "" || strings.TrimSpace(rest) == "" {
+		return false
+	}
+	if strings.Contains(prefix, "http") || IsNonSpeechSpeaker(prefix) {
+		return false
+	}
+	if reNonSpeakerPrefix.MatchString(prefix) {
+		return false
+	}
+	if strings.ContainsAny(prefix, `,!?;—–«»"`) {
+		return false
+	}
+	fields := strings.Fields(prefix)
+	if len(fields) == 0 || len(fields) > 3 {
+		return false
+	}
+	for _, f := range fields {
+		norm := strings.ToLower(strings.ReplaceAll(strings.Trim(f, `.,!?;:-"'()[]`), "ё", "е"))
+		if _, banned := nonSpeakerVerbTokens[norm]; banned {
+			return false
+		}
+	}
+	return true
+}
+
 func extractSpeakerPrefix(text string) (string, string) {
-	if m := speakerColonRe.FindStringSubmatch(text); m != nil && !strings.Contains(m[1], "http") {
+	if m := speakerColonRe.FindStringSubmatch(text); m != nil && isPlausibleSRTSpeakerLabel(m[1], m[2]) {
 		return strings.TrimSpace(m[1]), strings.TrimSpace(m[2])
 	}
-	if m := speakerBrackRe.FindStringSubmatch(text); m != nil {
+	if m := speakerBrackRe.FindStringSubmatch(text); m != nil && isPlausibleSRTSpeakerLabel(m[1], m[2]) {
 		return strings.TrimSpace(m[1]), strings.TrimSpace(m[2])
 	}
 	return "", text
@@ -378,4 +419,163 @@ func sortCues(cues []Cue) {
 	sort.SliceStable(cues, func(i, j int) bool {
 		return cues[i].StartMs < cues[j].StartMs
 	})
+}
+
+func isPreferredDialogueStyleName(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	switch n {
+	case "default", "*default", "main", "основной", "dialogue", "dialog", "speech", "subs":
+		return true
+	}
+	return strings.Contains(n, "default") ||
+		strings.Contains(n, "основной") ||
+		strings.Contains(n, "dialogue") ||
+		strings.Contains(n, "main")
+}
+
+// ExtractASSSourceMetrics reads [Script Info] PlayResY and the primary bottom-aligned dialogue
+// style from an ASS/SSA file, returning layout metrics normalized to a 1080p reference frame.
+func ExtractASSSourceMetrics(raw []byte) *SubtitleSourceMetrics {
+	if len(raw) == 0 {
+		return nil
+	}
+	text, _, err := DecodeBytes(raw, "auto")
+	if err != nil {
+		return nil
+	}
+	lowerAll := strings.ToLower(text)
+	if (!strings.Contains(lowerAll, "[v4+ styles]") && !strings.Contains(lowerAll, "[v4 styles]")) || !strings.Contains(lowerAll, "style:") {
+		return nil
+	}
+
+	var playResY int
+	var formatCols []string
+	section := ""
+	type styleCand struct {
+		prio     int
+		fontSize float64
+		scaleY   float64
+		marginV  float64
+	}
+	var best *styleCand
+
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := cleanBiDi(rawLine)
+		if line == "" || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section = strings.ToLower(strings.TrimSpace(line))
+			continue
+		}
+		lower := strings.ToLower(line)
+		switch section {
+		case "[script info]":
+			if strings.HasPrefix(lower, "playresy:") {
+				val := strings.TrimSpace(line[len("PlayResY:"):])
+				if n, nerr := strconv.Atoi(val); nerr == nil && n > 0 {
+					playResY = n
+				}
+			}
+		case "[v4+ styles]", "[v4 styles]":
+			if strings.HasPrefix(lower, "format:") {
+				rawCols := strings.Split(line[len("Format:"):], ",")
+				formatCols = make([]string, len(rawCols))
+				for i, col := range rawCols {
+					formatCols[i] = strings.ToLower(strings.TrimSpace(col))
+				}
+				continue
+			}
+			if !strings.HasPrefix(lower, "style:") {
+				continue
+			}
+			rest := strings.TrimSpace(line[len("Style:"):])
+			parts := strings.Split(rest, ",")
+			if len(parts) < 3 {
+				continue
+			}
+			nameIdx := indexOfCol(formatCols, "name", 0)
+			fsIdx := indexOfCol(formatCols, "fontsize", 2)
+			syIdx := indexOfCol(formatCols, "scaley", 12)
+			alignIdx := indexOfCol(formatCols, "alignment", 18)
+			mvIdx := indexOfCol(formatCols, "marginv", 21)
+
+			if fsIdx >= len(parts) || nameIdx >= len(parts) {
+				continue
+			}
+			styleName := strings.TrimSpace(parts[nameIdx])
+			if IsNonSpeechStyle(styleName) {
+				continue
+			}
+			fontSize, ferr := strconv.ParseFloat(strings.TrimSpace(parts[fsIdx]), 64)
+			if ferr != nil || fontSize <= 0 {
+				continue
+			}
+			scaleY := 100.0
+			if syIdx >= 0 && syIdx < len(parts) {
+				if sy, serr := strconv.ParseFloat(strings.TrimSpace(parts[syIdx]), 64); serr == nil && sy > 0 {
+					scaleY = sy
+				}
+			}
+			alignment := 2
+			if alignIdx >= 0 && alignIdx < len(parts) {
+				if al, aerr := strconv.Atoi(strings.TrimSpace(parts[alignIdx])); aerr == nil && al > 0 {
+					alignment = al
+				}
+			}
+			if alignment == 7 || alignment == 8 || alignment == 9 {
+				continue
+			}
+			marginV := 0.0
+			if mvIdx >= 0 && mvIdx < len(parts) {
+				if mv, merr := strconv.ParseFloat(strings.TrimSpace(parts[mvIdx]), 64); merr == nil && mv >= 0 {
+					marginV = mv
+				}
+			}
+
+			prio := 2
+			switch {
+			case isPreferredDialogueStyleName(styleName):
+				prio = 0
+			case alignment == 1 || alignment == 2 || alignment == 3:
+				prio = 1
+			}
+			if best == nil || prio < best.prio {
+				best = &styleCand{
+					prio:     prio,
+					fontSize: fontSize,
+					scaleY:   scaleY,
+					marginV:  marginV,
+				}
+			}
+		}
+	}
+
+	if best == nil {
+		return nil
+	}
+	if playResY <= 0 {
+		switch {
+		case best.fontSize >= 40:
+			playResY = 1080
+		case best.fontSize >= 26:
+			playResY = 720
+		default:
+			playResY = 288
+		}
+	}
+	scale := 1080.0 / float64(playResY)
+	effFont1080 := best.fontSize * (best.scaleY / 100.0) * scale
+	effMarginV1080 := best.marginV * scale
+	bottomOffset := math.Max(0, math.Min(35, math.Round((effMarginV1080/1080.0)*100.0*2)/2))
+	dubDeskSize := int(math.Max(16, math.Min(64, math.Round(effFont1080/1.8))))
+
+	return &SubtitleSourceMetrics{
+		PlayResY:     playResY,
+		FontSize:     int(math.Round(effFont1080)),
+		MarginV:      int(math.Round(effMarginV1080)),
+		BottomOffset: bottomOffset,
+		DubDeskSize:  dubDeskSize,
+		LineHeight:   1.22,
+	}
 }

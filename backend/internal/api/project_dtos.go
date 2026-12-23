@@ -141,16 +141,19 @@ type RenderJobDTO struct {
 }
 
 type ProjectSnapshotDTO struct {
-	Project        ProjectDTO               `json:"project"`
-	Episode        *EpisodeDTO              `json:"episode,omitempty"`
-	MediaAssets    []MediaAssetDTO          `json:"media_assets"`
-	Actors         []ActorDTO               `json:"actors"`
-	Characters     []CharacterDTO           `json:"characters"`
-	Cues           []CueDTO                 `json:"cues"`
-	AudioTracks    []AudioTrackDTO          `json:"audio_tracks"`
-	SubtitleStyles []SubtitleStyleRecordDTO `json:"subtitle_styles"`
-	RenderJobs     []RenderJobDTO           `json:"render_jobs"`
-	Fonts          []string                 `json:"fonts"`
+	Project                ProjectDTO                       `json:"project"`
+	Episode                *EpisodeDTO                      `json:"episode,omitempty"`
+	MediaAssets            []MediaAssetDTO                  `json:"media_assets"`
+	Actors                 []ActorDTO                       `json:"actors"`
+	Characters             []CharacterDTO                   `json:"characters"`
+	Cues                   []CueDTO                         `json:"cues"`
+	AudioTracks            []AudioTrackDTO                  `json:"audio_tracks"`
+	SubtitleStyles         []SubtitleStyleRecordDTO         `json:"subtitle_styles"`
+	RenderJobs             []RenderJobDTO                   `json:"render_jobs"`
+	Fonts                  []string                         `json:"fonts"`
+	SubtitlesUnattributed  bool                             `json:"subtitles_unattributed,omitempty"`
+	SubtitlesLegacyGuessed bool                             `json:"subtitles_legacy_guessed,omitempty"`
+	SubtitleSourceMetrics  *subtitles.SubtitleSourceMetrics `json:"subtitle_source_metrics,omitempty"`
 }
 
 func toProjectDTO(p sqlc.Project) ProjectDTO {

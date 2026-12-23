@@ -1,9 +1,43 @@
 import { computed, ref, watch } from 'vue';
-import { apiClient, normalizeWorkload } from '../../api/client';
+import { apiClient, normalizeWorkload, type CharacterDTO } from '../../api/client';
 import { useCatalogStore } from '../../stores/catalog';
-import { charactersInCurrentEpisode, useProjectStore } from '../../stores/project';
+import { buildEpisodeSyncKey } from '../../stores/catalog/useCharacterEnrichment';
+import { charactersInCurrentEpisode, effectiveCastCharacters, useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
 import { STUDIO_PALETTE } from '../../utils/studioConstants';
+
+export function isMainCharacterRole(role?: string): boolean {
+  return (role || '').trim().toLowerCase() === 'main';
+}
+
+export function isHighDialogueCharacter(cueCount: number, totalEpisodeCues: number): boolean {
+  if (cueCount >= 15) return true;
+  return totalEpisodeCues > 0 && cueCount >= 8 && cueCount / totalEpisodeCues >= 0.08;
+}
+
+export function sortCharactersForCasting(
+  characters: CharacterDTO[],
+  cueCountByChar: Map<string, number>,
+  totalEpisodeCues: number
+): CharacterDTO[] {
+  const roleWeight = (ch: CharacterDTO) => {
+    if (isMainCharacterRole(ch.role)) return 0;
+    if (isHighDialogueCharacter(cueCountByChar.get(ch.id) || 0, totalEpisodeCues)) return 1;
+    if ((ch.role || '').trim().toLowerCase() === 'supporting') return 2;
+    return 3;
+  };
+  return [...characters].sort((a, b) => {
+    const aCues = cueCountByChar.get(a.id) || 0;
+    const bCues = cueCountByChar.get(b.id) || 0;
+    if (aCues > 0 !== bCues > 0) return bCues > 0 ? 1 : -1;
+    if (aCues !== bCues) return bCues - aCues;
+    const byAvatar = Number(Boolean(b.avatar_url)) - Number(Boolean(a.avatar_url));
+    if (byAvatar) return byAvatar;
+    const rw = roleWeight(a) - roleWeight(b);
+    if (rw !== 0) return rw;
+    return a.name.localeCompare(b.name, 'ru');
+  });
+}
 
 export function useRoleAssignment() {
   const projectStore = useProjectStore();
@@ -22,9 +56,11 @@ export function useRoleAssignment() {
   const roleTierFilter = ref<'all' | 'main' | 'supporting'>('all');
   const userSelectedFilter = ref(false);
 
-  // Only characters with lines in the current episode are assignable here.
+  // Only characters with lines in the current episode are assignable here,
+  // falling back to all project characters when no cues have linked speakers yet.
   const characters = computed(() => charactersInCurrentEpisode(projectStore.snapshot));
   const allCharacters = computed(() => projectStore.snapshot?.characters || []);
+  const effectiveCharacters = computed(() => effectiveCastCharacters(projectStore.snapshot));
   const hiddenCount = computed(() => allCharacters.value.length - characters.value.length);
 
   watch(
@@ -58,46 +94,117 @@ export function useRoleAssignment() {
   const inEpisodeCount = computed(
     () => characters.value.filter((ch) => (cueCountByChar.value.get(ch.id) || 0) > 0).length
   );
-  const unassignedCharsCount = computed(() => characters.value.filter((ch) => !ch.actor_id).length);
+  const unassignedCharsCount = computed(() => effectiveCharacters.value.filter((ch) => !ch.actor_id).length);
 
-  function isMainRole(role?: string): boolean {
-    return (role || '').trim().toLowerCase() === 'main';
-  }
+  const characterSyncStatus = computed<{
+    state: 'loading' | 'actual' | 'fallback' | 'stale' | 'empty' | 'unverified';
+    label: string;
+    compactLabel: string;
+    title: string;
+    actionable: boolean;
+  }>(() => {
+    const snap = projectStore.snapshot;
+    const ep = snap?.episode;
+    const projectId = snap?.project.id || '';
+    const epTag =
+      ep?.media_type === 'movie'
+        ? 'Фильм'
+        : ep && (ep.season || ep.episode_num)
+          ? `S${String(ep.season || 1).padStart(2, '0')}E${String(ep.episode_num || 1).padStart(2, '0')}`
+          : '';
+
+    if (catalogStore.charactersLoading) {
+      return {
+        state: 'loading',
+        label: 'Подтягиваются…',
+        compactLabel: 'Загрузка…',
+        title: 'Загружаем персонажей текущей серии из онлайн-баз…',
+        actionable: false,
+      };
+    }
+
+    const syncInfo = catalogStore.characterSyncInfo;
+    const currentEpKey = projectId ? buildEpisodeSyncKey(projectId, ep?.season, ep?.episode_num, ep?.media_type) : '';
+    const syncedForCurrent = Boolean(syncInfo && currentEpKey && syncInfo.episodeKey === currentEpKey);
+    const syncedForDifferent = Boolean(syncInfo && projectId && syncInfo.projectId === projectId && !syncedForCurrent);
+
+    if (allCharacters.value.length === 0) {
+      return {
+        state: 'empty',
+        label: 'Не подтянуты',
+        compactLabel: 'Не подтянуты',
+        title: 'Персонажи ещё не подтянуты — нажмите, чтобы загрузить каст текущей серии',
+        actionable: true,
+      };
+    }
+
+    if (syncedForDifferent) {
+      return {
+        state: 'stale',
+        label: epTag ? `Не для ${epTag}` : 'Не для этой серии',
+        compactLabel: 'Не актуальны',
+        title: 'Персонажи остались от другой серии — нажмите, чтобы подтянуть каст текущей серии',
+        actionable: true,
+      };
+    }
+
+    if (syncedForCurrent && syncInfo?.state === 'synced-fallback' && inEpisodeCount.value === 0) {
+      return {
+        state: 'fallback',
+        label: 'Общий каст',
+        compactLabel: 'Общий каст',
+        title: 'Подтянут общий каст тайтла (совпадений с репликами серии пока нет). Нажмите, чтобы обновить',
+        actionable: true,
+      };
+    }
+
+    if (totalEpisodeCues.value > 0 && inEpisodeCount.value === 0) {
+      return {
+        state: 'stale',
+        label: 'Не для этой серии',
+        compactLabel: 'Не актуальны',
+        title: 'Персонажи в проекте не привязаны к репликам текущей серии — нажмите, чтобы подтянуть каст серии',
+        actionable: true,
+      };
+    }
+
+    if (inEpisodeCount.value > 0 || (syncedForCurrent && syncInfo?.state === 'synced-episode')) {
+      return {
+        state: 'actual',
+        label: epTag ? `Актуальны · ${epTag}` : 'Актуальны',
+        compactLabel: 'Актуальны',
+        title: 'Персонажи подтянуты и актуальны для текущей серии',
+        actionable: false,
+      };
+    }
+
+    return {
+      state: 'unverified',
+      label: 'Без реплик',
+      compactLabel: 'Без реплик',
+      title: 'Субтитры серии ещё не загружены — нажмите «Каст серии», чтобы проверить актуальность персонажей',
+      actionable: true,
+    };
+  });
 
   const totalEpisodeCues = computed(() => (projectStore.snapshot?.cues || []).length);
 
   function isHighDialogueInEpisode(charId: string): boolean {
-    const count = cueCountByChar.value.get(charId) || 0;
-    if (count >= 15) return true;
-    const total = totalEpisodeCues.value;
-    return total > 0 && count >= 8 && count / total >= 0.08;
+    return isHighDialogueCharacter(cueCountByChar.value.get(charId) || 0, totalEpisodeCues.value);
   }
 
   function isEffectiveMain(ch: { id: string; role?: string }): boolean {
-    return isMainRole(ch.role) || isHighDialogueInEpisode(ch.id);
+    return isMainCharacterRole(ch.role) || isHighDialogueInEpisode(ch.id);
   }
 
   const filteredCharacters = computed(() => {
-    const roleWeight = (ch: { id: string; role?: string }) =>
-      isMainRole(ch.role)
-        ? 0
-        : isHighDialogueInEpisode(ch.id)
-          ? 1
-          : (ch.role || '').trim().toLowerCase() === 'supporting'
-            ? 2
-            : 3;
-    const source = charFilter.value === 'all' ? allCharacters.value : characters.value;
-    const sorted = [...source].sort((a, b) => {
-      const aCues = cueCountByChar.value.get(a.id) || 0;
-      const bCues = cueCountByChar.value.get(b.id) || 0;
-      if (aCues > 0 !== bCues > 0) return bCues > 0 ? 1 : -1;
-      if (aCues !== bCues) return bCues - aCues;
-      const byAvatar = Number(!!b.avatar_url) - Number(!!a.avatar_url);
-      if (byAvatar) return byAvatar;
-      const rw = roleWeight(a) - roleWeight(b);
-      if (rw !== 0) return rw;
-      return a.name.localeCompare(b.name, 'ru');
-    });
+    const source =
+      charFilter.value === 'all'
+        ? allCharacters.value
+        : charFilter.value === 'unassigned'
+          ? effectiveCharacters.value
+          : characters.value;
+    const sorted = sortCharactersForCasting(source, cueCountByChar.value, totalEpisodeCues.value);
 
     if (charFilter.value === 'unassigned') {
       return sorted.filter((ch) => !ch.actor_id);
@@ -130,10 +237,14 @@ export function useRoleAssignment() {
     body: { actor_id?: string; gender?: string; role?: 'Main' | 'Supporting'; muted?: boolean }
   ): Promise<void> {
     if (!projectStore.projectId) return;
-    await apiClient.PATCH('/api/characters/{charId}', {
+    const { error } = await apiClient.PATCH('/api/characters/{charId}', {
       params: { path: { charId } },
       body,
     });
+    if (error) {
+      toastStore.error('Не удалось обновить персонажа');
+      return;
+    }
     await projectStore.refreshProjectSnapshot();
   }
 
@@ -169,7 +280,6 @@ export function useRoleAssignment() {
     });
     charName.value = '';
     charNote.value = '';
-    showAddForm.value = false;
     await projectStore.refreshProjectSnapshot();
     toastStore.success(`Персонаж «${name}» добавлен`);
   }
@@ -199,17 +309,19 @@ export function useRoleAssignment() {
     if (!projectStore.projectId || balancing.value) return;
     balancing.value = true;
     try {
-      const { data } = await apiClient.POST('/api/projects/{id}/casting/autobalance', {
+      const { data, error } = await apiClient.POST('/api/projects/{id}/casting/autobalance', {
         params: { path: { id: projectStore.projectId } },
         body: { reassign_all: reassignAll },
       });
-      if (data) {
-        projectStore.workload = normalizeWorkload(data.workload);
-        await projectStore.refreshProjectSnapshot();
-        toastStore.success(
-          `Умный автоподбор: конфл. ${(data.workload.all_conflicts || []).length} (учитывает пол и паузы)`
-        );
+      if (error || !data) {
+        toastStore.error('Не удалось выполнить автоподбор ролей');
+        return;
       }
+      projectStore.workload = normalizeWorkload(data.workload);
+      await projectStore.refreshProjectSnapshot();
+      toastStore.success(
+        `Умный автоподбор: конфл. ${(data.workload.all_conflicts || []).length} (учитывает пол и паузы)`
+      );
     } finally {
       balancing.value = false;
     }
@@ -248,12 +360,13 @@ export function useRoleAssignment() {
     cueCountByChar,
     inEpisodeCount,
     unassignedCharsCount,
+    characterSyncStatus,
     filteredCharacters,
     mainCharacters,
     supportingCharacters,
     visibleCharacters,
     characterSections,
-    isMainRole,
+    isMainRole: isMainCharacterRole,
     isHighDialogueInEpisode,
     selectCharFilter,
     patchCharacter,

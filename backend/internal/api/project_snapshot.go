@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/media"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store/sqlc"
@@ -123,17 +126,31 @@ func (s *Server) loadProjectSnapshot(ctx context.Context, projectID string) (*Pr
 		fonts = []string{}
 	}
 
+	subsUnattributed, subsLegacyGuessed, _ := s.detectSubtitleAttributionState(proj, cueRows)
+	var sourceMetrics *subtitles.SubtitleSourceMetrics
+	if newestPath, newestInfo := s.findNewestWorkingSubtitleFile(proj.FolderName); newestPath != "" && newestInfo != nil && newestInfo.Size() <= subAttrMaxFileBytes {
+		ext := strings.ToLower(filepath.Ext(newestPath))
+		if ext == ".ass" || ext == ".ssa" {
+			if raw, rerr := os.ReadFile(newestPath); rerr == nil { // #nosec G304 -- newestPath resolved and contained via ProjectFS.Resolve
+				sourceMetrics = subtitles.ExtractASSSourceMetrics(raw)
+			}
+		}
+	}
+
 	return &ProjectSnapshotDTO{
-		Project:        toProjectDTO(proj),
-		Episode:        epDTO,
-		MediaAssets:    mediaAssets,
-		Actors:         actors,
-		Characters:     chars,
-		Cues:           cues,
-		AudioTracks:    tracks,
-		SubtitleStyles: styles,
-		RenderJobs:     jobs,
-		Fonts:          fonts,
+		Project:                toProjectDTO(proj),
+		Episode:                epDTO,
+		MediaAssets:            mediaAssets,
+		Actors:                 actors,
+		Characters:             chars,
+		Cues:                   cues,
+		AudioTracks:            tracks,
+		SubtitleStyles:         styles,
+		RenderJobs:             jobs,
+		Fonts:                  fonts,
+		SubtitlesUnattributed:  subsUnattributed,
+		SubtitlesLegacyGuessed: subsLegacyGuessed,
+		SubtitleSourceMetrics:  sourceMetrics,
 	}, nil
 }
 

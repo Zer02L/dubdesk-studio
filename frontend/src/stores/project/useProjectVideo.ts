@@ -1,5 +1,5 @@
 import { ref, type ComputedRef, type Ref } from 'vue';
-import { apiClient, type OnlineVideoSource, type ProjectSnapshotDTO } from '../../api/client';
+import { apiClient, type OnlineVideoSource, type ProjectSnapshotDTO, type VideoQualityVariant } from '../../api/client';
 import { formatVideoSourceSite, resolveStreamKind } from '../../utils/studioConstants';
 
 export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>; projectId: ComputedRef<string> }) {
@@ -11,6 +11,8 @@ export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>
   const activeVideoLabel = ref<string>('');
   const activeVideoSourceSite = ref<string>('');
   const activeVideoProxyRequired = ref<boolean>(false);
+  const activeVideoQualities = ref<VideoQualityVariant[]>([]);
+  const activeLocalHlsHeight = ref(0);
   const localSyncplayFileName = ref('');
   const localSyncplayFingerprint = ref('');
   const mediaDurationSec = ref(0);
@@ -25,16 +27,25 @@ export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>
     activeVideoLabel.value = '';
     activeVideoSourceSite.value = '';
     activeVideoProxyRequired.value = false;
+    activeVideoQualities.value = [];
+    activeLocalHlsHeight.value = 0;
     mediaDurationSec.value = 0;
   }
 
   function resolveDefaultVideoSource(): void {
     mediaDurationSec.value = 0;
+    activeLocalHlsHeight.value = 0;
     if (!snapshot.value) return;
     const assets = snapshot.value.media_assets || [];
     const latest = assets.find((a) => a.kind === 'online_stream' || a.kind === 'original_video');
     if (latest?.kind === 'online_stream') {
-      let parsed: { kind?: string; label?: string; source_site?: string; proxy_required?: boolean } = {};
+      let parsed: {
+        kind?: string;
+        label?: string;
+        source_site?: string;
+        proxy_required?: boolean;
+        qualities?: VideoQualityVariant[];
+      } = {};
       if (latest.codec_info_json) {
         try {
           parsed = JSON.parse(latest.codec_info_json) as {
@@ -42,11 +53,13 @@ export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>
             label?: string;
             source_site?: string;
             proxy_required?: boolean;
+            qualities?: VideoQualityVariant[];
           };
         } catch {
           parsed = {};
         }
       }
+      activeVideoQualities.value = Array.isArray(parsed.qualities) ? parsed.qualities : [];
       if (parsed.kind === 'mkv') {
         activeVideoUrl.value = '';
         activeVideoKind.value = 'hls';
@@ -74,6 +87,7 @@ export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>
       activeVideoLabel.value = latest.rel_path.split('/').pop() || 'Локальное видео';
       activeVideoSourceSite.value = 'Локальный файл';
       activeVideoProxyRequired.value = false;
+      activeVideoQualities.value = [];
       return;
     }
     resetVideoState();
@@ -84,9 +98,11 @@ export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>
     kind: 'hls' | 'mp4' | 'mkv' | 'syncplay' | '' = '',
     label = '',
     proxyRequired = false,
-    sourceSite = ''
+    sourceSite = '',
+    qualities?: VideoQualityVariant[]
   ): void {
     mediaDurationSec.value = 0;
+    activeLocalHlsHeight.value = 0;
     if (kind === 'mkv') {
       activeVideoUrl.value = '';
       activeVideoKind.value = 'hls';
@@ -103,10 +119,13 @@ export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>
     activeVideoLabel.value = label;
     if (!url) {
       activeVideoSourceSite.value = '';
+      activeVideoQualities.value = [];
     } else if (kind === 'syncplay') {
       activeVideoSourceSite.value = sourceSite || 'Syncplay';
+      activeVideoQualities.value = [];
     } else {
       activeVideoSourceSite.value = formatVideoSourceSite(undefined, sourceSite, url);
+      activeVideoQualities.value = qualities ? [...qualities] : [];
     }
     activeVideoProxyRequired.value = proxyRequired;
   }
@@ -117,9 +136,10 @@ export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>
     label = '',
     proxyRequired = false,
     durationMs?: number,
-    sourceSite = ''
+    sourceSite = '',
+    qualities?: VideoQualityVariant[]
   ): Promise<void> {
-    setOnlineVideoSource(url, kind, label, proxyRequired, sourceSite);
+    setOnlineVideoSource(url, kind, label, proxyRequired, sourceSite, qualities);
     const pid = projectId.value;
     if (!pid || !url || (!url.startsWith('https://') && !url.startsWith('http://') && !url.startsWith('/api/proxy/'))) {
       return;
@@ -140,6 +160,7 @@ export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>
           source_site: activeVideoSourceSite.value || undefined,
           proxy_required: proxyRequired,
           duration_ms: durationMs && durationMs > 0 ? Math.round(durationMs) : undefined,
+          qualities: qualities?.length ? qualities : undefined,
         },
       });
       if (data && snapshot.value?.project.id === pid) {
@@ -173,7 +194,8 @@ export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>
           `${site || cand.source_label} (${cand.quality || cand.stream_type.toUpperCase()})`,
           cand.proxy_required,
           cand.duration_sec ? cand.duration_sec * 1000 : undefined,
-          site
+          site,
+          cand.qualities
         );
         return cand;
       }
@@ -181,15 +203,26 @@ export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>
     return null;
   }
 
-  async function startHlsStream(audioTrackIndex = 0, startSec = 0, lowBitrate720p = false): Promise<void> {
+  async function startHlsStream(
+    audioTrackIndex = 0,
+    startSec = 0,
+    lowBitrate720p = false,
+    targetHeight = 0
+  ): Promise<void> {
     if (!projectId.value) return;
     const { data } = await apiClient.POST('/api/projects/{id}/media/hls/start', {
       params: { path: { id: projectId.value } },
-      body: { audio_track_index: audioTrackIndex, start_sec: startSec, low_bitrate_720p: lowBitrate720p },
+      body: {
+        audio_track_index: audioTrackIndex,
+        start_sec: startSec,
+        low_bitrate_720p: lowBitrate720p,
+        target_height: targetHeight > 0 ? targetHeight : undefined,
+      },
     });
     if (data?.playlist_url) {
       activeVideoUrl.value = `${data.playlist_url}?v=${Date.now()}`;
       activeVideoKind.value = 'hls';
+      activeLocalHlsHeight.value = targetHeight || (lowBitrate720p ? 720 : 0);
     }
   }
 
@@ -199,6 +232,8 @@ export function useProjectVideo(deps: { snapshot: Ref<ProjectSnapshotDTO | null>
     activeVideoLabel,
     activeVideoSourceSite,
     activeVideoProxyRequired,
+    activeVideoQualities,
+    activeLocalHlsHeight,
     localSyncplayFileName,
     localSyncplayFingerprint,
     mediaDurationSec,

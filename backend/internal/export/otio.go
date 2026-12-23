@@ -6,9 +6,9 @@ import (
 )
 
 type otioTimeline struct {
-	Schema string        `json:"OTIO_SCHEMA"`
-	Name   string        `json:"name"`
-	Tracks otioStack     `json:"tracks"`
+	Schema string    `json:"OTIO_SCHEMA"`
+	Name   string    `json:"name"`
+	Tracks otioStack `json:"tracks"`
 }
 
 type otioStack struct {
@@ -18,19 +18,19 @@ type otioStack struct {
 }
 
 type otioTrack struct {
-	Schema   string     `json:"OTIO_SCHEMA"`
-	Name     string     `json:"name"`
-	Kind     string     `json:"kind"`
-	Children []otioClip `json:"children"`
+	Schema   string       `json:"OTIO_SCHEMA"`
+	Name     string       `json:"name"`
+	Kind     string       `json:"kind"`
+	Children []otioClip   `json:"children"`
 	Markers  []otioMarker `json:"markers,omitempty"`
 }
 
 type otioClip struct {
-	Schema         string             `json:"OTIO_SCHEMA"`
-	Name           string             `json:"name"`
-	MediaReference otioExternalRef    `json:"media_reference"`
-	SourceRange    otioTimeRange      `json:"source_range"`
-	Metadata       map[string]any     `json:"metadata,omitempty"`
+	Schema         string          `json:"OTIO_SCHEMA"`
+	Name           string          `json:"name"`
+	MediaReference otioExternalRef `json:"media_reference"`
+	SourceRange    otioTimeRange   `json:"source_range"`
+	Metadata       map[string]any  `json:"metadata,omitempty"`
 }
 
 type otioExternalRef struct {

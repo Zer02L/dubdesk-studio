@@ -506,4 +506,140 @@ func TestSyntheticFFmpegPipeline(t *testing.T) {
 	if renderedProbe.VideoStreamIdx < 0 || len(renderedProbe.AudioStreams) == 0 {
 		t.Fatalf("expected valid video and audio streams in rendered output: %+v", renderedProbe)
 	}
+
+	// 5. Voice sample extraction (.m4a mono AAC with asetpts + afade).
+	sampleOut := filepath.Join(tmp, "voice_samples", "sample_0.m4a")
+	if err := ExtractVoiceSample(ctx, sup, ffmpegPath, VoiceSampleRequest{
+		SourcePath:    mp4Path,
+		OutputPath:    sampleOut,
+		StartMs:       200,
+		DurationMs:    1200,
+		AudioTrackIdx: 0,
+	}); err != nil {
+		t.Fatalf("ExtractVoiceSample failed: %v", err)
+	}
+	sampleInfo, err := os.Stat(sampleOut)
+	if err != nil || sampleInfo.Size() < 256 {
+		t.Fatalf("expected valid .m4a sample >= 256 bytes, err=%v info=%v", err, sampleInfo)
+	}
+	sampleProbe, err := Probe(ctx, ffprobePath, sampleOut)
+	if err != nil {
+		t.Fatalf("Probe on voice sample failed: %v", err)
+	}
+	if len(sampleProbe.AudioStreams) != 1 || sampleProbe.AudioStreams[0].CodecName != "aac" {
+		t.Fatalf("expected 1 aac audio stream in voice sample, got %+v", sampleProbe.AudioStreams)
+	}
+}
+
+func TestBuildHLSArgsTargetHeights(t *testing.T) {
+	remux := BuildHLSArgs(HLSRequest{SourcePath: "in.mp4", ProxyDir: "/tmp/hls", Tier: Tier1Remux, TargetHeight: 0})
+	if !containsPair(remux, "-c:v", "copy") {
+		t.Fatalf("expected remux copy when TargetHeight=0, got %v", remux)
+	}
+
+	for _, tc := range []struct {
+		height int
+		scale  string
+		br     string
+	}{
+		{1080, `scale=-2:min(ih\,1080)`, "3500k"},
+		{720, `scale=-2:min(ih\,720)`, "1800k"},
+		{480, `scale=-2:min(ih\,480)`, "900k"},
+	} {
+		args := BuildHLSArgs(HLSRequest{SourcePath: "in.mp4", ProxyDir: "/tmp/hls", Tier: Tier1Remux, TargetHeight: tc.height})
+		if containsPair(args, "-c:v", "copy") {
+			t.Fatalf("expected transcode for TargetHeight=%d, got %v", tc.height, args)
+		}
+		if !containsPair(args, "-vf", tc.scale) || !containsPair(args, "-b:v", tc.br) {
+			t.Fatalf("expected -vf %s and -b:v %s for TargetHeight=%d, got %v", tc.scale, tc.br, tc.height, args)
+		}
+	}
+}
+
+func TestSelectOriginalAudioStreamIndex(t *testing.T) {
+	if got := SelectOriginalAudioStreamIndex(nil, "anime", 2); got != 2 {
+		t.Fatalf("expected fallback index 2 for empty streams, got %d", got)
+	}
+	if got := SelectOriginalAudioStreamIndex([]ProbeStream{{Language: "rus"}}, "anime", 0); got != 0 {
+		t.Fatalf("expected index 0 for single stream, got %d", got)
+	}
+	animeStreams := []ProbeStream{
+		{Index: 1, Language: "rus", Title: "AniLibria"},
+		{Index: 2, Language: "jpn", Title: "Original"},
+		{Index: 3, Language: "jpn", Title: "Director Commentary"},
+	}
+	if got := SelectOriginalAudioStreamIndex(animeStreams, "anime", 0); got != 1 {
+		t.Fatalf("expected jpn original ordinal 1, got %d", got)
+	}
+	untaggedStreams := []ProbeStream{
+		{Index: 1, Title: "AniLibria"},
+		{Index: 2, Title: "Original"},
+	}
+	if got := SelectOriginalAudioStreamIndex(untaggedStreams, "anime", 0); got != 1 {
+		t.Fatalf("expected untagged original ordinal 1 over AniLibria, got %d", got)
+	}
+	seriesStreams := []ProbeStream{
+		{Index: 1, Language: "rus", Title: "Дубляж"},
+		{Index: 2, Language: "eng", Title: "Audio Description"},
+		{Index: 3, Language: "eng", Title: "English 5.1"},
+	}
+	if got := SelectOriginalAudioStreamIndex(seriesStreams, "series", 0); got != 2 {
+		t.Fatalf("expected series eng ordinal 2 over rus dub and AD, got %d", got)
+	}
+}
+
+func TestBuildVoiceSampleArgs(t *testing.T) {
+	loopbackArgs := BuildVoiceSampleArgs(VoiceSampleRequest{
+		SourcePath:            "http://127.0.0.1:43210/api/proxy/media?mode=stream&track=audio&url=https%3A%2F%2Fold.tut-video.net%2F1080.mpd",
+		OutputPath:            "/tmp/out.m4a",
+		StartMs:               12500,
+		DurationMs:            3500,
+		AudioTrackIdx:         1,
+		UserAgent:             "IgnoredUA/1.0",
+		Referer:               "https://ignored.test/",
+		IsHLS:                 true,
+		DisableExtensionPicky: true,
+	})
+	if !containsPair(loopbackArgs, "-f", "hls") || !containsPair(loopbackArgs, "-extension_picky", "0") {
+		t.Fatalf("expected -f hls and -extension_picky 0 for proxied HLS: %v", loopbackArgs)
+	}
+	if containsPair(loopbackArgs, "-reconnect", "1") || containsPair(loopbackArgs, "-user_agent", "IgnoredUA/1.0") || containsPair(loopbackArgs, "-headers", "Referer: https://ignored.test/\r\n") {
+		t.Fatalf("did not expect -reconnect/-user_agent/-headers on loopback proxy URL: %v", loopbackArgs)
+	}
+	if !containsPair(loopbackArgs, "-map", "0:a:1?") {
+		t.Fatalf("expected -map 0:a:1?: %v", loopbackArgs)
+	}
+	ssIdx, inIdx := -1, -1
+	for i, a := range loopbackArgs {
+		if a == "-ss" {
+			ssIdx = i
+		}
+		if a == "-i" {
+			inIdx = i
+		}
+	}
+	if ssIdx < 0 || inIdx < 0 || ssIdx >= inIdx {
+		t.Fatalf("expected -ss before -i: %v", loopbackArgs)
+	}
+	joined := strings.Join(loopbackArgs, " ")
+	if !strings.Contains(joined, "asetpts=PTS-STARTPTS") || !strings.Contains(joined, "afade=t=in") {
+		t.Fatalf("expected asetpts and afade in args: %v", loopbackArgs)
+	}
+
+	directArgs := BuildVoiceSampleArgs(VoiceSampleRequest{
+		SourcePath: "https://cdn.example.test/video.mp4",
+		OutputPath: "/tmp/out.m4a",
+		StartMs:    2000,
+		DurationMs: 3000,
+		UserAgent:  "TestUA/1.0",
+		Referer:    "https://example.test/",
+	})
+	if !containsPair(directArgs, "-user_agent", "TestUA/1.0") ||
+		!containsPair(directArgs, "-headers", "Referer: https://example.test/\r\n") ||
+		!containsPair(directArgs, "-reconnect", "1") {
+		t.Fatalf("expected -user_agent/-headers/-reconnect for direct HTTPS MP4: %v", directArgs)
+	}
+	if containsPair(directArgs, "-extension_picky", "0") {
+		t.Fatalf("must not pass -extension_picky for non-HLS MP4: %v", directArgs)
+	}
 }

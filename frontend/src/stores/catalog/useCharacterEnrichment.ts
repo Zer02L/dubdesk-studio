@@ -30,6 +30,32 @@ export interface SyncCharacterInput {
   avatar?: string;
 }
 
+export interface CharacterSyncInfo {
+  episodeKey: string;
+  projectId: string;
+  state: 'synced-episode' | 'synced-fallback' | 'empty';
+  source: string;
+}
+
+const GENERIC_SPEAKER_RE =
+  /^(?:мужчина|женщина|стражник|охранник|солдат|толпа|массовка|диктор|голос|реб[её]нок|прохожий|парень|девушка|старик|старуха|учитель|ученик|продавец|торговец|полицейский|доктор|врач|ведущий|narrator|guard|man|woman|crowd|voice|boy|girl|old\s+man|soldier|student|teacher)(?:\s*#?\d+)?$/i;
+
+function isGenericSpeakerName(name: string): boolean {
+  const cleaned = name.trim();
+  if (!cleaned) return true;
+  if (GENERIC_SPEAKER_RE.test(cleaned)) return true;
+  return /\s*#\d+$/.test(cleaned) || /\s+\d+$/.test(cleaned);
+}
+
+export function buildEpisodeSyncKey(
+  projectId: string,
+  season?: number,
+  episodeNum?: number,
+  mediaType?: string
+): string {
+  return `${projectId}:${mediaType || 'anime'}:${season || 0}:${episodeNum || 0}`;
+}
+
 export function useCharacterEnrichment(deps: {
   projectStore: ProjectStore;
   toastStore: ToastStore;
@@ -38,6 +64,7 @@ export function useCharacterEnrichment(deps: {
   const { projectStore, toastStore, episodePrep } = deps;
 
   const charactersLoading = ref(false);
+  const characterSyncInfo = ref<CharacterSyncInfo | null>(null);
   const attemptedAvatarEnrich = new Set<string>();
   let avatarEnrichRunning = false;
 
@@ -55,6 +82,7 @@ export function useCharacterEnrichment(deps: {
       opts;
 
     charactersLoading.value = true;
+    let lastSource = '';
     try {
       let charsToImport = [...initialCharacters];
       const appendUniqueCast = (list: SyncCharacterInput[]) => {
@@ -89,7 +117,9 @@ export function useCharacterEnrichment(deps: {
           });
           if (isStale()) return;
           if (epCastData) {
-            appendUniqueCast(normalizeCharacterSearchResponse(epCastData).characters);
+            const norm = normalizeCharacterSearchResponse(epCastData);
+            if (norm.source) lastSource = norm.source;
+            appendUniqueCast(norm.characters);
           }
         } catch {
           // Non-fatal if per-episode guest cast lookup fails
@@ -113,7 +143,9 @@ export function useCharacterEnrichment(deps: {
           });
           if (isStale()) return;
           if (fallbackCastData) {
-            appendUniqueCast(normalizeCharacterSearchResponse(fallbackCastData).characters);
+            const norm = normalizeCharacterSearchResponse(fallbackCastData);
+            if (norm.source && !lastSource) lastSource = norm.source;
+            appendUniqueCast(norm.characters);
           }
         } catch {
           // Non-fatal if fallback character lookup fails
@@ -138,8 +170,27 @@ export function useCharacterEnrichment(deps: {
           if (episodePrep.value) {
             episodePrep.value.charactersCount = projectStore.snapshot?.characters.length || charsToImport.length;
           }
+          const projId = projectStore.snapshot?.project.id || projectStore.projectId || '';
+          if (projId) {
+            characterSyncInfo.value = {
+              episodeKey: buildEpisodeSyncKey(projId, season, epNum, normalizedMediaType),
+              projectId: projId,
+              state: 'synced-episode',
+              source: lastSource,
+            };
+          }
         } catch {
           // Non-fatal if character import fails
+        }
+      } else {
+        const projId = projectStore.snapshot?.project.id || projectStore.projectId || '';
+        if (projId) {
+          characterSyncInfo.value = {
+            episodeKey: buildEpisodeSyncKey(projId, season, epNum, normalizedMediaType),
+            projectId: projId,
+            state: 'empty',
+            source: lastSource,
+          };
         }
       }
     } finally {
@@ -163,6 +214,7 @@ export function useCharacterEnrichment(deps: {
     const missing = snap.characters.filter(
       (ch) =>
         !ch.avatar_url &&
+        !isGenericSpeakerName(ch.name) &&
         (epCharIds.size === 0 || epCharIds.has(ch.id)) &&
         !attemptedAvatarEnrich.has(`${snap.project.id}:${ch.id}`)
     );
@@ -183,6 +235,7 @@ export function useCharacterEnrichment(deps: {
               episode: ep?.episode_num || undefined,
               type: ep?.media_type || undefined,
               title: title || undefined,
+              skip_fanart: true,
             },
           },
         });
@@ -204,7 +257,7 @@ export function useCharacterEnrichment(deps: {
         }
       }
 
-      const toQuery = stillMissing.slice(0, 12);
+      const toQuery = stillMissing.slice(0, 8);
       for (const ch of toQuery) {
         attemptedAvatarEnrich.add(`${snap.project.id}:${ch.id}`);
       }
@@ -227,6 +280,7 @@ export function useCharacterEnrichment(deps: {
                     mal_id: ep?.mal_id || undefined,
                     anidb_id: ep?.anidb_id || undefined,
                     type: ep?.media_type || undefined,
+                    skip_fanart: true,
                   },
                 },
               });
@@ -306,6 +360,12 @@ export function useCharacterEnrichment(deps: {
         usedWholeCastFallback ? 24 : rawCandidates.length
       );
       if (candidates.length === 0) {
+        characterSyncInfo.value = {
+          episodeKey: buildEpisodeSyncKey(snap.project.id, ep?.season, ep?.episode_num, ep?.media_type),
+          projectId: snap.project.id,
+          state: 'empty',
+          source: norm.source || '',
+        };
         toastStore.info('Персонажи для этого проекта не найдены в базах');
         return 0;
       }
@@ -328,6 +388,12 @@ export function useCharacterEnrichment(deps: {
       if (episodePrep.value) {
         episodePrep.value.charactersCount = updated.length;
       }
+      characterSyncInfo.value = {
+        episodeKey: buildEpisodeSyncKey(snap.project.id, ep?.season, ep?.episode_num, ep?.media_type),
+        projectId: snap.project.id,
+        state: usedWholeCastFallback ? 'synced-fallback' : 'synced-episode',
+        source: norm.source || '',
+      };
       await enrichMissingCharacterAvatars();
       return Math.max(0, updated.length - beforeCount);
     } finally {
@@ -337,6 +403,7 @@ export function useCharacterEnrichment(deps: {
 
   return {
     charactersLoading,
+    characterSyncInfo,
     syncEpisodeCharacters,
     enrichMissingCharacterAvatars,
     pullCharactersForCurrentProject,

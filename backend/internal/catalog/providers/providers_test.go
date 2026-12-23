@@ -1,15 +1,18 @@
 package providers_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -274,8 +277,8 @@ func TestShikimoriAliasesCinemetaTVmazeWikidata(t *testing.T) {
 }
 
 func TestVideoPriorityAndSubtitleMovieQueries(t *testing.T) {
-	// 1. DedupeAndSortVideoSources excludes RU dubs and orders original+none -> original+ru -> original+en,
-	// prioritizing anisubtv -> yummyanime_tv -> kodik_yummy -> secondary providers within each tier.
+	// 1. DedupeAndSortVideoSources excludes RU dubs and orders YummyAnime original-audio first
+	// (clean -> ru -> en; ru_yummyanime/yummyanime_tv -> kodik_yummy) ahead of non-YummyAnime providers.
 	candidates := []providers.RankedVideoCandidate{
 		{Rank: 1, Source: catalog.OnlineVideoSource{ID: "dub", Provider: "anilibria", StreamURL: "https://ex/dub.mp4", StreamType: "mp4", IsOriginalAudio: false, HasRussianDub: true}},
 		{Rank: 1, Source: catalog.OnlineVideoSource{ID: "dub-lang", Provider: "jutsu_tv", StreamURL: "https://ex/dub-lang.mp4", StreamType: "mp4", IsOriginalAudio: false, Language: "ru", AudioType: "dub"}},
@@ -283,19 +286,35 @@ func TestVideoPriorityAndSubtitleMovieQueries(t *testing.T) {
 		{Rank: 5, Source: catalog.OnlineVideoSource{ID: "ru-joy", Provider: "otakujoy", StreamURL: "https://ex/rujoy.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: true, SubtitleMode: "ru"}},
 		{Rank: 44, Source: catalog.OnlineVideoSource{ID: "ru-oldyummy", Provider: "kodik_yummy", StreamURL: "https://ex/ruoldyummy.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: true, SubtitleMode: "ru"}},
 		{Rank: 40, Source: catalog.OnlineVideoSource{ID: "ru-yummytv", Provider: "yummyanime_tv", StreamURL: "https://ex/ruyummytv.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: true, SubtitleMode: "ru"}},
-		{Rank: 1, Source: catalog.OnlineVideoSource{ID: "clean-ia", Provider: "internet_archive", StreamURL: "https://ex/clean-ia.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: false, SubtitleMode: "none"}},
+		{Rank: 1, Source: catalog.OnlineVideoSource{ID: "clean-rutube", Provider: "rutube", StreamURL: "https://ex/clean-rutube.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: false, SubtitleMode: "none"}},
 		{Rank: 8, Source: catalog.OnlineVideoSource{ID: "clean-anisub", Provider: "anisubtv", StreamURL: "https://ex/clean-anisub.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: false, SubtitleMode: "none"}},
 		{Rank: 6, Source: catalog.OnlineVideoSource{ID: "clean-oldyummy", Provider: "kodik_yummy", StreamURL: "https://ex/clean-oldyummy.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: false, SubtitleMode: "none"}},
 		{Rank: 10, Source: catalog.OnlineVideoSource{ID: "clean-yummytv", Provider: "yummyanime_tv", StreamURL: "https://ex/clean-yummytv.mp4", StreamType: "mp4", IsOriginalAudio: true, HasSubtitles: false, SubtitleMode: "none"}},
 	}
 	sorted := providers.DedupeAndSortVideoSources(candidates)
-	wantOrder := []string{"clean-anisub", "clean-yummytv", "clean-oldyummy", "clean-ia", "ru-yummytv", "ru-oldyummy", "ru-joy", "en-sub"}
+	wantOrder := []string{"clean-yummytv", "clean-oldyummy", "ru-yummytv", "ru-oldyummy", "clean-anisub", "clean-rutube", "ru-joy", "en-sub"}
 	if len(sorted) != len(wantOrder) {
 		t.Fatalf("expected %d sorted sources, got %d: %+v", len(wantOrder), len(sorted), sorted)
 	}
 	for i, wantID := range wantOrder {
 		if sorted[i].ID != wantID {
 			t.Fatalf("priority mismatch at index %d: want %s, got %s (full order: %+v)", i, wantID, sorted[i].ID, sorted)
+		}
+	}
+
+	// 1b. 1080p Aksor on ru.yummyani.me (RU subs) outranks 720p Crunchyroll Kodik on ru.yummyani.me and 1080p clean anisub.tv.
+	qSorted := providers.DedupeAndSortVideoSources([]providers.RankedVideoCandidate{
+		{Rank: 8, Source: catalog.OnlineVideoSource{ID: "anisub-1080", Provider: "anisubtv", SourceSite: "anisub.tv", StreamURL: "https://ex/anisub1080.mp4", StreamType: "mp4", Quality: "1080p", IsOriginalAudio: true, HasSubtitles: false, SubtitleMode: "none"}},
+		{Rank: 40, Source: catalog.OnlineVideoSource{ID: "yummy-cr-720", Provider: "ru_yummyanime", SourceSite: "ru.yummyani.me", SourceLabel: "Crunchyroll", Title: "Crunchyroll 720p", StreamURL: "https://ex/yummycr720.m3u8", StreamType: "hls", Quality: "720p", IsOriginalAudio: true, HasSubtitles: true, SubtitleMode: "ru"}},
+		{Rank: 36, Source: catalog.OnlineVideoSource{ID: "yummy-aksor-1080", Provider: "ru_yummyanime", SourceSite: "ru.yummyani.me", SourceLabel: "Aksor", Title: "Aksor 1080p", StreamURL: "https://ex/yummyaksor1080.mpd", StreamType: "hls", Quality: "1080p", IsOriginalAudio: true, HasSubtitles: true, SubtitleMode: "ru"}},
+	})
+	wantQ := []string{"yummy-aksor-1080", "yummy-cr-720", "anisub-1080"}
+	if len(qSorted) != len(wantQ) {
+		t.Fatalf("expected %d quality-ordered sources, got %d: %+v", len(wantQ), len(qSorted), qSorted)
+	}
+	for i, wantID := range wantQ {
+		if qSorted[i].ID != wantID {
+			t.Fatalf("quality/Yummy mismatch at %d: want %s, got %s", i, wantID, qSorted[i].ID)
 		}
 	}
 
@@ -360,11 +379,21 @@ func TestVideoPriorityAndSubtitleMovieQueries(t *testing.T) {
 }
 
 func TestKodikTranslationOptionsAndYummyAnimeTV(t *testing.T) {
-	if !providers.IsCleanOriginalKodikLabel("Оригинал") || !providers.IsCleanOriginalKodikLabel("Японская") || !providers.IsCleanOriginalKodikLabel("Без субтитров") {
+	if !providers.IsCleanOriginalKodikLabel("Оригинал") || !providers.IsCleanOriginalKodikLabel("Японская") || !providers.IsCleanOriginalKodikLabel("Без субтитров") || !providers.IsCleanOriginalKodikLabel("Без озвучки") || !providers.IsCleanOriginalKodikLabel("Японская озвучка") {
 		t.Fatal("expected clean original labels to be recognized")
 	}
-	if providers.IsCleanOriginalKodikLabel("Crunchyroll.Subtitles") || providers.IsCleanOriginalKodikLabel("Японская с субтитрами") {
+	if providers.IsCleanOriginalKodikLabel("Crunchyroll.Subtitles") || providers.IsCleanOriginalKodikLabel("Японская с субтитрами") || providers.IsCleanOriginalKodikLabel("Без озвучки (субтитры)") {
 		t.Fatal("subtitled labels must not be treated as clean no-subtitles")
+	}
+	for _, allowed := range []string{"Озвучка Оригинал", "Японская озвучка", "Без озвучки", "Без озвучки (субтитры)", "Сабы AniRise"} {
+		if !providers.IsAllowedKodikTranslation(allowed) {
+			t.Fatalf("expected Kodik original/sub label %q to be allowed", allowed)
+		}
+	}
+	for _, rejected := range []string{"Озвучка AniLibria", "Озвучка AniLibria (Original)", "Оригинал (AniDUB)"} {
+		if providers.IsAllowedKodikTranslation(rejected) {
+			t.Fatalf("expected Kodik dub label %q to be rejected", rejected)
+		}
 	}
 
 	kodikSample := `<select>
@@ -680,18 +709,19 @@ func TestVideoSourcesInterleavedAcrossSites(t *testing.T) {
 		}}
 	}
 	candidates := []providers.RankedVideoCandidate{
-		clean("yummy-1", "yummyanime_tv", "yummyanime.tv", 1),
-		clean("yummy-2", "yummyanime_tv", "yummyanime.tv", 2),
-		clean("yummy-3", "yummyanime_tv", "yummyanime.tv", 3),
-		clean("anisub-1", "anisubtv", "anisub.tv", 4),
-		clean("ia-1", "internet_archive", "archive.org", 5),
-		{Rank: 6, Source: catalog.OnlineVideoSource{
+		clean("ru-1", "ru_yummyanime", "ru.yummyani.me", 1),
+		clean("ru-2", "ru_yummyanime", "ru.yummyani.me", 2),
+		clean("ytv-1", "yummyanime_tv", "yummyanime.tv", 3),
+		clean("ytv-2", "yummyanime_tv", "yummyanime.tv", 4),
+		clean("anisub-1", "anisubtv", "anisub.tv", 5),
+		clean("rutube-1", "rutube", "rutube.ru", 6),
+		{Rank: 7, Source: catalog.OnlineVideoSource{
 			ID: "ru-dub", Provider: "anilibria", SourceSite: "anilibria.top", StreamURL: "https://ex/dub.mp4",
 			StreamType: "mp4", HasRussianDub: true,
 		}},
 	}
 	got := providers.DedupeAndSortVideoSources(candidates)
-	want := []string{"anisub-1", "yummy-1", "ia-1", "yummy-2", "yummy-3"}
+	want := []string{"ru-1", "ytv-1", "ru-2", "ytv-2", "anisub-1", "rutube-1"}
 	if len(got) != len(want) {
 		t.Fatalf("expected %d sources, got %d: %+v", len(want), len(got), got)
 	}
@@ -719,15 +749,14 @@ func TestSubtitleSourcesAndQualityRanking(t *testing.T) {
 	if !providers.IsAllowedSubtitleHost("api.subdl.com") || !providers.IsAllowedSubtitleHost("dl.subdl.com") {
 		t.Fatal("SubDL hosts must be allowed for HTTPS subtitle downloads")
 	}
+	if providers.IsAllowedSubtitleHost("archive.org") {
+		t.Fatal("archive.org must not be in subtitle allowlist")
+	}
 
-	// 2. Archive.org + SubDL discovery with mocked upstreams.
+	// 2. SubDL discovery with mocked upstream.
 	mock := &http.Client{Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
 		var body string
 		switch {
-		case strings.Contains(r.URL.Host, "archive.org") && strings.Contains(r.URL.Path, "advancedsearch"):
-			body = `{"response":{"docs":[{"identifier":"sample_show"}]}}`
-		case strings.Contains(r.URL.Host, "archive.org") && strings.Contains(r.URL.Path, "/metadata/"):
-			body = `{"files":[{"name":"Sample.Show.S01E05.RU.srt","format":"SubRip"},{"name":"Sample.Show.S01E05.eng.ass","format":"ASS"},{"name":"Sample.Show.S01E05.viet.srt","format":"SubRip"}]}`
 		case strings.Contains(r.URL.Host, "api.subdl.com"):
 			body = `{"status":true,"subtitles":[{"release_name":"Sample Show S01E05","url":"/subtitle/1-2.zip","season":1,"episode":5,"unpack_files":[{"name":"Sample.Show.S01E05.ru.srt","language":"RU","format":"srt","url":"/subtitle/1-2/file1"},{"name":"Sample.Show.S01E05.en.ass","language":"EN","format":"ass","url":"/subtitle/1-2/file2"}]}]}`
 		default:
@@ -735,14 +764,6 @@ func TestSubtitleSourcesAndQualityRanking(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: r}, nil
 	})}
-
-	iaTracks := providers.FetchInternetArchiveSubtitles(context.Background(), mock, "Sample Show", "", 1, 5, false)
-	if len(iaTracks) != 2 {
-		t.Fatalf("expected 2 RU/EN Archive.org tracks (foreign filtered), got %+v", iaTracks)
-	}
-	if iaTracks[0].Track().Lang != "ru" || !strings.Contains(iaTracks[0].Track().URL, "archive.org/download/sample_show/") {
-		t.Fatalf("unexpected Archive.org track: %+v", iaTracks[0].Track())
-	}
 
 	subTracks, err := providers.FetchSubDLSubtitles(context.Background(), mock, "test-key", "tt1234567", "Sample Show", 1, 5, false)
 	if err != nil || len(subTracks) != 2 {
@@ -1178,6 +1199,17 @@ func TestVideoQualityHelpersAndRutube(t *testing.T) {
 		t.Fatalf("expected <480p-only streams to be dropped, got %+v", filteredLow)
 	}
 
+	collected := providers.CollectPlayerJSQualities([]providers.PlayerJSQuality{
+		{Quality: "360p", URL: "https://ex/360.mp4"},
+		{Quality: "480p", URL: "https://ex/480.mp4"},
+		{Quality: "720p", URL: "https://ex/720.mp4"},
+		{Quality: "1080p", URL: "https://ex/1080.mp4"},
+		{Quality: "1080p", URL: "https://ex/1080-dup.mp4"},
+	})
+	if len(collected) != 3 || collected[0].Quality != "1080p" || collected[1].Quality != "720p" || collected[2].Quality != "480p" {
+		t.Fatalf("expected CollectPlayerJSQualities [1080p, 720p, 480p], got %+v", collected)
+	}
+
 	rtHD := "https://bl.rutube.ru/route/abc.m3u8?guids=a_1920x1080_x,b_1280x720_x,c_848x476_x"
 	if got := providers.ExtractMaxQualityFromRutubeURL(rtHD); got != "1080p" {
 		t.Fatalf("expected Rutube max quality 1080p, got %q", got)
@@ -1242,7 +1274,7 @@ func TestResolveKodikDirectHLSQualityPolicy(t *testing.T) {
 		}
 	}
 
-	// Prefers 1080p/720p over 480p/360p.
+	// Prefers 1080p/720p over 480p/360p while collecting all >=480p variants.
 	resHD := providers.ResolveKodikDirectHLS(
 		context.Background(),
 		makeClient(`{"links":{"360":[{"src":"`+enc("//kodik-cdn.com/360.m3u8")+`"}],"480":[{"src":"`+enc("//kodik-cdn.com/480.m3u8")+`"}],"720":[{"src":"`+enc("//kodik-cdn.com/720.m3u8")+`"}],"1080":[{"src":"`+enc("//kodik-cdn.com/1080.m3u8")+`"}]}}`),
@@ -1251,6 +1283,9 @@ func TestResolveKodikDirectHLSQualityPolicy(t *testing.T) {
 	)
 	if resHD == nil || resHD.Quality != "1080p" {
 		t.Fatalf("expected 1080p Kodik stream, got %+v", resHD)
+	}
+	if len(resHD.Qualities) != 3 || resHD.Qualities[0].Quality != "1080p" || resHD.Qualities[1].Quality != "720p" || resHD.Qualities[2].Quality != "480p" {
+		t.Fatalf("expected Kodik Qualities [1080p, 720p, 480p] (excluding 360p), got %+v", resHD.Qualities)
 	}
 
 	// Falls back to 480p when no >=720p exists.
@@ -1347,6 +1382,9 @@ func TestRuYummyAnimeCatalogAndVideoDiscovery(t *testing.T) {
 	if resHD[0].PlayerTag != "Aksor" || resHD[0].Quality != "1080p" || resHD[0].Codec != "DASH→HLS" || resHD[0].StreamType != "hls" {
 		t.Fatalf("unexpected Aksor result: %+v", resHD[0])
 	}
+	if len(resHD[0].Qualities) != 2 || resHD[0].Qualities[0].Quality != "1080p" || resHD[0].Qualities[1].Quality != "480p" {
+		t.Fatalf("expected Aksor Qualities [1080p, 480p], got %+v", resHD[0].Qualities)
+	}
 	if resHD[1].PlayerTag != "Kodik" || resHD[1].Quality != "720p" || resHD[1].DubLabel != "Субтитры Crunchyroll" {
 		t.Fatalf("unexpected Kodik result: %+v", resHD[1])
 	}
@@ -1423,5 +1461,1225 @@ func TestNyaaQualityFloorAndFallback(t *testing.T) {
 	oldItems, err := providers.SearchNyaaTorrentsInteractive(context.Background(), &http.Client{Timeout: 5 * time.Second}, "Old Anime", "raw", false)
 	if err != nil || len(oldItems) != 1 || oldItems[0].Quality != "480p" {
 		t.Fatalf("expected 480p fallback (360p dropped) in interactive search, err=%v items=%+v", err, oldItems)
+	}
+}
+
+func TestSequelAndSeasonEpisodeGuards(t *testing.T) {
+	if !providers.HasUnexpectedSequelWords("[SubsPlease] Horimiya - Piece - 01 (1080p).mkv", []string{"Horimiya", "Хоримия"}) {
+		t.Fatal("expected Horimiya - Piece - 01 to be flagged as unexpected sequel for Horimiya")
+	}
+	if providers.HasUnexpectedSequelWords("[SubsPlease] Horimiya - Piece - 01 (1080p).mkv", []string{"Horimiya: The Missing Pieces", "Horimiya - Piece"}) {
+		t.Fatal("did not expect Horimiya - Piece - 01 to be rejected when target includes Piece")
+	}
+	if !providers.HasUnexpectedSequelWords("Horimiya The Missing Pieces S02E01.ass", []string{"Horimiya"}) {
+		t.Fatal("expected The Missing Pieces to be rejected for base Horimiya")
+	}
+
+	sorted := providers.DedupeAndSortVideoSources([]providers.RankedVideoCandidate{
+		{Source: catalog.OnlineVideoSource{ID: "cr-s1", Provider: "kodik", SourceSite: "kodik.info", SourceLabel: "Crunchyroll.Subtitles", Title: "Horimiya 1 серия", StreamType: "hls", Quality: "1080p", IsOriginalAudio: true, HasSubtitles: false, StreamURL: "https://kodik.info/s1.m3u8"}},
+		{Source: catalog.OnlineVideoSource{ID: "seadex-1", Provider: "torrserve", SourceLabel: "SeaDex Best", SourceSite: "seadex.moe", Title: "Horimiya S01E01 1080p BD.mkv", StreamType: "mkv", Quality: "1080p", IsOriginalAudio: true, HasSubtitles: false, StreamURL: "https://nyaa.si/horimiya.mkv"}},
+	})
+	if len(sorted) != 2 {
+		t.Fatalf("expected 2 sources, got %d: %+v", len(sorted), sorted)
+	}
+	if sorted[0].ID != "seadex-1" {
+		t.Fatalf("expected SeaDex prioritized first, got %s", sorted[0].ID)
+	}
+
+	if providers.SubtitleTrackMatchesSeasonEpisode("Horimiya.S02E01.rus.srt", 1, 1) {
+		t.Fatal("expected S02E01 rejected when expecting S01E01")
+	}
+	if !providers.SubtitleTrackMatchesSeasonEpisode("Horimiya.S01E01.rus.ass", 1, 1) {
+		t.Fatal("expected S01E01 accepted for S01E01")
+	}
+	if providers.SubtitleTrackMatchesTitle("[SubsPlease] Horimiya - Piece - 01.ass", []string{"Horimiya"}) {
+		t.Fatal("expected Horimiya - Piece subtitle rejected when target is Horimiya")
+	}
+}
+
+func TestMergeAnimeCastPhoneticVsFamilySafety(t *testing.T) {
+	alChars := []providers.AniListCharacterMeta{
+		{ID: 101, FullName: "Toshirou Kamiya", Role: "Main", Gender: "male", Aliases: []string{"Toushirou Kamiya"}, Avatar: "https://al/kamiya.jpg"},
+		{ID: 102, FullName: "Sagiri Yamada Asaemon", Role: "Main", Gender: "female"},
+		{ID: 103, FullName: "Shion Yamada Asaemon", Role: "Supporting", Gender: "male"},
+	}
+	shikiChars := []catalog.CatalogCharacter{
+		{ID: "s-kamiya", Name: "Тосиро Камия", Role: "Main", Aliases: []string{"Toshirou Kamiya"}, Avatar: "https://shiki/kamiya.jpg"},
+		{ID: "s-mine", Name: "Минэ Яцука", Role: "Supporting"},
+		{ID: "s-akira", Name: "Акира Яцука", Role: "Supporting"},
+	}
+	merged := providers.MergeAnimeCast(alChars, shikiChars, nil, nil, 20)
+	if len(merged) != 5 {
+		t.Fatalf("expected 5 distinct characters (Toshirou/Тосиро merged, family members & clan members separate), got %d: %+v", len(merged), merged)
+	}
+}
+
+func TestFetchBestSubtitlesCastQualityAndRetryResilience(t *testing.T) {
+	dubberASS := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Default,Стакан,0,0,0,,Разве это растение живое и говорит со мной",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Default,Гусь,0,0,0,,Давай скорее пойдём внутрь лаборатории",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Default,Малевич,0,0,0,,Осторожно там может быть ловушка охраны",
+		"Dialogue: 0,0:00:10.00,0:00:12.00,Default,Стакан,0,0,0,,Я всё проверю и потом расскажу ребятам",
+	}, "\n")
+
+	realCastASS := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Default,Ё Кунибэ,0,0,0,,Меня зовут Ё Кунибэ и это моя работа",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Default,Минэ Яцука,0,0,0,,Не умирай сейчас, нам ещё идти дальше",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Default,Тоширо Камия,0,0,0,,Все документы готовы для комиссии города",
+		"Dialogue: 0,0:00:10.00,0:00:12.00,Default,Ё Кунибэ,0,0,0,,Понял, выдвигаемся немедленно к выходу",
+	}, "\n")
+
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body string) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			if r.URL.Hostname() != "smotret-anime.com" && r.URL.Hostname() != "smotret-anime.co" {
+				return mk(http.StatusNotFound, "not found"), nil
+			}
+			p := r.URL.Path
+			switch {
+			case p == "/api/series":
+				return mk(http.StatusOK, `{"data":[{"id":9,"titles":{"en":"Fool Night","ru":"Ночь дурака"},"episodes":[{"id":901,"episodeInt":4,"episodeType":"preview"},{"id":902,"episodeInt":4,"episodeType":"tv"}]}]}`), nil
+			case p == "/api/episodes/902":
+				// 6 dead 404 translations first + dubber track + real-cast track.
+				return mk(http.StatusOK, `{"data":{"translations":[
+					{"id":101,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Dead1"},
+					{"id":102,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Dead2"},
+					{"id":103,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Dead3"},
+					{"id":104,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Dead4"},
+					{"id":105,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Dead5"},
+					{"id":106,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Dead6"},
+					{"id":201,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"AniLiberty"},
+					{"id":202,"type":"subRu","typeKind":"sub","typeLang":"ru","height":720,"authorsSummary":"Sanae"}
+				]}}`), nil
+			case strings.Contains(p, "/episodeTranslations/201.ass"):
+				return mk(http.StatusOK, dubberASS), nil
+			case strings.Contains(p, "/episodeTranslations/202.ass"):
+				return mk(http.StatusOK, realCastASS), nil
+			default:
+				return mk(http.StatusNotFound, "404"), nil
+			}
+		}),
+	}
+
+	svc := providers.NewSubtitleDiscoveryService(mockClient)
+	res, err := svc.FetchBestSubtitles(context.Background(), catalog.SubtitleQuery{
+		Title:     "Fool Night",
+		TitleEn:   "Fool Night",
+		TitleRu:   "Ночь дурака",
+		Type:      "anime",
+		MALID:     57335,
+		Season:    1,
+		Episode:   4,
+		CastNames: []string{"Тосиро Камия", "Ё Кунибэ", "Минэ Яцука"},
+	})
+	if err != nil {
+		t.Fatalf("expected FetchBestSubtitles to survive six 404s and pick valid track: %v", err)
+	}
+	if res.Primary == nil || !strings.Contains(string(res.PrimaryRaw), "Тоширо Камия") {
+		t.Fatalf("expected real-cast track (202) to beat dubber-nickname track (201), got track=%+v body=%q", res.Primary, string(res.PrimaryRaw))
+	}
+}
+
+func TestScoreSubtitleQualityWithCastRequiresCharacterSpeakers(t *testing.T) {
+	plainSRT := strings.Join([]string{
+		"1",
+		"00:00:01,000 --> 00:00:03,000",
+		"Привет, как твои дела сегодня вечером?",
+		"",
+		"2",
+		"00:00:04,000 --> 00:00:06,000",
+		"Всё отлично, пойдём скорее в кафе за углом.",
+		"",
+		"3",
+		"00:00:07,000 --> 00:00:09,000",
+		"Хорошо, я уже почти готов выходить из дома.",
+	}, "\n")
+	if got := providers.ScoreSubtitleQualityWithCast(plainSRT, "ru", []string{"Дэндзи", "Резе"}); got >= 0 {
+		t.Fatalf("expected unattributed SRT to be rejected, got score %.2f", got)
+	}
+
+	attributedEN := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Default,Denji,0,0,0,,Hey, are we going to the cafe?",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Default,Reze,0,0,0,,Yes, let us hurry before it rains.",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Default,Makima,0,0,0,,Be careful on your way back.",
+	}, "\n")
+	if got := providers.ScoreSubtitleQualityWithCast(attributedEN, "en", []string{"Denji", "Reze"}); got < 0 {
+		t.Fatalf("expected attributed EN ASS to be accepted, got score %.2f", got)
+	}
+}
+
+func TestFetchBestSubtitlesFallsBackToENWhenRUHasNoSpeakers(t *testing.T) {
+	plainRU := strings.Join([]string{
+		"1",
+		"00:00:01,000 --> 00:00:03,000",
+		"Привет, как твои дела сегодня вечером?",
+		"",
+		"2",
+		"00:00:04,000 --> 00:00:06,000",
+		"Всё отлично, пойдём скорее в кафе за углом.",
+		"",
+		"3",
+		"00:00:07,000 --> 00:00:09,000",
+		"Хорошо, я уже почти готов выходить из дома.",
+	}, "\n")
+	attributedEN := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Default,Denji,0,0,0,,Hey, are we going to the cafe?",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Default,Reze,0,0,0,,Yes, let us hurry before it rains.",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Default,Makima,0,0,0,,Be careful on your way back.",
+	}, "\n")
+
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body string) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			if r.URL.Hostname() != "smotret-anime.com" && r.URL.Hostname() != "smotret-anime.co" {
+				return mk(http.StatusNotFound, "not found"), nil
+			}
+			p := r.URL.Path
+			switch {
+			case p == "/api/series":
+				return mk(http.StatusOK, `{"data":[{"id":9,"titles":{"en":"Chainsaw Man","ru":"Человек-бензопила"},"episodes":[{"id":902,"episodeInt":1,"episodeType":"tv"}]}]}`), nil
+			case p == "/api/episodes/902":
+				return mk(http.StatusOK, `{"data":{"translations":[
+					{"id":301,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"PlainRU"},
+					{"id":302,"type":"subEn","typeKind":"sub","typeLang":"en","height":1080,"authorsSummary":"Crunchyroll"}
+				]}}`), nil
+			case strings.Contains(p, "/episodeTranslations/301.ass"):
+				return mk(http.StatusOK, plainRU), nil
+			case strings.Contains(p, "/episodeTranslations/302.ass"):
+				return mk(http.StatusOK, attributedEN), nil
+			default:
+				return mk(http.StatusNotFound, "404"), nil
+			}
+		}),
+	}
+
+	svc := providers.NewSubtitleDiscoveryService(mockClient)
+	res, err := svc.FetchBestSubtitles(context.Background(), catalog.SubtitleQuery{
+		Title:     "Chainsaw Man",
+		TitleEn:   "Chainsaw Man",
+		TitleRu:   "Человек-бензопила",
+		Type:      "anime",
+		MALID:     44511,
+		Season:    1,
+		Episode:   1,
+		CastNames: []string{"Denji", "Reze", "Makima"},
+	})
+	if err != nil {
+		t.Fatalf("expected EN attributed track fallback when RU has no speakers, got err: %v", err)
+	}
+	if res.PrimaryLang != "en" {
+		t.Fatalf("expected primary_lang=en, got %q", res.PrimaryLang)
+	}
+}
+
+func TestFetchAnimeToshoSubtitles(t *testing.T) {
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Hostname() == "feed.animetosho.org" {
+				body := `[{"title":"[SubsPlease] Chainsaw Man - 01 (1080p)","attachments":[{"url":"https://storage.animetosho.org/attach/001.ass","filename":"eng.ass"},{"url":"https://storage.animetosho.org/attach/002.ass.xz","filename":"eng.ass.xz"}]}]`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}, nil
+			}
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+		}),
+	}
+	tracks := providers.FetchAnimeToshoSubtitles(context.Background(), mockClient, "Chainsaw Man", "Человек-бензопила", 1, 1, false)
+	if len(tracks) != 1 {
+		t.Fatalf("expected 1 uncompressed .ass track from AnimeTosho, got %d (%+v)", len(tracks), tracks)
+	}
+}
+
+func TestFetchBestSubtitlesPrioritizesCrunchyroll(t *testing.T) {
+	makeASS := func(tag string) string {
+		return strings.Join([]string{
+			"[Script Info]",
+			"ScriptType: v4.00+",
+			"[Events]",
+			"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+			"Dialogue: 0,0:00:01.00,0:00:03.00,Default,Дэндзи,0,0,0,,[" + tag + "] Пойдём скорее в город сегодня.",
+			"Dialogue: 0,0:00:04.00,0:00:06.00,Default,Макима,0,0,0,,[" + tag + "] Хорошо, встретимся у станции.",
+			"Dialogue: 0,0:00:07.00,0:00:09.00,Default,Пауэр,0,0,0,,[" + tag + "] Я тоже иду с вами, глупые люди!",
+		}, "\n")
+	}
+
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body string) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			if r.URL.Hostname() != "smotret-anime.com" && r.URL.Hostname() != "smotret-anime.co" {
+				return mk(http.StatusNotFound, "not found"), nil
+			}
+			p := r.URL.Path
+			switch {
+			case p == "/api/series":
+				return mk(http.StatusOK, `{"data":[{"id":9,"titles":{"en":"Chainsaw Man","ru":"Человек-бензопила"},"episodes":[{"id":902,"episodeInt":1,"episodeType":"tv"}]}]}`), nil
+			case p == "/api/episodes/902":
+				return mk(http.StatusOK, `{"data":{"translations":[
+					{"id":401,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"SovetRomantica"},
+					{"id":402,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"}
+				]}}`), nil
+			case strings.Contains(p, "/episodeTranslations/401.ass"):
+				return mk(http.StatusOK, makeASS("SR")), nil
+			case strings.Contains(p, "/episodeTranslations/402.ass"):
+				return mk(http.StatusOK, makeASS("CR")), nil
+			default:
+				return mk(http.StatusNotFound, "404"), nil
+			}
+		}),
+	}
+
+	svc := providers.NewSubtitleDiscoveryService(mockClient)
+	res, err := svc.FetchBestSubtitles(context.Background(), catalog.SubtitleQuery{
+		Title:     "Chainsaw Man",
+		TitleEn:   "Chainsaw Man",
+		TitleRu:   "Человек-бензопила",
+		Type:      "anime",
+		MALID:     44511,
+		Season:    1,
+		Episode:   1,
+		CastNames: []string{"Дэндзи", "Макима", "Пауэр"},
+	})
+	if err != nil {
+		t.Fatalf("expected FetchBestSubtitles to succeed, got %v", err)
+	}
+	if res.Primary == nil || !strings.Contains(string(res.PrimaryRaw), "[CR]") {
+		t.Fatalf("expected Crunchyroll track to be selected, got %+v", res.Primary)
+	}
+}
+
+func TestKinopoiskMirrorSearchAndStreamResolution(t *testing.T) {
+	t.Setenv("DUBDESK_KINOPOISK_MIRRORS", "kinokino.win,ggpoisk.ru")
+	t.Setenv("DUBDESK_KINOPOISK_MIRROR_API", "https://api.kp.test")
+
+	if id, typ := providers.ParseKPMirrorID("https://www.kinopoisk.ru/series/12345/"); id != "12345" || typ != "series" {
+		t.Fatalf("unexpected KP URL parse: id=%q type=%q", id, typ)
+	}
+	if id, _ := providers.ParseKPMirrorID("https://kinokino.win/film/778/"); id != "778" {
+		t.Fatalf("unexpected mirror URL parse: %q", id)
+	}
+	if providers.RankKPMirrorTranslation("Оригинальный") != 0 || providers.RankKPMirrorTranslation("Субтитры") != 1 {
+		t.Fatal("expected original/soft-sub translations to outrank dubs")
+	}
+	if providers.RankKPMirrorTranslation("Дублированный") < 90 || providers.RankKPMirrorTranslation("Русский. Многоголосый") < 90 {
+		t.Fatal("expected Russian dubs to be excluded")
+	}
+	if providers.IsAllowedKPMirrorPlayerURL("https://api.datavex.ws/embed/movie/1") == "" {
+		t.Fatal("expected datavex embed host to be allowed")
+	}
+	if providers.IsAllowedKPMirrorPlayerURL("https://evil.example/stream.m3u8") != "" {
+		t.Fatal("arbitrary embed hosts must be rejected")
+	}
+	extracted := providers.ExtractKPMirrorMedia(`hls: "https:\/\/cdn.kp.test\/movie\/master.m3u8\u0026token=1", sub: "https://cdn.kp.test/movie/ru.vtt"`)
+	if !strings.Contains(extracted.StreamURL, "master.m3u8") || extracted.StreamType != "hls" || len(extracted.SubtitleURL) != 1 {
+		t.Fatalf("unexpected stream/subtitle extraction: %+v", extracted)
+	}
+	if nested := providers.ExtractKPMirrorMedia(`src: "https://cdn.kp.test/movie/5VQOVSFJ.mp4/master.m3u8?token=1"`); nested.StreamType != "hls" || !strings.HasSuffix(nested.StreamURL, "master.m3u8?token=1") {
+		t.Fatalf("expected master.m3u8 to win over the .mp4 prefix: %+v", nested)
+	}
+	if code, _ := providers.KPMirrorSubtitleLang("https://cdn.kp.test/ru.vtt", "en"); code != "ru" {
+		t.Fatalf("unexpected subtitle language: %q", code)
+	}
+
+	client := &http.Client{Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+		mk := func(code int, body string) *http.Response {
+			return &http.Response{
+				StatusCode: code,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Request:    r,
+			}
+		}
+		if r.Method == http.MethodHead {
+			return mk(http.StatusOK, ""), nil
+		}
+		if r.URL.Hostname() == "api.kp.test" && r.URL.Path == "/api/popular" {
+			if r.URL.Query().Get("type") != "movie" {
+				return mk(http.StatusOK, `{"data":{"items":[]}}`), nil
+			}
+			return mk(http.StatusOK, `{"data":{"items":[{"id":42,"type":"Movie","title":{"russian":"Матрица","original":"The Matrix"},"year":1999,"gallery":{"posterUrl":"https://img.kp.test/p.jpg"},"rating":{"kinopoisk":{"value":8.7}}}]}}`), nil
+		}
+		if r.URL.Hostname() == "api.kp.test" && r.URL.Path == "/api/players" {
+			return mk(http.StatusOK, `{"data":[{"type":"Collaps","iframeUrl":"https://api.datavex.ws/embed/movie/1","translations":[{"id":93,"name":"Оригинальный","quality":"1080p","iframeUrl":"https://api.datavex.ws/embed/movie/1"},{"id":66,"name":"Дублированный","quality":"WEB-DL","iframeUrl":"https://api.datavex.ws/embed/movie/1"}]}]}`), nil
+		}
+		if r.URL.Hostname() == "api.datavex.ws" {
+			return mk(http.StatusOK, `hls: "https://cdn.kp.test/movie/1080/master.m3u8", sub: "https://cdn.kp.test/movie/ru.vtt"`), nil
+		}
+		return mk(http.StatusNotFound, "404"), nil
+	})}
+
+	found := providers.SearchKinopoiskMirrors(context.Background(), client, "Матрица", 5)
+	if len(found.Items) != 1 || found.Items[0].ID != "42" || found.Items[0].Score != "8.7" {
+		t.Fatalf("unexpected mirror search result: %+v", found.Items)
+	}
+	if len(found.Mirrors) != 2 || found.Mirrors[0] != "kinokino.win" {
+		t.Fatalf("unexpected mirror list: %+v", found.Mirrors)
+	}
+	streams := providers.ResolveKinopoiskMirrorStreams(context.Background(), client, found.Items[0], 0, 0)
+	if len(streams.Sources) == 0 {
+		t.Fatalf("expected clean original stream, statuses=%+v", streams.Statuses)
+	}
+	if !streams.Sources[0].IsOriginalAudio || !streams.Sources[0].ProxyRequired || streams.Sources[0].AudioType != "original" {
+		t.Fatalf("expected original audio behind proxy, got %+v", streams.Sources[0])
+	}
+	if len(streams.Subtitles) != 1 || streams.Subtitles[0].Lang != "ru" {
+		t.Fatalf("expected one RU subtitle file, got %+v", streams.Subtitles)
+	}
+}
+
+func TestKinopoiskMirrorErrorDiagnosticsAreHumanReadable(t *testing.T) {
+	t.Setenv("DUBDESK_KINOPOISK_MIRRORS", "kinokino.win")
+	t.Setenv("DUBDESK_KINOPOISK_MIRROR_API", "https://api.kp.test")
+	html404 := "<!DOCTYPE html><html lang=\"ru\"><head><title>404 Not Found</title></head><body>К сожалению, запрашиваемый контент не найден.</body></html>"
+	client := &http.Client{Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+		mk := func(code int, body string) *http.Response {
+			return &http.Response{
+				StatusCode: code,
+				Header:     http.Header{"Content-Type": []string{"text/html"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Request:    r,
+			}
+		}
+		if r.Method == http.MethodHead {
+			return mk(http.StatusOK, ""), nil
+		}
+		if r.URL.Hostname() == "api.kp.test" && r.URL.Path == "/api/players" {
+			return mk(http.StatusOK, `{"data":[{"type":"Alloha","iframeUrl":"https://api.datavex.ws/embed/movie/1","translations":[{"id":93,"name":"Оригинальный","iframeUrl":"https://api.datavex.ws/embed/movie/1"},{"id":79,"name":"Субтитры","iframeUrl":"https://api.datavex.ws/embed/movie/1"}]}]}`), nil
+		}
+		return mk(http.StatusNotFound, html404), nil
+	})}
+
+	res := providers.ResolveKinopoiskMirrorStreams(context.Background(), client, providers.KPMirrorItem{
+		ID: "5450038", Title: "Матрица", Type: "movie", Mirror: "kinokino.win",
+	}, 0, 0)
+	if len(res.Statuses) > 3 {
+		t.Fatalf("expected duplicate player failures to collapse, got %+v", res.Statuses)
+	}
+	for _, st := range res.Statuses {
+		if strings.Contains(st.Error, "<!DOCTYPE") || strings.Contains(st.Error, "<html") {
+			t.Fatalf("raw HTML leaked into status: %q", st.Error)
+		}
+		if st.OK && st.Error != "" {
+			t.Fatalf("unexpected error on OK status: %+v", st)
+		}
+	}
+	found404 := false
+	for _, st := range res.Statuses {
+		if strings.Contains(st.Error, "404") {
+			found404 = true
+		}
+	}
+	if !found404 {
+		t.Fatalf("expected a short 404 diagnostic, got %+v", res.Statuses)
+	}
+
+	search := providers.SearchKinopoiskMirrors(context.Background(), client, "5450038", 5)
+	if len(search.Statuses) > 3 {
+		t.Fatalf("expected deduped mirror statuses, got %+v", search.Statuses)
+	}
+}
+
+func TestAnimeJoyMirrorsFallbackAndEnv(t *testing.T) {
+	defaults := providers.AnimeJoyMirrorHosts()
+	if len(defaults) < 4 || defaults[0] != "animejoy.ru" || defaults[1] != "animejoya.ru" {
+		t.Fatalf("unexpected default AnimeJoy mirror hosts: %+v", defaults)
+	}
+
+	t.Setenv("DUBDESK_ANIMEJOY_MIRRORS", "https://animejoy.ru/, animejoya.ru, invalid, animejoya.ru, https://animejoy.su")
+	custom := providers.AnimeJoyMirrorHosts()
+	if len(custom) != 3 || custom[0] != "animejoy.ru" || custom[1] != "animejoya.ru" || custom[2] != "animejoy.su" {
+		t.Fatalf("unexpected parsed AnimeJoy mirror hosts: %+v", custom)
+	}
+
+	client := &http.Client{Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+		mk := func(code int, body string) *http.Response {
+			return &http.Response{
+				StatusCode: code,
+				Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}
+		}
+		switch r.URL.Host {
+		case "animejoy.ru":
+			return nil, errors.New("connection refused")
+		case "animejoya.ru":
+			switch r.URL.Path {
+			case "/index.php":
+				return mk(http.StatusOK, `<h2 class="ntitle"><a href="/tv-serialy/5501-frieren.html">Провожающая в последний путь Фрирен [01 из 28]</a></h2>`), nil
+			case "/engine/ajax/playlists.php":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body: io.NopCloser(strings.NewReader(
+						`{"success":true,"response":"<ul><li data-id=\"p1\">AllVideo</li></ul><ul><li data-id=\"p1\" data-file=\"[1080p]https://cdnjoyka.ru/frieren/1080.mp4,[720p]https://cdnjoyka.ru/frieren/720.mp4\">1 серия</li></ul>"}`,
+					)),
+				}, nil
+			}
+		}
+		return mk(http.StatusNotFound, ""), nil
+	})}
+
+	results := providers.SearchAnimeJoyMirrorsEpisodes(context.Background(), client, "Frieren", "Sousou no Frieren", "Провожающая в последний путь Фрирен", 1, 1, true)
+	if len(results) == 0 {
+		t.Fatal("expected AnimeJoy mirror fallback to return results from animejoya.ru")
+	}
+	if results[0].SiteHost != "animejoya.ru" || results[0].URL != "https://cdnjoyka.ru/frieren/1080.mp4" {
+		t.Fatalf("unexpected AnimeJoy mirror result: %+v", results[0])
+	}
+}
+
+func TestHostRateGuardCooldownOn429(t *testing.T) {
+	guard := providers.NewHostRateGuard()
+	release, err := guard.Acquire(context.Background(), "https://api.jikan.moe/v4/anime")
+	if err != nil {
+		t.Fatalf("first acquire failed: %v", err)
+	}
+	hdr := make(http.Header)
+	hdr.Set("Retry-After", "10")
+	release(http.StatusTooManyRequests, hdr)
+
+	if _, err := guard.Acquire(context.Background(), "https://api.jikan.moe/v4/characters"); err == nil || !strings.Contains(err.Error(), "rate-limited") {
+		t.Fatalf("expected rate-limited cooldown error after 429 Retry-After: 10, got %v", err)
+	}
+
+	// Localhost/loopback must bypass external host rate limits.
+	localRel, err := guard.Acquire(context.Background(), "http://127.0.0.1:8090/echo")
+	if err != nil {
+		t.Fatalf("expected loopback bypass, got %v", err)
+	}
+	localRel(http.StatusTooManyRequests, hdr)
+}
+
+func TestFetchAnime365SubtitlesMirrorRace(t *testing.T) {
+	var hits atomic.Int32
+	client := &http.Client{Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		switch r.URL.Host {
+		case "smotret-anime.com":
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		case "smotret-anime.co":
+			var body string
+			if strings.Contains(r.URL.Path, "/api/series") {
+				body = `{"data":[{"id":1,"titles":{"en":"Frieren"},"episodes":[{"id":101,"episodeInt":1,"episodeType":"tv"}]}]}`
+			} else {
+				body = `{"data":{"translations":[{"id":777,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"}]}}`
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		default:
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+	})}
+
+	started := time.Now()
+	tracks, err := providers.FetchAnime365Subtitles(context.Background(), client, "", 52991, 1)
+	if err != nil || len(tracks) != 1 {
+		t.Fatalf("expected mirror race to succeed with 1 track, err=%v tracks=%+v", err, tracks)
+	}
+	if time.Since(started) > 2*time.Second {
+		t.Fatalf("expected mirror race to complete quickly, took %s", time.Since(started))
+	}
+}
+
+func TestMetadataCacheSharedAcrossServices(t *testing.T) {
+	var rolesCalls atomic.Int32
+	client := &http.Client{Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Path, "/roles") {
+			rolesCalls.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`[{"roles":["Main"],"character":{"id":10,"name":"Frieren","russian":"Фрирен","image":{}}}]`)),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusNotFound,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("")),
+		}, nil
+	})}
+
+	mc := providers.NewMetadataCache()
+	r1 := mc.FetchShikimoriAnimeRoles(context.Background(), client, "https://shikimori.io", 52991)
+	r2 := mc.FetchShikimoriAnimeRoles(context.Background(), client, "https://shikimori.io", 52991)
+	if len(r1) != 1 || len(r2) != 1 || rolesCalls.Load() != 1 {
+		t.Fatalf("expected MetadataCache to serve second lookup with 1 HTTP call, got calls=%d r1=%d r2=%d", rolesCalls.Load(), len(r1), len(r2))
+	}
+}
+
+func TestCharacterSearchSkipFanArt(t *testing.T) {
+	var fanArtHits atomic.Int32
+	client := &http.Client{Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Host, "danbooru") || strings.Contains(r.URL.Host, "safebooru") || strings.Contains(r.URL.Path, "/pictures") {
+			fanArtHits.Add(1)
+		}
+		if strings.Contains(r.URL.Path, "/roles") {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`[{"roles":["Main"],"character":{"id":10,"name":"Frieren","russian":"Фрирен","image":{"original":"/system/char.jpg"}}}]`)),
+			}, nil
+		}
+		if strings.Contains(r.URL.Host, "api.jikan.moe") && strings.Contains(r.URL.Path, "/characters") && r.URL.Query().Get("q") != "" {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"data":[{"mal_id":10,"name":"Frieren","images":{"jpg":{"image_url":"https://cdn.myanimelist.net/f.jpg"}}}]}`)),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{}`)),
+		}, nil
+	})}
+
+	cs := providers.NewCharacterSearchService(client)
+	cs.DanbooruBaseURL = "https://danbooru.donmai.us"
+	cs.SafebooruBaseURL = "https://safebooru.org"
+	_, err := cs.SearchCharacters(context.Background(), catalog.CharacterSearchQuery{
+		Query:      "Frieren",
+		MALID:      52991,
+		Type:       "anime",
+		Title:      "Frieren",
+		SkipFanArt: true,
+	})
+	if err != nil {
+		t.Fatalf("SearchCharacters SkipFanArt failed: %v", err)
+	}
+	if fanArtHits.Load() != 0 {
+		t.Fatalf("expected 0 fan-art/pictures requests when SkipFanArt=true, got %d", fanArtHits.Load())
+	}
+}
+
+func TestVideoDiscoveryWaitsForYummyAnimeDefault(t *testing.T) {
+	client := &http.Client{Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+		okResp := func(body string) *http.Response {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Request:    r,
+			}
+		}
+		switch {
+		case r.URL.Host == "anisub.tv" && r.URL.Path == "/search":
+			return okResp(`<div class="img-portfolio"><a href="/anime/frieren"><img alt="Frieren"></a><h3><a>Frieren</a></h3></div>`), nil
+		case r.URL.Host == "anisub.tv" && strings.HasPrefix(r.URL.Path, "/anime/frieren"):
+			return okResp(`<div data-episode="1" class="active"></div><script>file: "[1080p]https://anisub.watchflix.tech/frieren/1/1080.mp4"</script>`), nil
+		case r.URL.Host == "ru.yummyani.me" && r.URL.Path == "/api/search":
+			select {
+			case <-time.After(150 * time.Millisecond):
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"response":[{"anime_id":10661,"title":"Фрирен","remote_ids":{"myanimelist_id":52991}}]}`)),
+				Request:    r,
+			}, nil
+		case r.URL.Host == "ru.yummyani.me" && r.URL.Path == "/api/anime/10661/videos":
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"response":[{"number":"1","iframe_url":"https://player.aksor.tv/video/subvideo1234","data":{"player":"Плеер Aksor","dubbing":"Субтитры"}}]}`)),
+				Request:    r,
+			}, nil
+		case r.URL.Host == "player.aksor.tv" && r.URL.Path == "/api/video/subvideo1234":
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"studio_name":"subtitles","is_subtitle":true,"qualities":{"q1080":"https://old.tut-video.net/static13/video/a10661/subtitles/01/1080.mpd"}}`)),
+				Request:    r,
+			}, nil
+		default:
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("")),
+				Request:    r,
+			}, nil
+		}
+	})}
+
+	svc := providers.NewVideoDiscoveryService(client, "https://anilibria.top/api/v1", "")
+	svc.TorrServeURL = ""
+	sources, _, err := svc.SearchVideos(context.Background(), catalog.VideoQuery{
+		Title:       "Frieren",
+		TitleEn:     "Frieren",
+		TitleRu:     "Фрирен",
+		TitleRomaji: "Sousou no Frieren",
+		MALID:       52991,
+		Season:      1,
+		Episode:     1,
+		Type:        "anime",
+	})
+	if err != nil {
+		t.Fatalf("SearchVideos failed: %v", err)
+	}
+	if len(sources) < 2 {
+		t.Fatalf("expected both ru_yummyanime and anisubtv sources, got %d: %+v", len(sources), sources)
+	}
+	if sources[0].Provider != "ru_yummyanime" || sources[0].SourceSite != "ru.yummyani.me" {
+		t.Fatalf("expected ru_yummyanime as default first source, got %+v", sources[0])
+	}
+	sawAnisub := false
+	for _, s := range sources[1:] {
+		if s.Provider == "anisubtv" {
+			sawAnisub = true
+			break
+		}
+	}
+	if !sawAnisub {
+		t.Fatalf("expected anisubtv retained after ru_yummyanime, got %+v", sources)
+	}
+}
+
+func TestFrierenExactIDPreservationAndTrack05(t *testing.T) {
+	ruASS := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Default,Штарк,0,0,0,,Так это был след от ваших тренировок?",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Default,Фрирен,0,0,0,,Да, он тренировался здесь каждый день.",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Default,Ферн,0,0,0,,Это действительно впечатляющая сила.",
+	}, "\n")
+	enASS := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Default,STARK,0,0,0,,So this fissure was left by your training?",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Default,FRIEREN,0,0,0,,Yes, he trained here every single day.",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Default,FERN,0,0,0,,That is truly incredible strength.",
+	}, "\n")
+
+	if providers.HasUnexpectedSequelWords("Sousou_no_Frieren_[S01E06]_[AniLibria_TV]_[WEBRip_1080p_HEVC]_Track05.ass", []string{"Sousou no Frieren"}) {
+		t.Fatal("Track05 must be stripped as a tech token and not flagged as a sequel word")
+	}
+
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body string) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			switch r.URL.Hostname() {
+			case "smotret-anime.co", "smotret-anime.com":
+				switch {
+				case r.URL.Path == "/api/series":
+					return mk(http.StatusOK, `{"data":[{"id":30414,"myAnimeListId":52991,"titles":{"ru":"Провожающая в последний путь Фрирен","romaji":"Sousou no Frieren","en":"Frieren: Beyond Journey's End"},"episodes":[{"id":313150,"episodeInt":6,"episodeType":"tv"}]}]}`), nil
+				case r.URL.Path == "/api/episodes/313150":
+					return mk(http.StatusOK, `{"data":{"translations":[
+						{"id":5526729,"type":"subRu","typeKind":"sub","typeLang":"ru","qualityType":"bd","priority":114111,"height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":4848079,"type":"subEn","typeKind":"sub","typeLang":"en","qualityType":"tv","priority":113900,"height":1080,"authorsSummary":"Crunchyroll"}
+					]}}`), nil
+				case strings.Contains(r.URL.Path, "/episodeTranslations/5526729.ass"):
+					return mk(http.StatusOK, ruASS), nil
+				case strings.Contains(r.URL.Path, "/episodeTranslations/4848079.ass"):
+					return mk(http.StatusOK, enASS), nil
+				}
+			case "rest.opensubtitles.org":
+				if strings.Contains(r.URL.Path, "sublanguageid-rus") {
+					return mk(http.StatusOK, `[{"IDSubtitleFile":"1958330169","SubFileName":"Sousou_no_Frieren_[S01E06]_[AniLibria_TV]_[WEBRip_1080p_HEVC]_Track05.ass","SubFormat":"ssa","SubDownloadsCnt":"90","SubDownloadLink":"https://dl.opensubtitles.org/en/download/src-api/vrf-1/filead/1958330169.gz","ISO639":"ru","SubLanguageID":"rus","SeriesSeason":"1","SeriesEpisode":"6","MovieName":"Frieren: Beyond Journey's End"}]`), nil
+				}
+				return mk(http.StatusOK, `[{"IDSubtitleFile":"1961381580","SubFileName":"Frieren.Beyond.Journey's.End.2023.S01E06.006.The.Hero.of.the.Village.CR.WEBDL1080p.srt","SubFormat":"srt","SubDownloadsCnt":"5818","SubDownloadLink":"https://dl.opensubtitles.org/en/download/src-api/vrf-2/filead/1961381580.gz","ISO639":"en","SubLanguageID":"eng","SeriesSeason":"1","SeriesEpisode":"6","MovieName":"Frieren: Beyond Journey's End"}]`), nil
+			case "subs5.strem.io":
+				if strings.HasSuffix(r.URL.Path, "/1958330169") {
+					return mk(http.StatusOK, ruASS), nil
+				}
+				return mk(http.StatusOK, enASS), nil
+			}
+			return mk(http.StatusNotFound, ""), nil
+		}),
+	}
+
+	svc := providers.NewSubtitleDiscoveryService(mockClient)
+	q := catalog.SubtitleQuery{
+		Title:     "Sousou no Frieren",
+		TitleEn:   "Sousou no Frieren",
+		TitleRu:   "Провожающая в последний путь Фрирен",
+		IMDbID:    "tt22248376",
+		Type:      "anime",
+		MALID:     52991,
+		Season:    1,
+		Episode:   6,
+		CastNames: []string{"Штарк", "Фрирен", "Ферн", "Stark", "Frieren", "Fern"},
+	}
+	tracks, _ := svc.SearchExtraSubtitles(context.Background(), q)
+	var sawA365RU, sawA365EN, sawOSASS bool
+	for _, tr := range tracks {
+		if tr.ID == "a365-5526729" {
+			sawA365RU = true
+		}
+		if tr.ID == "a365-4848079" {
+			sawA365EN = true
+		}
+		if strings.Contains(tr.Filename, "Track05.ass") && strings.Contains(tr.URL, "subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/1958330169") {
+			sawOSASS = true
+		}
+	}
+	if !sawA365RU || !sawA365EN || !sawOSASS {
+		t.Fatalf("expected Anime365 RU/EN and rewritten OpenSubtitles ASS to survive filtering (a365RU=%v a365EN=%v osASS=%v), got %+v", sawA365RU, sawA365EN, sawOSASS, tracks)
+	}
+
+	res, err := svc.FetchBestSubtitles(context.Background(), q)
+	if err != nil {
+		t.Fatalf("FetchBestSubtitles failed: %v", err)
+	}
+	if res.PrimaryLang != "ru" || res.SecondaryLang != "en" || res.Primary == nil || res.Secondary == nil {
+		t.Fatalf("expected RU primary + EN secondary, got primary=%q secondary=%q", res.PrimaryLang, res.SecondaryLang)
+	}
+}
+
+func TestAnime365MirrorCacheNotPoisonedOnEpisodeFailure(t *testing.T) {
+	var ruEpHits atomic.Int32
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body string) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			host := r.URL.Hostname()
+			if r.URL.Path == "/api/series" && (host == "smotret-anime.ru" || host == "smotret-anime.co") {
+				return mk(http.StatusOK, `{"data":[{"id":30414,"myAnimeListId":52991,"titles":{"en":"Frieren: Beyond Journey's End"},"episodes":[{"id":101,"episodeInt":1,"episodeType":"tv"},{"id":106,"episodeInt":6,"episodeType":"tv"}]}]}`), nil
+			}
+			if host == "smotret-anime.ru" && strings.HasPrefix(r.URL.Path, "/api/episodes/") {
+				ruEpHits.Add(1)
+				return mk(http.StatusInternalServerError, `{"error":"broken"}`), nil
+			}
+			if host == "smotret-anime.co" && strings.HasPrefix(r.URL.Path, "/api/episodes/") {
+				return mk(http.StatusOK, `{"data":{"translations":[{"id":777,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"}]}}`), nil
+			}
+			return mk(http.StatusNotFound, ""), nil
+		}),
+	}
+
+	svc := providers.NewSubtitleDiscoveryService(mockClient)
+	tr1, _ := svc.SearchExtraSubtitles(context.Background(), catalog.SubtitleQuery{
+		TitleEn: "Frieren: Beyond Journey's End", Type: "anime", MALID: 52991, Season: 1, Episode: 1,
+	})
+	if len(tr1) == 0 {
+		t.Fatal("expected ep 1 tracks from healthy smotret-anime.co")
+	}
+	tr6, _ := svc.SearchExtraSubtitles(context.Background(), catalog.SubtitleQuery{
+		TitleEn: "Frieren: Beyond Journey's End", Type: "anime", MALID: 52991, Season: 1, Episode: 6,
+	})
+	if len(tr6) == 0 || tr6[0].ID != "a365-777" {
+		t.Fatalf("expected ep 6 tracks from healthy smotret-anime.co, got %+v", tr6)
+	}
+	if ruEpHits.Load() > 1 {
+		t.Fatalf("expected broken smotret-anime.ru not to be cached as primary mirror (hits=%d)", ruEpHits.Load())
+	}
+}
+
+func TestAnime365TitleSearchFallbackWithoutMALID(t *testing.T) {
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body string) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			if r.URL.Hostname() == "smotret-anime.co" {
+				switch r.URL.Path {
+				case "/api/series":
+					if r.URL.Query().Get("query") != "" {
+						return mk(http.StatusOK, `{"data":[
+							{"id":35064,"myAnimeListId":56885,"titles":{"en":"Frieren Mini Anime","romaji":"Sousou no Frieren Mini Anime"},"episodes":[{"id":906,"episodeInt":6,"episodeType":"ona"}]},
+							{"id":37673,"myAnimeListId":59978,"titles":{"en":"Frieren: Beyond Journey's End Season 2","romaji":"Sousou no Frieren 2nd Season"},"episodes":[{"id":806,"episodeInt":6,"episodeType":"tv"}]},
+							{"id":30414,"myAnimeListId":52991,"titles":{"en":"Frieren: Beyond Journey's End","romaji":"Sousou no Frieren","ru":"Провожающая в последний путь Фрирен"},"episodes":[{"id":313150,"episodeInt":6,"episodeType":"tv"}]}
+						]}`), nil
+					}
+				case "/api/episodes/313150":
+					return mk(http.StatusOK, `{"data":{"translations":[{"id":5526729,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"}]}}`), nil
+				}
+			}
+			return mk(http.StatusNotFound, ""), nil
+		}),
+	}
+
+	svc := providers.NewSubtitleDiscoveryService(mockClient)
+	tracks, _ := svc.SearchExtraSubtitles(context.Background(), catalog.SubtitleQuery{
+		Title:   "Sousou no Frieren",
+		TitleEn: "Sousou no Frieren",
+		TitleRu: "Провожающая в последний путь Фрирен",
+		Type:    "anime",
+		MALID:   0,
+		Season:  1,
+		Episode: 6,
+	})
+	found := false
+	for _, tr := range tracks {
+		if tr.ID == "a365-5526729" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected title-search fallback to pick S1 TV series (ep 313150), got %+v", tracks)
+	}
+}
+
+func TestOpenSubtitlesLoginWallRejectedAndRewrittenToSubs5(t *testing.T) {
+	loginStub := "1\n00:00:00,001 --> 04:00:00,000\nIn order to continue OpenSubtitles.org\nsubtitles service you need to Log In\n"
+	if providers.LooksLikeValidSubtitleText(loginStub) {
+		t.Fatal("expected OpenSubtitles login-nag stub to be rejected")
+	}
+
+	mockClient := &http.Client{
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Hostname() == "rest.opensubtitles.org" {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`[{"IDSubtitleFile":"1958330169","SubFileName":"Frieren.S01E06.ass","ISO639":"ru","SubFormat":"ass","SubDownloadLink":"https://dl.opensubtitles.org/en/download/src-api/vrf-1/filead/1958330169.gz","SubDownloadsCnt":"90","SeriesSeason":"1","SeriesEpisode":"6"}]`)),
+					Request:    r,
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"subtitles":[]}`)),
+				Request:    r,
+			}, nil
+		}),
+	}
+	osProv := providers.NewOpenSubtitles("https://rest.opensubtitles.org", "https://opensubtitles-v3.strem.io", mockClient)
+	tracks, err := osProv.Subtitles(context.Background(), catalog.SubtitleQuery{
+		Title: "Frieren", Type: "anime", Season: 1, Episode: 6,
+	})
+	if err != nil || len(tracks) != 1 {
+		t.Fatalf("expected 1 REST track, err=%v tracks=%+v", err, tracks)
+	}
+	want := "https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/1958330169"
+	if tracks[0].URL != want {
+		t.Fatalf("expected rewritten subs5 URL %q, got %q", want, tracks[0].URL)
+	}
+}
+
+func TestFetchBestSubtitlesDoesNotStopAfterFiveUnattributedTracks(t *testing.T) {
+	plainRU := strings.Join([]string{
+		"1",
+		"00:00:01,000 --> 00:00:03,000",
+		"Привет, сегодня хорошая погода для прогулки.",
+		"",
+		"2",
+		"00:00:04,000 --> 00:00:06,000",
+		"Давай пойдём дальше по этой дороге в деревню.",
+		"",
+		"3",
+		"00:00:07,000 --> 00:00:09,000",
+		"Там нас уже ждут друзья и вкусный ужин.",
+	}, "\n")
+	attributedASS := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Default,Штарк,0,0,0,,Привет, сегодня хорошая погода для прогулки.",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Default,Фрирен,0,0,0,,Давай пойдём дальше по этой дороге в деревню.",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Default,Ферн,0,0,0,,Там нас уже ждут друзья и вкусный ужин.",
+	}, "\n")
+
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body string) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			if r.URL.Hostname() == "smotret-anime.co" || r.URL.Hostname() == "smotret-anime.com" {
+				switch {
+				case r.URL.Path == "/api/series":
+					return mk(http.StatusOK, `{"data":[{"id":30414,"myAnimeListId":52991,"titles":{"en":"Frieren: Beyond Journey's End"},"episodes":[{"id":313150,"episodeInt":6,"episodeType":"tv"}]}]}`), nil
+				case r.URL.Path == "/api/episodes/313150":
+					return mk(http.StatusOK, `{"data":{"translations":[
+						{"id":601,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":602,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":603,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":604,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":605,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":606,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":607,"type":"subRu","typeKind":"sub","typeLang":"ru","height":720,"authorsSummary":"Fansub"}
+					]}}`), nil
+				case strings.Contains(r.URL.Path, "/episodeTranslations/607.ass"):
+					return mk(http.StatusOK, attributedASS), nil
+				case strings.Contains(r.URL.Path, "/episodeTranslations/60"):
+					// Slight unique suffix so content hashes differ across the 6 plain tracks.
+					return mk(http.StatusOK, plainRU+"\n\n4\n00:00:10,000 --> 00:00:11,000\nМетка "+r.URL.Path+"\n"), nil
+				}
+			}
+			return mk(http.StatusNotFound, ""), nil
+		}),
+	}
+
+	svc := providers.NewSubtitleDiscoveryService(mockClient)
+	res, err := svc.FetchBestSubtitles(context.Background(), catalog.SubtitleQuery{
+		TitleEn:   "Frieren: Beyond Journey's End",
+		Type:      "anime",
+		MALID:     52991,
+		Season:    1,
+		Episode:   6,
+		CastNames: []string{"Штарк", "Фрирен", "Ферн"},
+	})
+	if err != nil {
+		t.Fatalf("expected FetchBestSubtitles to scan past 6 unattributed tracks and pick 607: %v", err)
+	}
+	if res.Primary == nil || res.Primary.ID != "a365-607" {
+		t.Fatalf("expected track a365-607, got %+v", res.Primary)
+	}
+}
+
+func TestSubf2mEpisodeZipAndYIFYSubtitlesReferer(t *testing.T) {
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	f1, _ := zw.Create("Frieren.S01E01.srt")
+	_, _ = f1.Write([]byte("1\n00:00:01,000 --> 00:00:03,000\nEPISODE_ONE_CONTENT\n"))
+	f6, _ := zw.Create("Frieren.S01E06.ass")
+	_, _ = f6.Write([]byte("[Script Info]\n[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,Stark,0,0,0,,EPISODE_SIX_CONTENT\n"))
+	_ = zw.Close()
+
+	var sawYifyReferer string
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body []byte) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(bytes.NewReader(body)),
+					Request:    r,
+				}
+			}
+			switch r.URL.Hostname() {
+			case "subf2m.co":
+				switch r.URL.Path {
+				case "/subtitles/searchbytitle":
+					return mk(http.StatusOK, []byte(`<a href="/subtitles/sousou-no-frieren">Sousou no Frieren (Frieren: Beyond Journey&#39;s End)</a>`)), nil
+				case "/subtitles/sousou-no-frieren/russian":
+					return mk(http.StatusOK, []byte(`<ul></ul>`)), nil
+				case "/subtitles/sousou-no-frieren/english":
+					return mk(http.StatusOK, []byte(`<li class='item '><div class='col-info'><ul class='scrolllist'><li>Frieren.S01.Complete.WEB-DL</li></ul></div><a class='download icon-download' href='/subtitles/sousou-no-frieren/english/3193323'></a></li>`)), nil
+				case "/subtitles/sousou-no-frieren/english/3193323/download":
+					return mk(http.StatusOK, zipBuf.Bytes()), nil
+				}
+			case "yifysubtitles.ch":
+				if r.URL.Path == "/movie-imdb/tt0133093" {
+					return mk(http.StatusOK, []byte(`<table><tr data-id="119129"><td><span class="label label-success">12</span></td><td><span class="sub-lang">Russian</span></td><td><a href="/subtitles/the-matrix-1999-russian-yify-119129"><span class="text-muted">subtitle</span> The.Matrix.1999.1080p.BluRay</a></td></tr></table>`)), nil
+				}
+				if r.URL.Path == "/subtitle/the-matrix-1999-russian-yify-119129.zip" {
+					sawYifyReferer = r.Header.Get("Referer")
+					return mk(http.StatusOK, zipBuf.Bytes()), nil
+				}
+			}
+			return mk(http.StatusNotFound, nil), nil
+		}),
+	}
+
+	sfTracks, err := providers.FetchSubf2mSubtitles(context.Background(), mockClient, "https://subf2m.co", []string{"Frieren: Beyond Journey's End"}, 1, 6, false)
+	if err != nil || len(sfTracks) != 1 || sfTracks[0].Track().URL != "https://subf2m.co/subtitles/sousou-no-frieren/english/3193323/download" {
+		t.Fatalf("unexpected Subf2m result: err=%v tracks=%+v", err, sfTracks)
+	}
+	extracted, err := providers.DownloadOnlineSubtitleForEpisode(context.Background(), mockClient, sfTracks[0].Track().URL, 1, 6)
+	if err != nil || !strings.Contains(string(extracted), "EPISODE_SIX_CONTENT") {
+		t.Fatalf("expected episode 6 .ass extraction from season pack ZIP, err=%v body=%q", err, string(extracted))
+	}
+
+	yfTracks, err := providers.FetchYIFYSubtitles(context.Background(), mockClient, "https://yifysubtitles.ch", "tt0133093", "The Matrix")
+	if err != nil || len(yfTracks) != 1 || yfTracks[0].Track().Lang != "ru" {
+		t.Fatalf("unexpected YIFYSubtitles result: err=%v tracks=%+v", err, yfTracks)
+	}
+	if _, err := providers.DownloadOnlineSubtitleForEpisode(context.Background(), mockClient, yfTracks[0].Track().URL, 0, 0); err != nil {
+		t.Fatalf("YIFY download failed: %v", err)
+	}
+	if sawYifyReferer != "https://yifysubtitles.ch/" {
+		t.Fatalf("expected YIFY Referer header, got %q", sawYifyReferer)
+	}
+}
+
+func TestShikimoriRecommendationsBBCodeScoreAndJikanFallback(t *testing.T) {
+	windows := []catalog.SeasonWindow{
+		{Key: "summer_2026", Label: "Лето 2026", Year: 2026, Name: "summer"},
+		{Key: "spring_2026", Label: "Весна 2026", Year: 2026, Name: "spring"},
+		{Key: "winter_2026", Label: "Зима 2026", Year: 2026, Name: "winter"},
+	}
+
+	shikiClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(body string) *http.Response {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			switch {
+			case r.URL.Path == "/api/animes" && r.URL.Query().Get("season") != "":
+				return mk(`[
+					{"id":61316,"name":"Re:Zero 4","russian":"Re:Zero 4","score":"8.490000000","status":"released","kind":"tv","episodes":19,"aired_on":"2026-04-08","released_on":"2026-09-30","image":{"original":"/system/animes/61316.jpg"}},
+					{"id":100,"name":"Short Special","russian":"Короткий","score":"8.1","status":"released","kind":"tv","episodes":2,"aired_on":"2026-05-01","released_on":"2026-05-08","image":{"original":"/system/animes/100.jpg"}},
+					{"id":101,"name":"Still Airing","russian":"Онгоинг","score":"8.5","status":"ongoing","kind":"tv","episodes":12,"aired_on":"2026-07-01","released_on":"2026-09-20","image":{"original":"/system/animes/101.jpg"}},
+					{"id":102,"name":"Future Release","russian":"Будущий","score":"8.2","status":"released","kind":"tv","episodes":12,"aired_on":"2026-07-01","released_on":"2099-01-01","image":{"original":"/system/animes/102.jpg"}},
+					{"id":62340,"name":"Snapped Winter","russian":"Зимний","score":"8.7","status":"released","kind":"tv","episodes":12,"aired_on":"2025-12-28","released_on":"2026-03-20","image":{"original":"/system/animes/62340.jpg"}}
+				]`), nil
+			case r.URL.Path == "/api/animes/61316":
+				return mk(`{"id":61316,"name":"Re:Zero 4","russian":"Re:Zero 4","score":"9.04000000","episodes":19,"duration":25,"aired_on":"2026-04-08","description":"История про [character=118735]Субару Нацуки[/character] и [b]друзей[/b].","image":{"original":"/system/animes/61316.jpg"}}`), nil
+			case r.URL.Path == "/api/animes/61316/roles":
+				return mk(`[]`), nil
+			}
+			return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+		}),
+	}
+
+	shiki := providers.NewShikimori("https://shikimori.io", shikiClient)
+	items, err := shiki.RecentCompletedAnime(context.Background(), windows, 12)
+	if err != nil {
+		t.Fatalf("RecentCompletedAnime error: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 filtered completed series, got %d: %+v", len(items), items)
+	}
+	if items[0].Score != "8.49" || items[0].SeasonKey != "spring_2026" || items[0].SeasonLabel != "Весна 2026" {
+		t.Fatalf("unexpected first item normalization: %+v", items[0])
+	}
+	if items[1].Score != "8.70" || items[1].SeasonKey != "winter_2026" || items[1].SeasonLabel != "Зима 2026" {
+		t.Fatalf("expected late-Dec premiere snapped to winter_2026, got %+v", items[1])
+	}
+
+	det, err := shiki.Details(context.Background(), "61316")
+	if err != nil {
+		t.Fatalf("Details error: %v", err)
+	}
+	if strings.Contains(det.Item.Synopsis, "[character") || strings.Contains(det.Item.Synopsis, "[b]") {
+		t.Fatalf("expected BBCode stripped from synopsis, got %q", det.Item.Synopsis)
+	}
+	if !strings.Contains(det.Item.Synopsis, "Субару Нацуки") || det.Item.Score != "9.04" {
+		t.Fatalf("unexpected cleaned details: score=%q synopsis=%q", det.Item.Score, det.Item.Synopsis)
+	}
+
+	// Verify Jikan fallback when Shikimori fails.
+	failShiki := providers.NewShikimori("https://shikimori.io", &http.Client{
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+		}),
+	})
+	jikan := providers.NewJikan("https://api.jikan.moe/v4", &http.Client{
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			body := `{"data":[{"mal_id":59978,"title":"Frieren 2","title_english":"Frieren S2","year":2026,"episodes":10,"status":"Finished Airing","score":8.83,"members":500000,"aired":{"to":"2026-03-27T00:00:00+00:00"},"images":{"jpg":{"large_image_url":"https://cdn.myanimelist.net/images/frieren2.jpg"}}}]}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Request:    r,
+			}, nil
+		}),
+	})
+	recSvc := providers.NewSeasonalRecommender(failShiki, jikan)
+	fb, err := recSvc.RecentCompletedAnime(context.Background(), windows[:1], 10)
+	if err != nil || len(fb) != 1 || fb[0].Provider != "jikan" || fb[0].Score != "8.83" {
+		t.Fatalf("expected Jikan fallback result, err=%v items=%+v", err, fb)
+	}
+}
+
+func TestResolveAniZipMappingSkipsNonNumericSpecialKeys(t *testing.T) {
+	client := &http.Client{
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			body := `{
+				"titles": {"en": "Re:Zero 4"},
+				"mappings": {"mal_id": 61316, "anidb_id": 19242},
+				"episodes": {
+					"1": {"episodeNumber": 1, "title": {"en": "Ep One"}},
+					"19": {"episodeNumber": 19, "title": {"en": "Hero"}},
+					"S1": {"episodeNumber": 89, "title": {"en": "Special 89"}},
+					"C1": {"episodeNumber": 95, "title": {"en": "Credit"}}
+				}
+			}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Request:    r,
+			}, nil
+		}),
+	}
+	mp := providers.ResolveAniZipMapping(context.Background(), client, 61316, 0)
+	if mp == nil || len(mp.Episodes) != 2 {
+		t.Fatalf("expected only 2 numeric episodes (special keys skipped), got %+v", mp)
+	}
+	for _, ep := range mp.Episodes {
+		if ep.Number > 19 {
+			t.Fatalf("special episode leaked into numeric episode list: %+v", ep)
+		}
 	}
 }

@@ -32,23 +32,28 @@ var (
 	reSeasonExtractA = regexp.MustCompile(`(?i)\b(?:s|season|temporada|sezon)\s*0?(\d+)\b`)
 	reSeasonExtractB = regexp.MustCompile(`(?i)\b(\d+)\s*сезон\b`)
 
-	reHashTag      = regexp.MustCompile(`(?i)\[[0-9a-f]{8}\]`)
-	reYearTag      = regexp.MustCompile(`\b(?:19\d{2}|20\d{2})\b`)
-	reTechTokens   = regexp.MustCompile(`(?i)\b(?:2160p|1080p|720p|576p|480p|360p|x264|x265|h\.?264|h\.?265|hevc|av1|10bit|8bit|5\.1|2\.0|60fps|24fps|crf\s*\d+|aac\s*2\.0|ddp\s*5\.1)\b`)
-	reEpRange      = regexp.MustCompile(`\b0?\d+\s*[-–—]\s*0?\d+\b`)
-	reAnyExplicit  = regexp.MustCompile(`(?i)(?:s\d{1,2}[\s._\-]*e(\d{1,3})|\d+x(\d{1,3})|\bep\.?[\s._\-]*(\d{1,3})|\bepisode[\s._\-]*(\d{1,3})|серия[\s._\-]*(\d{1,3})|第\s*(\d{1,3})\s*話)`)
-	reSeasonPrefix = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])(?:s|season|sezon|part)[\s._\-]*0?\d+($|[\s._\-\])])`)
+	reHashTag         = regexp.MustCompile(`(?i)\[[0-9a-f]{8}\]`)
+	reYearTag         = regexp.MustCompile(`\b(?:19\d{2}|20\d{2})\b`)
+	reTechTokens      = regexp.MustCompile(`(?i)\b(?:2160p|1080p|720p|576p|480p|360p|x264|x265|h\.?264|h\.?265|hevc|av1|10bit|8bit|5\.1|2\.0|60fps|24fps|crf\s*\d+|aac\s*2\.0|ddp\s*5\.1|track\s*\d+)\b`)
+	reEpRange         = regexp.MustCompile(`\b0?\d+\s*[-–—]\s*0?\d+\b`)
+	reAnyExplicit     = regexp.MustCompile(`(?i)(?:s\d{1,2}[\s._\-]*e(\d{1,3})|\d+x(\d{1,3})|\bep\.?[\s._\-]*(\d{1,3})|\bepisode[\s._\-]*(\d{1,3})|серия[\s._\-]*(\d{1,3})|第\s*(\d{1,3})\s*話)`)
+	reSeasonPrefix    = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])(?:s|season|sezon|part)[\s._\-]*0?\d+($|[\s._\-\])])`)
+	reBracketBlock    = regexp.MustCompile(`\[[^\]]*\]`)
+	reParenBlock      = regexp.MustCompile(`\([^)]*\)`)
+	reMediaFileExt    = regexp.MustCompile(`(?i)\.(?:mkv|mp4|avi|ts|mov|webm|m4v|ass|ssa|srt|vtt|sub)$`)
+	reReleaseEpCut    = regexp.MustCompile(`(?i)(?:\bs\d{1,2}\s*e\d{1,4}|\b\d{1,2}x\d{1,4}|\b\d{1,3}\s*[~–-]\s*\d{1,3}\b|\s[-–]\s*\d{1,4}(?:\s|v\d|$)|\b(?:ep|episode|e)\s*\.?\s*\d{1,4}|\bсерия\s*\d{1,4}|\b\d{1,4}\s*серия|\bs\d{1,2}\b|\bseason\s*\d{1,2}\b|\b\d{1,2}\s*сезон\b)`)
+	reDigitsOnlyToken = regexp.MustCompile(`^\d+$`)
+	reIMDbToken       = regexp.MustCompile(`^tt\d+$`)
 
 	reJapaneseChars = regexp.MustCompile(`[ぁ-んァ-ヶ一-龯]`)
 	reRawWords      = regexp.MustCompile(`(?i)\b(?:raw|raws|jpn|japanese)\b`)
-	reOtherEpGuess  = regexp.MustCompile(`(?i)(?:s\d{1,2}[\s._\-]*e\d{1,3}|\d+x\d{1,3}|(?:^|[\s._\-\[(])(?:e|ep\.?[\s._\-]*|episode[\s._\-]*)?0?\d{1,3}(?:[\s._\-\])]|$))`)
-	rePlayerJSUrl = regexp.MustCompile(`(?i)(?:\[(\d{3,4}p)\])?(https://[^\s"',<>]+?\.mp4/?(?:\?[^\s"',<>]*)?)`)
-	reCrunchyroll = regexp.MustCompile(`(?i)\b(?:crunchyroll|subsplease|erai[-\s]?raws|cr\s*web-?dl)\b`)
-	reQualityDim  = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(\d{3,4})\s*[x×]\s*(\d{3,4})(?:$|[^a-z0-9])`)
-	reQualityP    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(2160|1440|1080|720|576|540|480|476|360|240|144)p(?:$|[^a-z0-9])`)
-	reQuality4K   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:4k|uhd)(?:$|[^a-z0-9])`)
-	reQuality2K   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:2k|qhd)(?:$|[^a-z0-9])`)
-	reQualityFHD  = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:full\s*hd|fhd)(?:$|[^a-z0-9])`)
+	rePlayerJSUrl   = regexp.MustCompile(`(?i)(?:\[(\d{3,4}p)\])?(https://[^\s"',<>]+?\.mp4/?(?:\?[^\s"',<>]*)?)`)
+	reCrunchyroll   = regexp.MustCompile(`(?i)\b(?:crunchyroll|subsplease|erai[-\s]?raws|cr\s*web-?dl)\b`)
+	reQualityDim    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(\d{3,4})\s*[x×]\s*(\d{3,4})(?:$|[^a-z0-9])`)
+	reQualityP      = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(2160|1440|1080|720|576|540|480|476|360|240|144)p(?:$|[^a-z0-9])`)
+	reQuality4K     = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:4k|uhd)(?:$|[^a-z0-9])`)
+	reQuality2K     = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:2k|qhd)(?:$|[^a-z0-9])`)
+	reQualityFHD    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:full\s*hd|fhd)(?:$|[^a-z0-9])`)
 )
 
 var nonJPSubDubLangs = map[string]struct{}{
@@ -105,6 +110,135 @@ func HasWrongSeasonMarker(text string, expectedSeason int) bool {
 		}
 	}
 	return false
+}
+
+var releaseTitleStopwords = map[string]struct{}{
+	"the": {}, "a": {}, "an": {}, "of": {}, "in": {}, "to": {}, "no": {}, "wa": {}, "ga": {}, "wo": {}, "and": {},
+	"в": {}, "и": {}, "на": {}, "по": {}, "с": {}, "к": {},
+	"tv": {}, "raw": {}, "raws": {}, "batch": {}, "complete": {}, "sub": {}, "subs": {}, "subbed": {}, "dub": {}, "dubbed": {},
+	"dual": {}, "audio": {}, "multi": {}, "multisub": {}, "multi2": {}, "uncensored": {}, "bd": {}, "bdrip": {}, "bluray": {},
+	"web": {}, "webdl": {}, "webrip": {}, "nf": {}, "cr": {}, "mkv": {}, "mp4": {}, "season": {}, "сезон": {},
+	"h264": {}, "h265": {}, "x264": {}, "x265": {}, "hevc": {}, "avc": {}, "av1": {}, "aac": {}, "eac3": {}, "ac3": {},
+	"dts": {}, "flac": {}, "ddp": {}, "10bit": {}, "8bit": {}, "hd": {}, "fhd": {}, "uhd": {}, "4k": {},
+	"repack": {}, "proper": {}, "remux": {}, "vostfr": {}, "rus": {}, "eng": {}, "jpn": {}, "ru": {}, "en": {}, "jp": {}, "ja": {},
+	"subtitles": {}, "субтитры": {}, "оригинал": {}, "fsg": {}, "anilibria": {}, "aniliberty": {}, "subsplease": {},
+	"erai": {}, "crunchyroll": {}, "wakanim": {}, "netflix": {}, "anime365": {}, "anisub": {}, "opensubtitles": {},
+	"v1": {}, "v2": {}, "v3": {}, "v4": {}, "page1": {}, "part": {},
+}
+
+// ExtractReleaseTitlePortion strips release group tags, brackets, file extensions, tech tokens,
+// and truncates at the first episode/season indicator to isolate the work title.
+func ExtractReleaseTitlePortion(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = reMediaFileExt.ReplaceAllString(s, "")
+	s = reBracketBlock.ReplaceAllString(s, " ")
+	s = reParenBlock.ReplaceAllString(s, " ")
+	s = strings.NewReplacer(".", " ", "_", " ").Replace(s)
+	s = reYearTag.ReplaceAllString(s, " ")
+	s = reTechTokens.ReplaceAllString(s, " ")
+	s = strings.Join(strings.Fields(s), " ")
+	if loc := reReleaseEpCut.FindStringIndex(s); loc != nil {
+		s = strings.TrimSpace(s[:loc[0]])
+	}
+	return strings.Trim(s, " -–—:|/")
+}
+
+func isLatinOrCyrillicWord(tok string) (isLat bool, isCyr bool) {
+	for _, r := range tok {
+		switch {
+		case r >= 'a' && r <= 'z':
+			isLat = true
+		case r >= 'а' && r <= 'я' || r == 'ё':
+			isCyr = true
+		}
+	}
+	return isLat, isCyr
+}
+
+// HasUnexpectedSequelWords returns true when candidateTitle matches a target title but
+// contains extra sequel/spin-off words (e.g. "Horimiya - Piece" when searching "Horimiya").
+func HasUnexpectedSequelWords(candidateTitle string, targetTitles []string) bool {
+	if len(targetTitles) == 0 {
+		return false
+	}
+	titlePart := ExtractReleaseTitlePortion(candidateTitle)
+	if titlePart == "" {
+		return false
+	}
+	candNorm := catalog.NormalizeTitle(titlePart)
+	if candNorm == "" {
+		return false
+	}
+
+	targetTokens := make(map[string]struct{})
+	hasLatTarget, hasCyrTarget := false, false
+	for _, t := range targetTitles {
+		normT := catalog.NormalizeTitle(t)
+		for _, w := range strings.Fields(normT) {
+			if len([]rune(w)) < 2 {
+				continue
+			}
+			if _, stop := releaseTitleStopwords[w]; stop {
+				continue
+			}
+			targetTokens[w] = struct{}{}
+			l, c := isLatinOrCyrillicWord(w)
+			if l {
+				hasLatTarget = true
+			}
+			if c {
+				hasCyrTarget = true
+			}
+		}
+	}
+	if len(targetTokens) == 0 {
+		return false
+	}
+
+	matched := 0
+	unexpected := 0
+	for _, w := range strings.Fields(candNorm) {
+		if len([]rune(w)) < 2 || reDigitsOnlyToken.MatchString(w) || reIMDbToken.MatchString(w) {
+			continue
+		}
+		if _, stop := releaseTitleStopwords[w]; stop {
+			continue
+		}
+		l, c := isLatinOrCyrillicWord(w)
+		if !l && !c {
+			continue
+		}
+		// Skip words in a script not represented in targetTitles (e.g. Russian release prefix for English target).
+		if (l && !c && !hasLatTarget) || (c && !l && !hasCyrTarget) {
+			continue
+		}
+		if _, ok := targetTokens[w]; ok {
+			matched++
+			continue
+		}
+		// Allow plural/possessive stems of length >= 4 (e.g. "journeys" vs "journey").
+		stemMatch := false
+		if len([]rune(w)) >= 4 {
+			for tt := range targetTokens {
+				if len([]rune(tt)) >= 4 && (strings.HasPrefix(w, tt) || strings.HasPrefix(tt, w)) {
+					diff := len([]rune(w)) - len([]rune(tt))
+					if diff >= -2 && diff <= 2 {
+						stemMatch = true
+						break
+					}
+				}
+			}
+		}
+		if stemMatch {
+			matched++
+			continue
+		}
+		unexpected++
+	}
+	return matched > 0 && unexpected > 0
 }
 
 // ScoreEpisodeFilename scores how strongly a filename or video title matches an episode number.
@@ -507,6 +641,53 @@ func FilterPlayerJSQualities(qualities []PlayerJSQuality) []PlayerJSQuality {
 	return filtered
 }
 
+// CollectPlayerJSQualities drops <480p streams, normalizes labels, deduplicates by height,
+// and returns all selectable >=480p variants sorted highest resolution first.
+func CollectPlayerJSQualities(qualities []PlayerJSQuality) []PlayerJSQuality {
+	type entry struct {
+		q PlayerJSQuality
+		h int
+	}
+	byHeight := make(map[int]entry, len(qualities))
+	var unknown []PlayerJSQuality
+	for _, q := range qualities {
+		h := ParseVideoQualityHeight(q.Quality)
+		if h == 0 {
+			h = ParseVideoQualityHeight(q.URL)
+		}
+		if h > 0 && h < 460 {
+			continue
+		}
+		if h == 0 {
+			unknown = append(unknown, q)
+			continue
+		}
+		lbl := NormalizeHeightToQualityLabel(h)
+		if lbl == "" {
+			lbl = q.Quality
+		}
+		if _, exists := byHeight[h]; !exists {
+			byHeight[h] = entry{
+				q: PlayerJSQuality{Quality: lbl, URL: q.URL},
+				h: h,
+			}
+		}
+	}
+	entries := make([]entry, 0, len(byHeight))
+	for _, e := range byHeight {
+		entries = append(entries, e)
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		return entries[i].h > entries[j].h
+	})
+	out := make([]PlayerJSQuality, 0, len(entries)+len(unknown))
+	for _, e := range entries {
+		out = append(out, e.q)
+	}
+	out = append(out, unknown...)
+	return out
+}
+
 // ParsePlayerJSQualityUrls extracts `[720p]https://...mp4` quality mappings from PlayerJS config strings.
 func ParsePlayerJSQualityUrls(rawFileSpec string) []PlayerJSQuality {
 	decoded := strings.TrimSpace(strings.ReplaceAll(rawFileSpec, "&amp;", "&"))
@@ -572,15 +753,33 @@ func videoSourcePriority(src catalog.OnlineVideoSource) int {
 	return 3
 }
 
-func videoProviderPriority(provider string) int {
-	switch provider {
-	case "nyaa_torrserve", "anisubtv", "consumet":
-		return 0
+func isYummyAnimeVideoSource(src catalog.OnlineVideoSource) bool {
+	switch src.Provider {
+	case "ru_yummyanime", "yummyanime_tv", "kodik_yummy":
+		return true
+	}
+	site := strings.ToLower(strings.TrimSpace(src.SourceSite))
+	return site == "ru.yummyani.me" ||
+		site == "yummyani.me" ||
+		strings.HasSuffix(site, ".yummyani.me") ||
+		site == "yummyanime.tv" ||
+		strings.HasSuffix(site, ".yummyanime.tv") ||
+		site == "api.yani.tv" ||
+		site == "yani.tv"
+}
+
+func videoProviderPriority(src catalog.OnlineVideoSource) int {
+	switch src.Provider {
 	case "ru_yummyanime", "yummyanime_tv":
-		return 1
+		return 0
 	case "kodik_yummy":
+		return 1
+	case "nyaa_torrserve", "anisubtv", "consumet":
 		return 2
 	default:
+		if isYummyAnimeVideoSource(src) {
+			return 0
+		}
 		return 3
 	}
 }
@@ -654,16 +853,32 @@ func interleaveBySource(ranked []catalog.OnlineVideoSource) []catalog.OnlineVide
 	return out
 }
 
+func isSeaDexVideoSource(src catalog.OnlineVideoSource) bool {
+	return strings.EqualFold(strings.TrimSpace(src.SourceSite), "seadex.moe")
+}
+
 func isCrunchyrollVideoSource(src catalog.OnlineVideoSource) bool {
 	return reCrunchyroll.MatchString(src.Title) ||
 		reCrunchyroll.MatchString(src.SourceLabel) ||
 		reCrunchyroll.MatchString(src.SourceSite)
 }
 
+func videoRankingTier(src catalog.OnlineVideoSource) int {
+	if !src.IsOriginalAudio {
+		return 6
+	}
+	subTier := videoSourcePriority(src)
+	if isYummyAnimeVideoSource(src) {
+		return subTier
+	}
+	return 3 + subTier
+}
+
 // DedupeAndSortVideoSources filters <480p (and drops 480p whenever >=720p is available),
-// deduplicates by StreamURL, orders original+no-subtitles first (prioritizing Crunchyroll
-// sources within each tier, then anisub.tv / nyaa.si -> ru.yummyani.me / yummyanime.tv ->
-// old.yummyani.me -> others), then interleaves each tier by source site.
+// deduplicates by StreamURL, orders YummyAnime original-audio streams first (ru.yummyani.me /
+// yummyanime.tv -> old.yummyani.me; clean -> ru -> en) ahead of non-YummyAnime providers
+// (clean -> ru -> en; nyaa.si / anisub.tv / consumet -> others), prefers >=720p and higher
+// resolution before Crunchyroll tie-breakers, then interleaves each tier by source site.
 func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVideoSource {
 	kept := make([]RankedVideoCandidate, 0, len(items))
 	has720Plus := false
@@ -693,10 +908,10 @@ func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVid
 	}
 
 	sort.SliceStable(kept, func(i, j int) bool {
-		pi := videoSourcePriority(kept[i].Source)
-		pj := videoSourcePriority(kept[j].Source)
-		if pi != pj {
-			return pi < pj
+		ti := videoRankingTier(kept[i].Source)
+		tj := videoRankingTier(kept[j].Source)
+		if ti != tj {
+			return ti < tj
 		}
 		hi := sourceQualityHeight(kept[i].Source)
 		hj := sourceQualityHeight(kept[j].Source)
@@ -705,20 +920,25 @@ func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVid
 		if sub720i != sub720j {
 			return !sub720i
 		}
-		ci := isCrunchyrollVideoSource(kept[i].Source)
-		cj := isCrunchyrollVideoSource(kept[j].Source)
-		if ci != cj {
-			return ci
-		}
-		vi := videoProviderPriority(kept[i].Source.Provider)
-		vj := videoProviderPriority(kept[j].Source.Provider)
+		vi := videoProviderPriority(kept[i].Source)
+		vj := videoProviderPriority(kept[j].Source)
 		if vi != vj {
 			return vi < vj
+		}
+		sdi := isSeaDexVideoSource(kept[i].Source)
+		sdj := isSeaDexVideoSource(kept[j].Source)
+		if sdi != sdj {
+			return sdi
 		}
 		bi := sourceQualityBucket(hi)
 		bj := sourceQualityBucket(hj)
 		if bi != bj {
 			return bi < bj
+		}
+		ci := isCrunchyrollVideoSource(kept[i].Source)
+		cj := isCrunchyrollVideoSource(kept[j].Source)
+		if ci != cj {
+			return ci
 		}
 		if kept[i].Rank != kept[j].Rank {
 			return kept[i].Rank < kept[j].Rank
@@ -739,10 +959,10 @@ func DedupeAndSortVideoSources(items []RankedVideoCandidate) []catalog.OnlineVid
 		ranked = append(ranked, src)
 	}
 
-	tiers := make(map[int][]catalog.OnlineVideoSource, 5)
+	tiers := make(map[int][]catalog.OnlineVideoSource, 7)
 	var tierOrder []int
 	for _, src := range ranked {
-		tier := videoSourcePriority(src)
+		tier := videoRankingTier(src)
 		if _, ok := tiers[tier]; !ok {
 			tierOrder = append(tierOrder, tier)
 		}

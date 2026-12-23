@@ -125,6 +125,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/catalog/episode-characters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Parse character cast for a specific episode from online subtitles */
+        post: operations["parse-catalog-episode-characters"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/kinopoisk/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Kinopoisk mirrors (kinokino.win, ggpoisk, kinopoisk.cx, kinopoisk.vip) */
+        get: operations["search-kinopoisk-mirrors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/kinopoisk/streams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve clean original-audio streams and subtitle files from Kinopoisk mirror players */
+        get: operations["get-kinopoisk-mirror-streams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/recommendations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get recently completed anime recommendations from previous broadcast seasons */
+        get: operations["get-catalog-recommendations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/catalog/search": {
         parameters: {
             query?: never;
@@ -204,6 +272,23 @@ export interface paths {
         get: operations["search-catalog-videos"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/videos/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check availability of candidate online video streams */
+        post: operations["check-catalog-videos"];
         delete?: never;
         options?: never;
         head?: never;
@@ -891,6 +976,7 @@ export interface components {
             kind?: string;
             label?: string;
             proxy_required?: boolean;
+            qualities?: components["schemas"]["VideoQualityVariant"][] | null;
             source_site?: string;
             url: string;
         };
@@ -1026,8 +1112,11 @@ export interface components {
             mal_id?: number;
             poster?: string;
             provider: string;
+            released_on?: string;
             score?: string;
             score_sources?: components["schemas"]["CatalogScoreSource"][] | null;
+            season_key?: string;
+            season_label?: string;
             synopsis?: string;
             title_en: string;
             title_ja?: string;
@@ -1279,6 +1368,40 @@ export interface components {
             source?: string;
             version?: string;
         };
+        EpisodeCharactersRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/EpisodeCharactersRequest.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            anilibria_id?: number;
+            cast?: components["schemas"]["CatalogCharacter"][] | null;
+            /** Format: int64 */
+            episode?: number;
+            imdb_id?: string;
+            /** Format: int64 */
+            mal_id?: number;
+            /** Format: int64 */
+            season?: number;
+            title?: string;
+            title_en?: string;
+            title_ru?: string;
+            type?: string;
+        };
+        EpisodeCharactersResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/EpisodeCharactersResponse.json
+             */
+            readonly $schema?: string;
+            characters: components["schemas"]["CatalogCharacter"][] | null;
+            source: string;
+            subtitle_filename?: string;
+            subtitle_lang?: string;
+        };
         EpisodeDTO: {
             /** Format: int64 */
             anidb_id: number;
@@ -1459,6 +1582,48 @@ export interface components {
             result?: unknown;
             status: string;
         };
+        KPMirrorItem: {
+            id: string;
+            mirror: string;
+            poster?: string;
+            score?: string;
+            source: string;
+            title: string;
+            title_en?: string;
+            type: string;
+            url?: string;
+            /** Format: int64 */
+            year?: number;
+        };
+        KPMirrorPlayerOption: {
+            embed_url: string;
+            source_site: string;
+            translation?: string;
+            type: string;
+        };
+        KPMirrorSearchResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/KPMirrorSearchResponse.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["KPMirrorItem"][] | null;
+            mirrors: string[] | null;
+            statuses: components["schemas"]["ProviderStatus"][] | null;
+        };
+        KPMirrorStreamResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/KPMirrorStreamResponse.json
+             */
+            readonly $schema?: string;
+            players: components["schemas"]["KPMirrorPlayerOption"][] | null;
+            sources: components["schemas"]["OnlineVideoSource"][] | null;
+            statuses: components["schemas"]["ProviderStatus"][] | null;
+            subtitles: components["schemas"]["SubtitleTrack"][] | null;
+        };
         ListJobsOutBody: {
             /**
              * Format: uri
@@ -1545,6 +1710,8 @@ export interface components {
         OnlineVideoSource: {
             audio_label?: string;
             audio_type?: string;
+            availability?: string;
+            availability_error?: string;
             codec?: string;
             /** Format: int64 */
             duration_sec?: number;
@@ -1557,6 +1724,7 @@ export interface components {
             language?: string;
             provider: string;
             proxy_required: boolean;
+            qualities?: components["schemas"]["VideoQualityVariant"][] | null;
             quality?: string;
             referer?: string;
             /** Format: int64 */
@@ -1603,7 +1771,10 @@ export interface components {
             media_assets: components["schemas"]["MediaAssetDTO"][] | null;
             project: components["schemas"]["ProjectDTO"];
             render_jobs: components["schemas"]["RenderJobDTO"][] | null;
+            subtitle_source_metrics?: components["schemas"]["SubtitleSourceMetrics"];
             subtitle_styles: components["schemas"]["SubtitleStyleRecordDTO"][] | null;
+            subtitles_legacy_guessed?: boolean;
+            subtitles_unattributed?: boolean;
         };
         ProviderStatus: {
             cached: boolean;
@@ -1614,6 +1785,17 @@ export interface components {
             latency_ms: number;
             ok: boolean;
             provider: string;
+        };
+        RecommendationsResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/RecommendationsResponse.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["CatalogItem"][] | null;
+            seasons: components["schemas"]["SeasonWindow"][] | null;
+            status: components["schemas"]["ProviderStatus"];
         };
         RenderJobDTO: {
             /**
@@ -1644,6 +1826,13 @@ export interface components {
             readonly $schema?: string;
             items: components["schemas"]["CatalogItem"][] | null;
             statuses: components["schemas"]["ProviderStatus"][] | null;
+        };
+        SeasonWindow: {
+            key: string;
+            label: string;
+            name: string;
+            /** Format: int64 */
+            year: number;
         };
         SessionOutBody: {
             /**
@@ -1685,6 +1874,8 @@ export interface components {
             low_bitrate_720p?: boolean;
             /** Format: double */
             start_sec?: number;
+            /** Format: int64 */
+            target_height?: number;
         };
         StartHLSOutBody: {
             /**
@@ -1741,6 +1932,20 @@ export interface components {
             video_duration_ms?: number;
             video_filename?: string;
         };
+        SubtitleSourceMetrics: {
+            /** Format: double */
+            bottom_offset: number;
+            /** Format: int64 */
+            dubdesk_size: number;
+            /** Format: int64 */
+            font_size: number;
+            /** Format: double */
+            line_height: number;
+            /** Format: int64 */
+            margin_v: number;
+            /** Format: int64 */
+            play_res_y: number;
+        };
         SubtitleStyle: {
             /** Format: double */
             bgBlur: number;
@@ -1765,6 +1970,7 @@ export interface components {
             letterSpacing: number;
             /** Format: double */
             lineHeight: number;
+            matchOriginalVideo?: boolean;
             /** Format: double */
             maxWidthPercent: number;
             outlineColor: string;
@@ -1989,6 +2195,32 @@ export interface components {
             start_ms?: number;
             /** Format: double */
             volume?: number;
+        };
+        VideoAvailabilityCheckInBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/VideoAvailabilityCheckInBody.json
+             */
+            readonly $schema?: string;
+            sources: components["schemas"]["OnlineVideoSource"][] | null;
+        };
+        VideoAvailabilityCheckOutBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/VideoAvailabilityCheckOutBody.json
+             */
+            readonly $schema?: string;
+            sources: components["schemas"]["OnlineVideoSource"][] | null;
+        };
+        VideoQualityVariant: {
+            codec?: string;
+            /** Format: int64 */
+            height: number;
+            quality: string;
+            stream_type?: string;
+            stream_url: string;
         };
         VideosResponse: {
             /**
@@ -2259,6 +2491,7 @@ export interface operations {
                 type?: string;
                 title?: string;
                 source?: string;
+                skip_fanart?: boolean;
             };
             header?: never;
             path?: never;
@@ -2305,6 +2538,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CatalogDetails"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "parse-catalog-episode-characters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EpisodeCharactersRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EpisodeCharactersResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "search-kinopoisk-mirrors": {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KPMirrorSearchResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-kinopoisk-mirror-streams": {
+        parameters: {
+            query?: {
+                id?: string;
+                title?: string;
+                type?: string;
+                season?: number;
+                episode?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KPMirrorStreamResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-catalog-recommendations": {
+        parameters: {
+            query?: {
+                seasons?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecommendationsResponse"];
                 };
             };
             /** @description Error */
@@ -2473,6 +2838,7 @@ export interface operations {
                 season?: number;
                 episode?: number;
                 original_only?: boolean;
+                skip_check?: boolean;
             };
             header?: never;
             path?: never;
@@ -2487,6 +2853,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VideosResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "check-catalog-videos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VideoAvailabilityCheckInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoAvailabilityCheckOutBody"];
                 };
             };
             /** @description Error */

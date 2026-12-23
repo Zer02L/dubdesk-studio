@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"github.com/dubdesk/dubdesk-studio/backend/internal/proc"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/room"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/subtitles"
 )
 
 func newTestServer(t *testing.T) (*api.Server, *store.DB, func()) {
@@ -151,8 +153,25 @@ func TestEndToEndAPIWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = demoRes.Body.Close()
-	if len(snap.Cues) != 14 || len(snap.Actors) != 3 || len(snap.SubtitleStyles) != 4 {
+	if len(snap.Cues) != 14 || len(snap.Actors) != 3 || len(snap.SubtitleStyles) != len(subtitles.BuiltinPresets()) {
 		t.Fatalf("unexpected demo snapshot counts: cues=%d actors=%d styles=%d", len(snap.Cues), len(snap.Actors), len(snap.SubtitleStyles))
+	}
+	var activeStyle *api.SubtitleStyleRecordDTO
+	for i := range snap.SubtitleStyles {
+		if snap.SubtitleStyles[i].IsActive {
+			activeStyle = &snap.SubtitleStyles[i]
+			break
+		}
+	}
+	if activeStyle == nil {
+		t.Fatal("expected an active builtin subtitle style in demo snapshot")
+	}
+	if activeStyle.ID != snap.Project.ID+"-preset-default" || activeStyle.Name != "По умолчанию" || !activeStyle.IsBuiltin || !activeStyle.IsActive {
+		t.Fatalf("unexpected active default subtitle style metadata: %+v", *activeStyle)
+	}
+	if activeStyle.Style.FontFamily != "Montserrat" || activeStyle.Style.FontSize != 31 || activeStyle.Style.TextColor != "#deddda" ||
+		activeStyle.Style.BgMode != "box" || activeStyle.Style.BgOpacity != 0.9 || activeStyle.Style.ShowSpeakerName || activeStyle.Style.ShadowEnabled {
+		t.Fatalf("unexpected active default subtitle style fields: %+v", activeStyle.Style)
 	}
 
 	pid := snap.Project.ID
@@ -282,7 +301,8 @@ func TestEndToEndAPIWorkflow(t *testing.T) {
 
 	// 9. Media proxy SSRF guard
 	for _, badMedia := range []string{
-		"http://archive.org/x.mp4",
+		"http://firsts3.ru/x.mp4",
+		"https://archive.org/x.mp4",
 		"https://127.0.0.1/x.mp4",
 		"https://evil.example.com/x.mp4",
 	} {
@@ -724,5 +744,579 @@ func TestBatchCharactersDedupeAndAvatarPriority(t *testing.T) {
 	}
 	if out.Characters[1].Name != "Химмель" {
 		t.Fatalf("unexpected second character: %+v", out.Characters[1])
+	}
+}
+
+func TestBatchCharDedupAndDubberClusterResolution(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	cRes, err := http.Post(ts.URL+"/api/projects", "application/json", strings.NewReader(`{"title_ru":"Ночь дурака","title_en":"Fool Night"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projSnap api.ProjectSnapshotDTO
+	if err := json.NewDecoder(cRes.Body).Decode(&projSnap); err != nil {
+		t.Fatal(err)
+	}
+	_ = cRes.Body.Close()
+	pid := projSnap.Project.ID
+
+	// 1. Batch character dedup: Toshirou Kamiya + Тосиро Камия merge, while
+	// Минэ Яцука vs Акира Яцука and Персонаж З vs Персонаж С stay separate.
+	batchPayload := `{
+		"replace": true,
+		"characters": [
+			{"name": "Toshirou Kamiya", "role": "Main", "gender": "male", "aliases": ["Тосиро Камия"]},
+			{"name": "Тосиро Камия", "role": "Main", "gender": "male", "aliases": ["Toushirou Kamiya"]},
+			{"name": "Ё Кунибэ", "role": "Main", "gender": "male", "aliases": ["Yoh Kunibe"]},
+			{"name": "Минэ Яцука", "role": "Supporting", "gender": "female"},
+			{"name": "Акира Яцука", "role": "Supporting", "gender": "male"},
+			{"name": "Ёмико", "role": "Supporting", "gender": "female"},
+			{"name": "Персонаж З", "role": "Supporting", "gender": "neutral"},
+			{"name": "Персонаж С", "role": "Supporting", "gender": "neutral"}
+		]
+	}`
+	bRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/characters/batch", "application/json", strings.NewReader(batchPayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var batchOut struct {
+		Characters []api.CharacterDTO `json:"characters"`
+	}
+	if err := json.NewDecoder(bRes.Body).Decode(&batchOut); err != nil {
+		t.Fatal(err)
+	}
+	_ = bRes.Body.Close()
+	if bRes.StatusCode != http.StatusOK || len(batchOut.Characters) != 7 {
+		t.Fatalf("expected 7 deduplicated characters (Toshirou/Тосиро merged, family/single-letter separate), got %d (status=%d): %+v", len(batchOut.Characters), bRes.StatusCode, batchOut.Characters)
+	}
+
+	// 2. Dubber-nickname ASS with self-intros, vocatives, generic roles, and non-speech signs.
+	dubberASS := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Oform,,0,0,0,,Фоновая надпись",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Default,Стакан,0,0,0,,Меня зовут Ё Куни́бэ",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Default,Рени,0,0,0,,Меня зовут Минэ́ Я́цка",
+		"Dialogue: 0,0:00:10.00,0:00:12.00,Default,Эйб,0,0,0,,Не умирай, Ёмико!",
+		"Dialogue: 0,0:00:13.00,0:00:15.00,Default,Гусь,0,0,0,,Держись, я помогу тебе!",
+		"Dialogue: 0,0:00:16.00,0:00:18.00,Default,Эйб,0,0,0,,Я пошёл проверять архив",
+		"Dialogue: 0,0:00:19.00,0:00:21.00,Default,Эйб,0,0,0,,Всё в порядке, я успел",
+		"Dialogue: 0,0:00:22.00,0:00:24.00,Default,растение м,0,0,0,,Шшш...",
+		"Dialogue: 0,0:00:25.00,0:00:27.00,Default,охранник1,0,0,0,,Стой! Предъявите пропуск!",
+	}, "\n")
+
+	iRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/subtitles/import?encoding=utf-8", "text/plain", strings.NewReader(dubberASS))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var impOut struct {
+		Count    int                    `json:"count"`
+		Snapshot api.ProjectSnapshotDTO `json:"snapshot"`
+	}
+	if err := json.NewDecoder(iRes.Body).Decode(&impOut); err != nil {
+		t.Fatal(err)
+	}
+	_ = iRes.Body.Close()
+	if iRes.StatusCode != http.StatusOK || impOut.Count != 8 {
+		t.Fatalf("expected 8 speech cues (Oform dropped), got count=%d status=%d", impOut.Count, iRes.StatusCode)
+	}
+
+	charByID := make(map[string]api.CharacterDTO, len(impOut.Snapshot.Characters))
+	for _, ch := range impOut.Snapshot.Characters {
+		charByID[ch.ID] = ch
+		switch strings.ToLower(ch.Name) {
+		case "стакан", "рени", "эйб", "гусь":
+			t.Fatalf("dubber nickname leaked into character cast: %+v", ch)
+		}
+	}
+
+	if len(impOut.Snapshot.Cues) != 8 {
+		t.Fatalf("expected 8 cues, got %d", len(impOut.Snapshot.Cues))
+	}
+	if got := charByID[impOut.Snapshot.Cues[0].CharacterID].Name; got != "Ё Кунибэ" {
+		t.Fatalf("expected Стакан self-intro mapped to Ё Кунибэ, got %q", got)
+	}
+	if got := charByID[impOut.Snapshot.Cues[1].CharacterID].Name; got != "Минэ Яцука" {
+		t.Fatalf("expected Рени self-intro mapped to Минэ Яцука, got %q", got)
+	}
+	if got := charByID[impOut.Snapshot.Cues[3].CharacterID].Name; got != "Ёмико" {
+		t.Fatalf("expected Гусь responding to vocative 'Не умирай, Ёмико!' mapped to Ёмико, got %q", got)
+	}
+	if got := charByID[impOut.Snapshot.Cues[6].CharacterID]; got.Name != "Растение (М)" || got.Gender != "male" {
+		t.Fatalf("expected cleaned generic character 'Растение (М)' (male), got %+v", got)
+	}
+	if got := charByID[impOut.Snapshot.Cues[7].CharacterID].Name; got != "Охранник 1" {
+		t.Fatalf("expected cleaned generic character 'Охранник 1', got %q", got)
+	}
+}
+
+func TestUnnamedCuesEpisodePoolCompoundAndTypoSpeakers(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	cRes, err := http.Post(ts.URL+"/api/projects", "application/json", strings.NewReader(`{"title_ru":"Блич"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projSnap api.ProjectSnapshotDTO
+	if err := json.NewDecoder(cRes.Body).Decode(&projSnap); err != nil {
+		t.Fatal(err)
+	}
+	_ = cRes.Body.Close()
+	pid := projSnap.Project.ID
+
+	batchPayload := `{
+		"replace": true,
+		"characters": [
+			{"name": "Ичиго Куросаки", "role": "Main", "gender": "male"},
+			{"name": "Рукия Кучики", "role": "Main", "gender": "female"},
+			{"name": "Хирагиси", "role": "Supporting", "gender": "male"},
+			{"name": "Неупомянутый массовка", "role": "Supporting", "gender": "neutral"}
+		]
+	}`
+	bRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/characters/batch", "application/json", strings.NewReader(batchPayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = bRes.Body.Close()
+
+	ass := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Меня зовут Ичиго Куросаки.",
+		"Dialogue: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,Я пришла забрать твою силу, Ичиго!",
+		"Dialogue: 0,0:00:09.00,0:00:11.00,Default,Храгиши,0,0,0,,Проверь датчик!",
+		"Dialogue: 0,0:00:12.00,0:00:14.00,Default,Ичиго Куросаки; Рукия Кучики,0,0,0,,Берегись!",
+	}, "\n")
+
+	iRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/subtitles/import?encoding=utf-8", "text/plain", strings.NewReader(ass))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var impOut struct {
+		Count    int                    `json:"count"`
+		Snapshot api.ProjectSnapshotDTO `json:"snapshot"`
+	}
+	if err := json.NewDecoder(iRes.Body).Decode(&impOut); err != nil {
+		t.Fatal(err)
+	}
+	_ = iRes.Body.Close()
+	if iRes.StatusCode != http.StatusOK || len(impOut.Snapshot.Cues) != 4 {
+		t.Fatalf("unexpected import response status=%d count=%d", iRes.StatusCode, len(impOut.Snapshot.Cues))
+	}
+	if len(impOut.Snapshot.Characters) != 4 {
+		t.Fatalf("expected 1-edit typo 'Храгиси' and compound 'Ичиго Куросаки; Рукия Кучики' to reuse existing 4 characters, got %d: %+v", len(impOut.Snapshot.Characters), impOut.Snapshot.Characters)
+	}
+
+	charByID := make(map[string]string, len(impOut.Snapshot.Characters))
+	for _, ch := range impOut.Snapshot.Characters {
+		charByID[ch.ID] = ch.Name
+	}
+	if charByID[impOut.Snapshot.Cues[0].CharacterID] != "Ичиго Куросаки" {
+		t.Fatalf("expected cue 0 self-intro -> Ичиго Куросаки, got %q", charByID[impOut.Snapshot.Cues[0].CharacterID])
+	}
+	if charByID[impOut.Snapshot.Cues[1].CharacterID] != "Рукия Кучики" {
+		t.Fatalf("expected cue 1 female verb ('пришла') -> Рукия Кучики, got %q", charByID[impOut.Snapshot.Cues[1].CharacterID])
+	}
+	if charByID[impOut.Snapshot.Cues[2].CharacterID] != "Хирагиси" {
+		t.Fatalf("expected 1-edit typo 'Храгиши' -> Хирагиси, got %q", charByID[impOut.Snapshot.Cues[2].CharacterID])
+	}
+	if charByID[impOut.Snapshot.Cues[3].CharacterID] != "Ичиго Куросаки" {
+		t.Fatalf("expected compound speaker -> Ичиго Куросаки, got %q", charByID[impOut.Snapshot.Cues[3].CharacterID])
+	}
+	if impOut.Snapshot.SubtitleSourceMetrics != nil {
+		t.Fatalf("expected nil subtitle_source_metrics when ASS has no [V4+ Styles], got %+v", impOut.Snapshot.SubtitleSourceMetrics)
+	}
+
+	assWithStyle := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"PlayResX: 1920",
+		"PlayResY: 1080",
+		"[V4+ Styles]",
+		"Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+		"Style: Основной,Tahoma,66,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,2,2,2,30,30,60,204",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Основной,Ичиго Куросаки,0,0,0,,Привет.",
+	}, "\n")
+	iRes2, err := http.Post(ts.URL+"/api/projects/"+pid+"/subtitles/import?encoding=utf-8", "text/plain", strings.NewReader(assWithStyle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var impOut2 struct {
+		Snapshot api.ProjectSnapshotDTO `json:"snapshot"`
+	}
+	if err := json.NewDecoder(iRes2.Body).Decode(&impOut2); err != nil {
+		t.Fatal(err)
+	}
+	_ = iRes2.Body.Close()
+	if impOut2.Snapshot.SubtitleSourceMetrics == nil || impOut2.Snapshot.SubtitleSourceMetrics.DubDeskSize != 37 || impOut2.Snapshot.SubtitleSourceMetrics.BottomOffset != 5.5 {
+		t.Fatalf("expected subtitle_source_metrics {DubDeskSize:37, BottomOffset:5.5}, got %+v", impOut2.Snapshot.SubtitleSourceMetrics)
+	}
+}
+
+func TestCharacterVoiceSampleEndpoint(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Create project with Spike character and two clean dialogue cues.
+	crRes, err := http.Post(ts.URL+"/api/projects", "application/json", strings.NewReader(`{"title_ru":"Voice Sample Test","title_en":"Voice Sample Test"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap api.ProjectSnapshotDTO
+	if err := json.NewDecoder(crRes.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	_ = crRes.Body.Close()
+	pid := snap.Project.ID
+
+	chRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/characters", "application/json", strings.NewReader(`{"name":"Spike","role":"Main","gender":"male"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spike api.CharacterDTO
+	if err := json.NewDecoder(chRes.Body).Decode(&spike); err != nil {
+		t.Fatal(err)
+	}
+	_ = chRes.Body.Close()
+
+	for _, body := range []string{
+		`{"character_id":"` + spike.ID + `","start_ms":500,"end_ms":3000,"text":"Первая тестовая реплика для проверки голоса."}`,
+		`{"character_id":"` + spike.ID + `","start_ms":3600,"end_ms":5600,"text":"Вторая тестовая реплика из конца ролика."}`,
+	} {
+		qRes, qerr := http.Post(ts.URL+"/api/projects/"+pid+"/cues", "application/json", strings.NewReader(body))
+		if qerr != nil {
+			t.Fatal(qerr)
+		}
+		_ = qRes.Body.Close()
+		if qRes.StatusCode != http.StatusOK {
+			t.Fatalf("failed to create cue: status=%d", qRes.StatusCode)
+		}
+	}
+
+	ffmpegPath, ffprobePath := media.NewDetector("", "").ResolvePaths()
+	if ffmpegPath == "" || ffprobePath == "" {
+		if os.Getenv("DUBDESK_REQUIRE_FFMPEG") == "1" {
+			t.Fatalf("DUBDESK_REQUIRE_FFMPEG=1 but ffmpeg/ffprobe not found")
+		}
+		noFFmpegRes, err := http.Get(ts.URL + "/api/projects/" + pid + "/characters/" + spike.ID + "/voice-sample?index=0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = noFFmpegRes.Body.Close()
+		if noFFmpegRes.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 when ffmpeg unavailable, got %d", noFFmpegRes.StatusCode)
+		}
+		t.Skip("ffmpeg/ffprobe unavailable; skipping voice sample extraction test")
+	}
+
+	// Configure test server detector to use resolved FFmpeg/ffprobe.
+	cfgBody, _ := json.Marshal(map[string]any{"ffmpeg_path": ffmpegPath, "ffprobe_path": ffprobePath})
+	cfgRes, err := http.Post(ts.URL+"/api/system/ffmpeg/configure", "application/json", bytes.NewReader(cfgBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cfgRes.Body.Close()
+
+	// 1. Without any video attached, endpoint returns 404.
+	noVidRes, err := http.Get(ts.URL + "/api/projects/" + pid + "/characters/" + spike.ID + "/voice-sample?index=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = noVidRes.Body.Close()
+	if noVidRes.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 when no video attached, got %d", noVidRes.StatusCode)
+	}
+
+	// 2. Generate 6s synthetic MP4 and upload via /media/upload.
+	mp4Path := filepath.Join(t.TempDir(), "voice_src.mp4")
+	ctx := context.Background()
+	genCmd := exec.CommandContext(ctx, ffmpegPath,
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc2=duration=6:size=160x90:rate=24",
+		"-f", "lavfi", "-i", "sine=frequency=330:duration=6",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
+		"-c:a", "aac", "-shortest", mp4Path,
+	)
+	if out, err := genCmd.CombinedOutput(); err != nil {
+		fallback := exec.CommandContext(ctx, ffmpegPath,
+			"-y", "-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "testsrc2=duration=6:size=160x90:rate=24",
+			"-f", "lavfi", "-i", "sine=frequency=330:duration=6",
+			"-c:v", "mpeg4", "-c:a", "aac", "-shortest", mp4Path,
+		)
+		if out2, err2 := fallback.CombinedOutput(); err2 != nil {
+			t.Fatalf("failed generating synthetic mp4: %v (%s) / %v (%s)", err, string(out), err2, string(out2))
+		}
+	}
+	mp4Bytes, err := os.ReadFile(mp4Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mbuf bytes.Buffer
+	mw := multipart.NewWriter(&mbuf)
+	fw, err := mw.CreateFormFile("file", "voice_src.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(mp4Bytes); err != nil {
+		t.Fatal(err)
+	}
+	_ = mw.Close()
+	upReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/projects/"+pid+"/media/upload", &mbuf)
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upRes, err := http.DefaultClient.Do(upReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = upRes.Body.Close()
+	if upRes.StatusCode != http.StatusOK {
+		t.Fatalf("media upload failed: status=%d", upRes.StatusCode)
+	}
+
+	// 3. First fetch is a cache miss and returns audio/mp4 with metadata headers.
+	s0URL := ts.URL + "/api/projects/" + pid + "/characters/" + spike.ID + "/voice-sample?index=0"
+	r1, err := http.Get(s0URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1, _ := io.ReadAll(r1.Body)
+	_ = r1.Body.Close()
+	if r1.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on voice sample miss, got %d: %s", r1.StatusCode, string(b1))
+	}
+	if ct := r1.Header.Get("Content-Type"); !strings.HasPrefix(ct, "audio/mp4") {
+		t.Fatalf("expected Content-Type audio/mp4, got %q", ct)
+	}
+	if r1.Header.Get("X-Voice-Sample-Cache") != "miss" {
+		t.Fatalf("expected cache miss on first request, got %q", r1.Header.Get("X-Voice-Sample-Cache"))
+	}
+	if r1.Header.Get("X-Voice-Sample-Total") != "2" {
+		t.Fatalf("expected total=2 candidates, got %q", r1.Header.Get("X-Voice-Sample-Total"))
+	}
+	if len(b1) < 256 {
+		t.Fatalf("expected non-empty m4a payload, got %d bytes", len(b1))
+	}
+	cue0ID := r1.Header.Get("X-Voice-Sample-Cue-Id")
+	start0 := r1.Header.Get("X-Voice-Sample-Start-Ms")
+
+	// 4. Repeat request hits disk cache.
+	r2, err := http.Get(s0URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(r2.Body)
+	_ = r2.Body.Close()
+	if r2.StatusCode != http.StatusOK || r2.Header.Get("X-Voice-Sample-Cache") != "hit" {
+		t.Fatalf("expected cache hit on repeat, status=%d cache=%q", r2.StatusCode, r2.Header.Get("X-Voice-Sample-Cache"))
+	}
+
+	// 5. Index 1 returns a different cue.
+	r3, err := http.Get(ts.URL + "/api/projects/" + pid + "/characters/" + spike.ID + "/voice-sample?index=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(r3.Body)
+	_ = r3.Body.Close()
+	if r3.StatusCode != http.StatusOK || r3.Header.Get("X-Voice-Sample-Cue-Id") == cue0ID {
+		t.Fatalf("expected distinct cue for index=1, status=%d cue=%q (same as %q)", r3.StatusCode, r3.Header.Get("X-Voice-Sample-Cue-Id"), cue0ID)
+	}
+
+	// 6. Shifting cues invalidates cache and shifts start timestamp header.
+	shRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/cues/shift", "application/json", strings.NewReader(`{"delta_ms":250}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = shRes.Body.Close()
+	if shRes.StatusCode != http.StatusOK {
+		t.Fatalf("cue shift failed: status=%d", shRes.StatusCode)
+	}
+
+	r4, err := http.Get(s0URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(r4.Body)
+	_ = r4.Body.Close()
+	if r4.StatusCode != http.StatusOK || r4.Header.Get("X-Voice-Sample-Cache") != "miss" {
+		t.Fatalf("expected cache miss after cue shift, status=%d cache=%q", r4.StatusCode, r4.Header.Get("X-Voice-Sample-Cache"))
+	}
+	if r4.Header.Get("X-Voice-Sample-Start-Ms") == start0 {
+		t.Fatalf("expected shifted start ms header, still %q", start0)
+	}
+}
+
+func TestUnattributedSRTImportAndVoiceSampleGuard(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	crRes, err := http.Post(ts.URL+"/api/projects", "application/json", strings.NewReader(`{"title_ru":"Unattributed SRT","title_en":"Unattributed SRT"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap api.ProjectSnapshotDTO
+	if err := json.NewDecoder(crRes.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	_ = crRes.Body.Close()
+	pid := snap.Project.ID
+
+	// Seed 5 real characters.
+	batchBody := `{"characters":[
+		{"name":"Фрирен","role":"Main","gender":"female"},
+		{"name":"Ферн","role":"Main","gender":"female"},
+		{"name":"Штарк","role":"Main","gender":"male"},
+		{"name":"Химмель","role":"Supporting","gender":"male"},
+		{"name":"Хайтер","role":"Supporting","gender":"male"}
+	]}`
+	bRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/characters/batch", "application/json", strings.NewReader(batchBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = bRes.Body.Close()
+
+	// Build a 12-cue plain SRT with chapter/preview colons that must NOT become characters.
+	var sb strings.Builder
+	lines := []string{
+		"Глава 5: «Фантом»",
+		"Дорога предстоит долгая.",
+		"Пойдём той же дорогой.",
+		"На северном краю материка.",
+		"Он встал перед драконом.",
+		"Даже пальцем пошевелить не мог.",
+		"Научил всему, что умею.",
+		"Отношения не про время.",
+		"Снова помянешь сотую часть жизни?",
+		"Развеять их просто:",
+		"Пора двигаться дальше.",
+		"ДАЛЕЕ: Глава 6",
+	}
+	for i, line := range lines {
+		sec := 1 + i*3
+		sb.WriteString(strings.Join([]string{
+			string(rune('1' + (i / 10))),
+			"00:00:" + string(rune('0'+sec/10)) + string(rune('0'+sec%10)) + ",000 --> 00:00:" + string(rune('0'+(sec+2)/10)) + string(rune('0'+(sec+2)%10)) + ",000",
+			line,
+			"",
+			"",
+		}, "\n"))
+	}
+
+	iRes, err := http.Post(ts.URL+"/api/projects/"+pid+"/subtitles/import?encoding=utf-8", "text/plain; charset=utf-8", strings.NewReader(sb.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var impOut struct {
+		Count    int                    `json:"count"`
+		Snapshot api.ProjectSnapshotDTO `json:"snapshot"`
+	}
+	if err := json.NewDecoder(iRes.Body).Decode(&impOut); err != nil {
+		t.Fatal(err)
+	}
+	_ = iRes.Body.Close()
+	if iRes.StatusCode != http.StatusOK || len(impOut.Snapshot.Cues) != 12 {
+		t.Fatalf("unexpected import status=%d cues=%d", iRes.StatusCode, len(impOut.Snapshot.Cues))
+	}
+	if len(impOut.Snapshot.Characters) != 5 {
+		t.Fatalf("expected no fake characters created from SRT colons, got %d: %+v", len(impOut.Snapshot.Characters), impOut.Snapshot.Characters)
+	}
+	for _, c := range impOut.Snapshot.Cues {
+		if c.CharacterID != "" {
+			t.Fatalf("expected unattributed SRT cue left unassigned, got %+v", c)
+		}
+	}
+	if !impOut.Snapshot.SubtitlesUnattributed || impOut.Snapshot.SubtitlesLegacyGuessed {
+		t.Fatalf("expected unattributed=true legacy=false, got unattributed=%v legacy=%v", impOut.Snapshot.SubtitlesUnattributed, impOut.Snapshot.SubtitlesLegacyGuessed)
+	}
+
+	// Simulate legacy round-robin DB state by spreading all 12 cues across all 5 characters.
+	for i, c := range impOut.Snapshot.Cues {
+		chID := impOut.Snapshot.Characters[i%len(impOut.Snapshot.Characters)].ID
+		req, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/cues/"+c.ID, strings.NewReader(`{"character_id":"`+chID+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		pRes, perr := http.DefaultClient.Do(req)
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		_ = pRes.Body.Close()
+	}
+
+	// Ensure snapshot flags legacy round-robin.
+	gRes, err := http.Get(ts.URL + "/api/projects/" + pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacySnap api.ProjectSnapshotDTO
+	if err := json.NewDecoder(gRes.Body).Decode(&legacySnap); err != nil {
+		t.Fatal(err)
+	}
+	_ = gRes.Body.Close()
+	if !legacySnap.SubtitlesUnattributed || !legacySnap.SubtitlesLegacyGuessed {
+		t.Fatalf("expected unattributed=true legacy=true, got unattributed=%v legacy=%v", legacySnap.SubtitlesUnattributed, legacySnap.SubtitlesLegacyGuessed)
+	}
+
+	// Ensure voice-sample endpoint refuses legacy round-robin cues with 422 when FFmpeg is configured.
+	ffmpegPath, ffprobePath := media.NewDetector("", "").ResolvePaths()
+	if ffmpegPath == "" || ffprobePath == "" {
+		if os.Getenv("DUBDESK_REQUIRE_FFMPEG") == "1" {
+			t.Fatal("DUBDESK_REQUIRE_FFMPEG=1 but ffmpeg/ffprobe not found")
+		}
+		t.Skip("ffmpeg/ffprobe unavailable; skipping 422 voice sample guard assertion")
+	}
+	cfgBody, _ := json.Marshal(map[string]any{"ffmpeg_path": ffmpegPath, "ffprobe_path": ffprobePath})
+	cfgRes, err := http.Post(ts.URL+"/api/system/ffmpeg/configure", "application/json", bytes.NewReader(cfgBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cfgRes.Body.Close()
+
+	vsRes, err := http.Get(ts.URL + "/api/projects/" + pid + "/characters/" + legacySnap.Characters[0].ID + "/voice-sample?index=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = vsRes.Body.Close()
+	if vsRes.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 on legacy round-robin voice sample, got %d", vsRes.StatusCode)
+	}
+}
+
+func TestCatalogRecommendationsEndpoint(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	res, err := http.Get(ts.URL + "/api/catalog/recommendations?seasons=3&limit=12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK from recommendations endpoint, got %d", res.StatusCode)
+	}
+	var payload catalog.RecommendationsResponse
+	if err := json.NewDecoder(res.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode recommendations response: %v", err)
+	}
+	if len(payload.Seasons) != 3 || payload.Items == nil || !payload.Status.OK {
+		t.Fatalf("unexpected recommendations payload: %+v", payload)
 	}
 }

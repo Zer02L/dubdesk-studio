@@ -51,7 +51,23 @@ type Server struct {
 	router chi.Router
 	huma   huma.API
 
-	mediaStreamClient *http.Client
+	mediaStreamClient      *http.Client
+	imageProxyClient       *http.Client
+	subtitleDownloadClient *http.Client
+	discordWebhookClient   *http.Client
+
+	availMu    sync.Mutex
+	availCache map[string]cachedVideoAvailability
+
+	voiceSampleSem      chan struct{}
+	voiceSampleFlightMu sync.Mutex
+	voiceSampleFlights  map[string]*voiceSampleFlight
+
+	audioProbeMu    sync.Mutex
+	audioProbeCache map[string]cachedAudioProbe
+
+	subAttrMu    sync.Mutex
+	subAttrCache map[string]cachedSubAttribution
 
 	mpvMu  sync.Mutex
 	mpvMap map[string]mpv.MpvBridge
@@ -79,11 +95,19 @@ func NewServer(deps Dependencies) *Server {
 	h := humachi.New(r, cfg)
 
 	s := &Server{
-		deps:              deps,
-		router:            r,
-		huma:              h,
-		mediaStreamClient: newMediaStreamClient(),
-		mpvMap:            make(map[string]mpv.MpvBridge),
+		deps:                   deps,
+		router:                 r,
+		huma:                   h,
+		mediaStreamClient:      newMediaStreamClient(),
+		imageProxyClient:       newImageProxyClient(),
+		subtitleDownloadClient: newSubtitleDownloadClient(),
+		discordWebhookClient:   newDiscordWebhookClient(),
+		availCache:             make(map[string]cachedVideoAvailability),
+		voiceSampleSem:         make(chan struct{}, 2),
+		voiceSampleFlights:     make(map[string]*voiceSampleFlight),
+		audioProbeCache:        make(map[string]cachedAudioProbe),
+		subAttrCache:           make(map[string]cachedSubAttribution),
+		mpvMap:                 make(map[string]mpv.MpvBridge),
 	}
 
 	s.registerSystemRoutes()
@@ -96,6 +120,7 @@ func NewServer(deps Dependencies) *Server {
 	s.registerRenderRoutes()
 	s.registerCatalogRoutes()
 	s.registerProxyRoutes()
+	s.registerIntegrationRoutes()
 	s.registerMpvRoutes()
 	s.registerAIRoutes()
 

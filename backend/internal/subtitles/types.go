@@ -48,6 +48,17 @@ type SubtitleStyle struct {
 	BgPaddingY            float64 `json:"bgPaddingY"`
 	BgRadius              float64 `json:"bgRadius"`
 	BgBlur                float64 `json:"bgBlur"`
+	MatchOriginalVideo    *bool   `json:"matchOriginalVideo,omitempty"`
+}
+
+// SubtitleSourceMetrics captures original ASS layout metrics normalized to a 1080p frame.
+type SubtitleSourceMetrics struct {
+	PlayResY     int     `json:"play_res_y"`
+	FontSize     int     `json:"font_size"`
+	MarginV      int     `json:"margin_v"`
+	BottomOffset float64 `json:"bottom_offset"`
+	DubDeskSize  int     `json:"dubdesk_size"`
+	LineHeight   float64 `json:"line_height"`
 }
 
 // SubtitlePreset represents a named built-in or user subtitle preset.
@@ -60,9 +71,46 @@ type SubtitlePreset struct {
 
 func boolPtr(v bool) *bool { return &v }
 
-// BuiltinPresets returns the four standard DubDesk Studio subtitle presets.
+// BuiltinPresets returns the five standard DubDesk Studio subtitle presets (index 0 is the active default).
 func BuiltinPresets() []SubtitlePreset {
 	return []SubtitlePreset{
+		{
+			ID:      "preset-default",
+			Name:    "По умолчанию",
+			BuiltIn: true,
+			Style: SubtitleStyle{
+				FontFamily:            "Montserrat",
+				FontSize:              31,
+				FontWeight:            700,
+				LetterSpacing:         0.3,
+				LineHeight:            1.35,
+				TextColor:             "#deddda",
+				TextColorFromActor:    boolPtr(true),
+				TextAlign:             "center",
+				BottomOffset:          9,
+				MaxWidthPercent:       78,
+				ShowSpeakerName:       false,
+				SpeakerColorFromTrack: false,
+				ShowSecondaryLang:     false,
+				OutlineEnabled:        true,
+				OutlineWidth:          2,
+				OutlineColor:          "#0D0F13",
+				ShadowEnabled:         false,
+				ShadowColor:           "#ff7800",
+				ShadowColorFromActor:  boolPtr(false),
+				ShadowOpacity:         0.95,
+				ShadowOffsetX:         1,
+				ShadowOffsetY:         2,
+				ShadowBlur:            8,
+				BgMode:                "box",
+				BgColor:               "#000000",
+				BgOpacity:             0.9,
+				BgPaddingX:            12,
+				BgPaddingY:            6,
+				BgRadius:              4,
+				BgBlur:                0,
+			},
+		},
 		{
 			ID:      "preset-anime",
 			Name:    "Аниме-фансаб",
@@ -105,36 +153,37 @@ func BuiltinPresets() []SubtitlePreset {
 			Name:    "Кинотеатр",
 			BuiltIn: true,
 			Style: SubtitleStyle{
-				FontFamily:            "'Manrope', sans-serif",
+				FontFamily:            "Montserrat",
 				FontSize:              26,
-				FontWeight:            600,
+				FontWeight:            700,
 				LetterSpacing:         0.3,
-				LineHeight:            1.35,
-				TextColor:             "#FEF3C7",
+				LineHeight:            1.22,
+				TextColor:             "#deddda",
 				TextColorFromActor:    boolPtr(true),
 				TextAlign:             "center",
-				BottomOffset:          9,
-				MaxWidthPercent:       78,
+				BottomOffset:          7,
+				MaxWidthPercent:       96,
 				ShowSpeakerName:       false,
 				SpeakerColorFromTrack: false,
 				ShowSecondaryLang:     false,
 				OutlineEnabled:        true,
-				OutlineWidth:          1.5,
+				OutlineWidth:          2,
 				OutlineColor:          "#0D0F13",
-				ShadowEnabled:         true,
-				ShadowColor:           "#000000",
+				ShadowEnabled:         false,
+				ShadowColor:           "#ff7800",
 				ShadowColorFromActor:  boolPtr(false),
 				ShadowOpacity:         0.95,
 				ShadowOffsetX:         1,
 				ShadowOffsetY:         2,
 				ShadowBlur:            8,
-				BgMode:                "none",
+				BgMode:                "box",
 				BgColor:               "#000000",
-				BgOpacity:             0.5,
+				BgOpacity:             0.95,
 				BgPaddingX:            12,
 				BgPaddingY:            6,
 				BgRadius:              4,
 				BgBlur:                0,
+				MatchOriginalVideo:    boolPtr(true),
 			},
 		},
 		{

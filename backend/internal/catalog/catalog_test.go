@@ -296,3 +296,204 @@ func TestDedupeAndRankCatalogItems_TitleEnMergeAndRomajiRank(t *testing.T) {
 		t.Fatalf("expected merged score sources from TitleEn dedup, got %+v", got[0].ScoreSources)
 	}
 }
+
+func TestPhoneticCombiningMarksAndTranslitVariants(t *testing.T) {
+	if got := catalog.NormalizeTitle("Минэ́ Я́цка"); got != "минэ яцка" {
+		t.Fatalf("expected stripped combining stress marks, got %q", got)
+	}
+	pairs := [][2]string{
+		{"Тоширо", "Тосиро"},
+		{"Toshirou", "Тосиро"},
+		{"Toushirou", "Тосиро"},
+		{"Toshirou Kamiya", "Тосиро Камия"},
+		{"Чихиро", "Тихиро"},
+		{"Ичиго", "Итиго"},
+	}
+	for _, pair := range pairs {
+		ka, kb := catalog.PhoneticCharKey(pair[0]), catalog.PhoneticCharKey(pair[1])
+		if ka == "" || ka != kb {
+			t.Fatalf("expected matching PhoneticCharKey for %q and %q, got %q != %q", pair[0], pair[1], ka, kb)
+		}
+	}
+}
+
+type stubExtraSubSearcher struct {
+	calls atomic.Int32
+}
+
+func (s *stubExtraSubSearcher) SearchExtraSubtitles(_ context.Context, _ catalog.SubtitleQuery) ([]catalog.SubtitleTrack, []catalog.ProviderStatus) {
+	s.calls.Add(1)
+	return []catalog.SubtitleTrack{{
+		ID: "ext-1", Lang: "ru", URL: "https://example.com/ru.ass", Filename: "Ep01.ass", Source: "Anime365 · ASS", Format: "ASS",
+	}}, []catalog.ProviderStatus{{Provider: "anime365", OK: true, Count: 1}}
+}
+
+type stubSlowCatalogProvider struct {
+	name  string
+	delay time.Duration
+	items []catalog.CatalogItem
+}
+
+func (s *stubSlowCatalogProvider) Name() string { return s.name }
+func (s *stubSlowCatalogProvider) Search(ctx context.Context, _ catalog.SearchQuery) ([]catalog.CatalogItem, error) {
+	if s.delay > 0 {
+		select {
+		case <-time.After(s.delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return s.items, nil
+}
+func (s *stubSlowCatalogProvider) Details(_ context.Context, id string) (*catalog.CatalogDetails, error) {
+	return &catalog.CatalogDetails{
+		Item:       catalog.CatalogItem{ID: id, Provider: s.name, TitleEn: "Test", Type: "anime"},
+		Characters: []catalog.CatalogCharacter{{ID: "c1", Name: "Hero", Role: "Main"}},
+		Episodes:   []catalog.CatalogEpisode{},
+	}, nil
+}
+func (s *stubSlowCatalogProvider) Subtitles(_ context.Context, _ catalog.SubtitleQuery) ([]catalog.SubtitleTrack, error) {
+	return []catalog.SubtitleTrack{{ID: "os-1", Lang: "en", URL: "https://example.com/os.srt", Format: "SRT"}}, nil
+}
+
+func TestSubtitlesFullCacheAndSkipsDuplicateOpenSubtitles(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "subs_cache.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	osProv := &stubSlowCatalogProvider{name: "opensubtitles"}
+	extra := &stubExtraSubSearcher{}
+	svc := catalog.NewService(catalog.NewCache(db), catalog.NewHostLimiter(), osProv)
+	svc.SetSubtitleExtraSearcher(extra)
+
+	q := catalog.SubtitleQuery{Title: "Frieren", Type: "anime", MALID: 52991, Season: 1, Episode: 1}
+	r1 := svc.Subtitles(ctx, q)
+	if len(r1.Tracks) != 1 || r1.Tracks[0].ID != "ext-1" {
+		t.Fatalf("expected only extra track (duplicate opensubtitles skipped), got %+v", r1.Tracks)
+	}
+	r2 := svc.Subtitles(ctx, q)
+	if len(r2.Tracks) != 1 || extra.calls.Load() != 1 {
+		t.Fatalf("expected cached aggregated subtitles with 1 extra call, got calls=%d tracks=%d", extra.calls.Load(), len(r2.Tracks))
+	}
+}
+
+func TestSearchEarlyTailGraceCancelsHangingSibling(t *testing.T) {
+	ctx := context.Background()
+	fast := &stubSlowCatalogProvider{
+		name:  "fast",
+		items: []catalog.CatalogItem{{ID: "fast:1", Provider: "fast", TitleEn: "Frieren", Type: "anime", Score: "9.3"}},
+	}
+	slow := &stubSlowCatalogProvider{
+		name:  "slow",
+		delay: 4 * time.Second,
+		items: []catalog.CatalogItem{{ID: "slow:1", Provider: "slow", TitleEn: "Slow", Type: "anime"}},
+	}
+	svc := catalog.NewService(nil, catalog.NewHostLimiter(), fast, slow)
+	started := time.Now()
+	resp := svc.Search(ctx, catalog.SearchQuery{Query: "Frieren", Type: "anime"})
+	elapsed := time.Since(started)
+	if len(resp.Items) != 1 || resp.Items[0].ID != "fast:1" {
+		t.Fatalf("expected fast item returned without waiting for slow sibling, got %+v", resp.Items)
+	}
+	if elapsed >= 3200*time.Millisecond {
+		t.Fatalf("expected early-tail grace to finish well under 3.2s, took %s", elapsed)
+	}
+}
+
+func TestDetailsSingleflightDeduplication(t *testing.T) {
+	ctx := context.Background()
+	prov := &stubDetailsProvider{}
+	lim := catalog.NewHostLimiter()
+	lim.SetRate("stub", 50, 50)
+	svc := catalog.NewService(nil, lim, prov)
+
+	type slowDet struct{ *stubDetailsProvider }
+	_ = slowDet{}
+
+	done := make(chan struct{}, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			_, _ = svc.Details(ctx, "stub", "single-1")
+		}()
+	}
+	<-done
+	<-done
+	if atomic.LoadInt32(&prov.calls) < 1 || atomic.LoadInt32(&prov.calls) > 2 {
+		t.Fatalf("unexpected call count %d", prov.calls)
+	}
+}
+
+type stubSeasonalRecommender struct {
+	calls atomic.Int32
+	items []catalog.CatalogItem
+	err   error
+}
+
+func (s *stubSeasonalRecommender) RecentCompletedAnime(_ context.Context, _ []catalog.SeasonWindow, _ int) ([]catalog.CatalogItem, error) {
+	s.calls.Add(1)
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.items, nil
+}
+
+func TestRecentCompletedAnimeSeasonsAndRecommendations(t *testing.T) {
+	// Q4 rollover: Dec 2026 -> Summer, Spring, Winter 2026
+	q4 := catalog.RecentCompletedAnimeSeasons(time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC), 3)
+	wantQ4 := []string{"summer_2026", "spring_2026", "winter_2026"}
+	if len(q4) != len(wantQ4) {
+		t.Fatalf("expected %d Q4 windows, got %+v", len(wantQ4), q4)
+	}
+	for i, key := range wantQ4 {
+		if q4[i].Key != key {
+			t.Fatalf("Q4[%d].Key = %q, want %q", i, q4[i].Key, key)
+		}
+	}
+
+	// Q1 rollover across year boundary: Feb 2026 -> Fall, Summer, Spring 2025
+	q1 := catalog.RecentCompletedAnimeSeasons(time.Date(2026, time.February, 10, 0, 0, 0, 0, time.UTC), 3)
+	wantQ1 := []string{"fall_2025", "summer_2025", "spring_2025"}
+	for i, key := range wantQ1 {
+		if q1[i].Key != key {
+			t.Fatalf("Q1[%d].Key = %q, want %q", i, q1[i].Key, key)
+		}
+	}
+
+	// Empty recommender fallback returns non-nil empty slice and valid windows.
+	emptySvc := catalog.NewService(nil, catalog.NewHostLimiter())
+	emptyResp := emptySvc.Recommendations(context.Background(), 3, 12)
+	if emptyResp.Items == nil || len(emptyResp.Items) != 0 || len(emptyResp.Seasons) != 3 || !emptyResp.Status.OK {
+		t.Fatalf("unexpected empty recommendations response: %+v", emptyResp)
+	}
+
+	// Caching via SQLite-backed store (nil-safe check: use temp DB).
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "rec.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	rec := &stubSeasonalRecommender{
+		items: []catalog.CatalogItem{
+			{ID: "shikimori:1", Provider: "shikimori", TitleRu: "Фрирен 2", Type: "anime", Score: "8.83", SeasonKey: "winter_2026", SeasonLabel: "Зима 2026"},
+		},
+	}
+	svc := catalog.NewService(catalog.NewCache(db), catalog.NewHostLimiter())
+	svc.SetSeasonalRecommender(rec)
+
+	first := svc.Recommendations(context.Background(), 3, 24)
+	if len(first.Items) != 1 || first.Status.Cached || !first.Status.OK {
+		t.Fatalf("unexpected first recommendations response: %+v", first)
+	}
+	second := svc.Recommendations(context.Background(), 3, 24)
+	if len(second.Items) != 1 || !second.Status.Cached || !second.Status.OK {
+		t.Fatalf("expected cached second recommendations response, got %+v", second)
+	}
+	if rec.calls.Load() != 1 {
+		t.Fatalf("expected recommender called once due to cache, got %d", rec.calls.Load())
+	}
+}

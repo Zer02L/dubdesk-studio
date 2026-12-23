@@ -59,12 +59,14 @@ func ExportASS(title string, cues []Cue, style SubtitleStyle) string {
 	}
 	bottomPct := style.BottomOffset
 	switch {
-	case bottomPct <= 0:
+	case bottomPct < 0:
 		bottomPct = 8
 	case bottomPct > 40:
-		bottomPct = math.Min(35, math.Max(2, math.Round(bottomPct*0.25)))
-	case bottomPct < 2:
-		bottomPct = 2
+		bottomPct = math.Min(35, math.Max(0, math.Round(bottomPct*0.25*2)/2))
+	case bottomPct > 35:
+		bottomPct = 35
+	default:
+		bottomPct = math.Round(bottomPct*2) / 2
 	}
 	marginV := int(math.Round((bottomPct / 100.0) * 1080.0))
 

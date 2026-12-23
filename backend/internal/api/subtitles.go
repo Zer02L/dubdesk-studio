@@ -180,6 +180,9 @@ func (s *Server) registerSubtitleRoutes() {
 		}); err != nil {
 			return nil, humaInternal(err)
 		}
+		if proj, perr := s.deps.DB.ReadQ.GetProject(ctx, in.ProjectID); perr == nil {
+			s.clearVoiceSampleCache(proj.FolderName)
+		}
 		snap, err := s.loadProjectSnapshot(ctx, in.ProjectID)
 		if err != nil {
 			return nil, humaInternal(err)

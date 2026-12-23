@@ -30,6 +30,7 @@ const editingName = ref(false);
 const editingNameDraft = ref('');
 const nameInputRef = ref<HTMLInputElement | null>(null);
 const customVoiceDraft = ref('');
+const latencyOpen = ref(false);
 
 watch(
   () => props.voiceOpen,
@@ -78,17 +79,17 @@ function selectVoice(voiceType: string): void {
 
 <template>
   <div
-    class="relative rounded-lg border border-hairline bg-elevated/80 p-3 transition-colors hover:border-border-strong"
+    class="relative rounded-lg border border-hairline bg-elevated/85 p-2.5 transition-colors hover:border-border-strong"
   >
     <div class="flex items-start justify-between gap-2">
-      <div class="flex min-w-0 flex-1 items-start gap-2.5">
+      <div class="flex min-w-0 flex-1 items-start gap-2">
         <!-- Color picker trigger & popover -->
         <div class="relative mt-1 shrink-0">
           <button
             type="button"
             title="Изменить цвет актёра"
             :aria-label="`Изменить цвет актёра ${actor.name}`"
-            class="block h-3.5 w-3.5 rounded-full ring-1 ring-white/20 transition-transform hover:scale-125 hover:ring-amber"
+            class="block h-3 w-3 rounded-full ring-1 ring-white/20 transition-transform hover:scale-125 hover:ring-amber"
             :style="{ backgroundColor: actor.color_hex || '#3B82F6' }"
             @click.stop="emit('toggle-color', actor.id)"
           />
@@ -97,7 +98,7 @@ function selectVoice(voiceType: string): void {
             class="absolute top-5 left-0 z-30 w-44 max-w-[calc(100vw-3rem)] rounded-lg border border-border-strong bg-surface p-2 shadow-xl"
             @click.stop
           >
-            <div class="mb-1.5 flex items-center justify-between text-[10px] text-ink-subtle">
+            <div class="mb-1.5 flex items-center justify-between text-xs text-ink-subtle">
               <span>Цвет актёра</span>
               <span class="font-mono-tabular uppercase">{{ actor.color_hex || '#3B82F6' }}</span>
             </div>
@@ -123,7 +124,7 @@ function selectVoice(voiceType: string): void {
               </button>
             </div>
             <label
-              class="mt-2 flex cursor-pointer items-center justify-between rounded border border-hairline bg-canvas px-2 py-1 text-[10px] text-ink-muted hover:border-amber/60 hover:text-ink"
+              class="mt-2 flex cursor-pointer items-center justify-between rounded border border-hairline bg-canvas px-2 py-1 text-xs text-ink-muted hover:border-amber/60 hover:text-ink"
             >
               <span class="flex items-center gap-1">
                 <Palette class="h-3 w-3 text-amber" />
@@ -176,7 +177,7 @@ function selectVoice(voiceType: string): void {
                 v-for="g in ['male', 'female', 'neutral']"
                 :key="g"
                 type="button"
-                class="px-1 py-0.2 text-[9px] font-bold"
+                class="px-1.5 py-0.5 text-[11px] font-bold"
                 :class="(actor.gender || 'neutral') === g ? GENDER_META[g].cls : 'text-ink-subtle'"
                 @click="emit('patch-actor', actor.id, { gender: g })"
               >
@@ -190,7 +191,7 @@ function selectVoice(voiceType: string): void {
             <button
               type="button"
               title="Нажмите, чтобы выбрать тембр голоса"
-              class="group/voice inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 -ml-1 text-[11px] text-ink-muted transition-colors hover:bg-canvas/80 hover:text-ink"
+              class="group/voice -ml-1 inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 text-[11px] text-ink-muted transition-colors hover:bg-canvas/80 hover:text-ink"
               @click.stop="emit('toggle-voice', actor.id)"
             >
               <span class="truncate">{{ actor.voice_type || 'Универсальный голос' }}</span>
@@ -207,7 +208,7 @@ function selectVoice(voiceType: string): void {
                   v-for="vt in ACTOR_VOICE_TYPES"
                   :key="vt"
                   type="button"
-                  class="flex w-full items-center justify-between rounded px-2 py-1 text-left text-[11px] transition-colors"
+                  class="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs transition-colors"
                   :class="
                     actor.voice_type === vt
                       ? 'bg-amber/15 font-semibold text-amber'
@@ -227,11 +228,11 @@ function selectVoice(voiceType: string): void {
                   v-model="customVoiceDraft"
                   type="text"
                   placeholder="Свой тембр..."
-                  class="min-w-0 flex-1 rounded border border-hairline bg-canvas px-1.5 py-0.5 text-[11px] text-ink focus:border-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
+                  class="min-w-0 flex-1 rounded border border-hairline bg-canvas px-2 py-1 text-xs text-ink focus:border-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
                 />
                 <button
                   type="submit"
-                  class="rounded bg-amber/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber hover:bg-amber/30"
+                  class="rounded bg-amber/20 px-2 py-1 text-xs font-semibold text-amber hover:bg-amber/30"
                 >
                   ОК
                 </button>
@@ -241,30 +242,49 @@ function selectVoice(voiceType: string): void {
         </div>
       </div>
 
-      <button
-        type="button"
-        title="Удалить актёра"
-        :aria-label="`Удалить актёра ${actor.name}`"
-        class="rounded border border-hairline bg-canvas p-1 text-ink-subtle hover:border-record/50 hover:text-record"
-        @click="emit('delete', actor.id)"
-      >
-        <Trash2 class="h-3.5 w-3.5" />
-      </button>
+      <div class="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          title="Калибровка задержки микрофона"
+          :aria-label="`Калибровка задержки микрофона ${actor.name}`"
+          class="rounded border px-1.5 py-0.5 font-mono-tabular text-[11px] transition-colors"
+          :class="
+            actor.device_latency_ms !== 0 || latencyOpen
+              ? 'border-amber/45 bg-amber/10 text-amber'
+              : 'border-hairline bg-canvas text-ink-subtle hover:border-border-strong hover:text-ink'
+          "
+          @click="latencyOpen = !latencyOpen"
+        >
+          {{ actor.device_latency_ms }}мс
+        </button>
+
+        <button
+          type="button"
+          title="Удалить актёра"
+          :aria-label="`Удалить актёра ${actor.name}`"
+          class="rounded border border-hairline bg-canvas p-1 text-ink-subtle hover:border-record/50 hover:text-record"
+          @click="emit('delete', actor.id)"
+        >
+          <Trash2 class="h-3.5 w-3.5" />
+        </button>
+      </div>
     </div>
 
-    <div v-if="workload" class="mt-2.5 space-y-1.5">
-      <div class="flex items-center justify-between text-[11px]">
+    <div v-if="workload" class="mt-1.5 space-y-1">
+      <div class="flex items-center justify-between text-xs">
         <span class="text-ink-muted">
           Ролей: <strong class="text-ink">{{ workload.character_count }}</strong> · Реплик:
-          <strong class="text-ink">{{ workload.cue_count }}</strong> · Записано:
-          <strong class="text-ink">{{ workload.recorded_count }}</strong>
+          <strong class="text-ink">{{ workload.cue_count }}</strong>
+          <template v-if="workload.recorded_count > 0">
+            · Записано: <strong class="text-ink">{{ workload.recorded_count }}</strong>
+          </template>
         </span>
         <span class="font-mono-tabular text-amber">
           {{ formatDurationShort(workload.total_duration_ms / 1000) }}
         </span>
       </div>
 
-      <div class="h-1.5 w-full overflow-hidden rounded-full bg-canvas">
+      <div class="h-1 w-full overflow-hidden rounded-full bg-canvas">
         <div
           class="h-full rounded-full transition-[width] duration-150"
           :style="{
@@ -278,21 +298,24 @@ function selectVoice(voiceType: string): void {
         <span
           v-for="ch in workload.characters"
           :key="ch.id"
-          class="rounded bg-canvas px-1.5 py-0.5 text-[10px] text-ink-muted"
+          class="rounded bg-canvas px-1.5 py-0.5 text-[11px] text-ink-muted"
         >
           {{ ch.name }}
         </span>
       </div>
     </div>
 
-    <div class="mt-2 flex items-center justify-between border-t border-hairline/70 pt-2 text-[10px] text-ink-subtle">
+    <div
+      v-if="latencyOpen"
+      class="mt-1.5 flex items-center justify-between border-t border-hairline/70 pt-1.5 text-xs text-ink-subtle"
+    >
       <span>Калибровка задержки мик-а:</span>
       <label class="flex items-center gap-1">
         <input
           type="number"
           step="5"
           :value="actor.device_latency_ms"
-          class="w-16 rounded border border-hairline bg-canvas px-1.5 py-0.5 text-right font-mono-tabular text-ink"
+          class="w-16 rounded border border-hairline bg-canvas px-1.5 py-0.5 text-right font-mono-tabular text-xs text-ink"
           @change="
             emit('patch-actor', actor.id, {
               device_latency_ms: Math.round(Number(($event.target as HTMLInputElement).value)),

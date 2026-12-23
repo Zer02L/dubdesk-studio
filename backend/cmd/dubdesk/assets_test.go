@@ -9,9 +9,9 @@ import (
 
 func TestBuildFrontendHandlerCacheAndMimeHeaders(t *testing.T) {
 	fsys := fstest.MapFS{
-		"index.html":                  {Data: []byte("<html>ok</html>")},
-		"assets/index-abc123.js":      {Data: []byte("console.log('ok')")},
-		"assets/jassub-worker.wasm":   {Data: []byte("\x00asm\x01\x00\x00\x00")},
+		"index.html":                {Data: []byte("<html>ok</html>")},
+		"assets/index-abc123.js":    {Data: []byte("console.log('ok')")},
+		"assets/jassub-worker.wasm": {Data: []byte("\x00asm\x01\x00\x00\x00")},
 	}
 	h := buildFrontendHandlerFromFS(fsys)
 

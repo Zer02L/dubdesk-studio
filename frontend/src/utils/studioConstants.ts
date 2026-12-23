@@ -17,27 +17,30 @@ export interface ProbeSubStream {
   title?: string;
 }
 
-/** Parses ffprobe audio/subtitle streams from the latest original_video asset. */
+/** Parses ffprobe audio/subtitle streams and optional video height from the latest original_video asset. */
 export function parseOriginalVideoCodecInfo(mediaAssets?: MediaAssetDTO[]): {
   audioStreams: ProbeAudioStream[];
   subtitleStreams: ProbeSubStream[];
+  videoHeight: number;
 } {
   const assets = mediaAssets || [];
   const orig = [...assets].reverse().find((a) => a.kind === 'original_video');
   if (!orig?.codec_info_json) {
-    return { audioStreams: [], subtitleStreams: [] };
+    return { audioStreams: [], subtitleStreams: [], videoHeight: 0 };
   }
   try {
     const parsed = JSON.parse(orig.codec_info_json) as {
       audio_streams?: ProbeAudioStream[];
       subtitle_streams?: ProbeSubStream[];
+      height?: number;
     };
     return {
       audioStreams: parsed.audio_streams || [],
       subtitleStreams: parsed.subtitle_streams || [],
+      videoHeight: typeof parsed.height === 'number' && parsed.height > 0 ? parsed.height : 0,
     };
   } catch {
-    return { audioStreams: [], subtitleStreams: [] };
+    return { audioStreams: [], subtitleStreams: [], videoHeight: 0 };
   }
 }
 
@@ -102,9 +105,9 @@ export function normalizeSubtitleBgMode(raw?: string): 'none' | 'per-line' | 'bo
 export function normalizeSubtitleBottomOffset(raw?: number): number {
   if (raw == null || Number.isNaN(raw)) return 8;
   if (raw > 40) {
-    return Math.min(35, Math.max(2, Math.round(raw * 0.25)));
+    return Math.min(35, Math.max(0, Math.round(raw * 0.25 * 2) / 2));
   }
-  return Math.min(35, Math.max(2, Math.round(raw)));
+  return Math.min(35, Math.max(0, Math.round(raw * 2) / 2));
 }
 
 export function hexToRgba(hex: string, opacity: number): string {
@@ -218,21 +221,15 @@ export const VIDEO_PROVIDER_SITE_MAP: Record<string, string> = {
   yummyanime_tv: 'yummyanime.tv',
   kodik_yummy: 'old.yummyani.me',
   anisubtv: 'anisub.tv',
-  internet_archive: 'archive.org',
   otakujoy: 'otakujoy.fun',
   animejoy: 'animejoy.ru',
   rutube: 'rutube.ru',
   anilibria: 'anilibria.top',
   jutsu_tv: 'jutsu.tv',
+  kinopoisk_mirror: 'kinokino.win',
 };
 
-export const PRIORITY_VIDEO_PROVIDERS = new Set([
-  'nyaa_torrserve',
-  'ru_yummyanime',
-  'yummyanime_tv',
-  'kodik_yummy',
-  'anisubtv',
-]);
+export const PRIORITY_VIDEO_PROVIDERS = new Set(['ru_yummyanime', 'yummyanime_tv', 'kodik_yummy']);
 
 export function formatVideoSourceSite(provider?: string, sourceSite?: string, fallbackUrl?: string): string {
   const explicit = (sourceSite || '').trim();
@@ -252,14 +249,53 @@ export function formatVideoSourceSite(provider?: string, sourceSite?: string, fa
 
 export function isPriorityVideoSource(provider?: string, sourceSite?: string): boolean {
   if (provider && PRIORITY_VIDEO_PROVIDERS.has(provider)) return true;
-  const site = (sourceSite || '').toLowerCase();
+  const site = (sourceSite || '').toLowerCase().trim();
   return (
-    site === 'nyaa.si' ||
     site === 'ru.yummyani.me' ||
+    site === 'yummyani.me' ||
+    site.endsWith('.yummyani.me') ||
     site === 'yummyanime.tv' ||
-    site === 'old.yummyani.me' ||
-    site === 'anisub.tv'
+    site.endsWith('.yummyanime.tv') ||
+    site === 'api.yani.tv' ||
+    site === 'yani.tv'
   );
+}
+
+export interface StreamAvailabilityBadge {
+  label: string;
+  cls: string;
+  dotCls: string;
+  title: string;
+}
+
+export function streamAvailabilityBadge(src: {
+  availability?: string;
+  availability_error?: string;
+}): StreamAvailabilityBadge {
+  if (src.availability === 'available') {
+    return {
+      label: 'Доступен',
+      cls: 'border-ready/40 bg-ready/15 text-ready',
+      dotCls: 'bg-ready',
+      title: 'Поток проверен и доступен',
+    };
+  }
+  if (src.availability === 'unavailable') {
+    const err = (src.availability_error || '').trim();
+    return {
+      label: err ? `Недоступен · ${err}` : 'Недоступен',
+      cls: 'border-record/40 bg-record/15 text-record',
+      dotCls: 'bg-record',
+      title: err || 'Поток недоступен',
+    };
+  }
+  const reason = (src.availability_error || '').trim();
+  return {
+    label: reason || 'Не проверен',
+    cls: 'border-hairline bg-canvas text-ink-muted',
+    dotCls: 'bg-ink-muted',
+    title: reason || 'Доступность ещё не проверена',
+  };
 }
 
 export function resolveStreamKind(streamType?: string): 'hls' | 'mp4' | 'mkv' {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/media"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/store/sqlc"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/subtitles"
@@ -22,12 +23,13 @@ func (s *Server) registerMediaRoutes() {
 	type AttachURLIn struct {
 		ProjectID string `path:"id"`
 		Body      struct {
-			URL           string `json:"url" minLength:"1"`
-			Kind          string `json:"kind,omitempty"` // "hls" | "mp4"
-			Label         string `json:"label,omitempty"`
-			SourceSite    string `json:"source_site,omitempty"`
-			ProxyRequired bool   `json:"proxy_required,omitempty"`
-			DurationMs    int64  `json:"duration_ms,omitempty"`
+			URL           string                        `json:"url" minLength:"1"`
+			Kind          string                        `json:"kind,omitempty"` // "hls" | "mp4"
+			Label         string                        `json:"label,omitempty"`
+			SourceSite    string                        `json:"source_site,omitempty"`
+			ProxyRequired bool                          `json:"proxy_required,omitempty"`
+			DurationMs    int64                         `json:"duration_ms,omitempty"`
+			Qualities     []catalog.VideoQualityVariant `json:"qualities,omitempty"`
 		}
 	}
 	type AssetOut struct {
@@ -44,13 +46,17 @@ func (s *Server) registerMediaRoutes() {
 		if err != nil {
 			return nil, humaNotFound("project not found")
 		}
-		metaJSON, _ := json.Marshal(map[string]any{
+		meta := map[string]any{
 			"url":            in.Body.URL,
 			"kind":           in.Body.Kind,
 			"label":          in.Body.Label,
 			"source_site":    in.Body.SourceSite,
 			"proxy_required": in.Body.ProxyRequired,
-		})
+		}
+		if len(in.Body.Qualities) > 0 {
+			meta["qualities"] = in.Body.Qualities
+		}
+		metaJSON, _ := json.Marshal(meta)
 		durMs := in.Body.DurationMs
 		if durMs <= 0 {
 			durMs = proj.DurationMs
@@ -80,6 +86,7 @@ func (s *Server) registerMediaRoutes() {
 				ID:         proj.ID,
 			})
 		}
+		s.clearVoiceSampleCache(proj.FolderName)
 		return &AssetOut{Body: MediaAssetDTO{
 			ID:              row.ID,
 			ProjectID:       row.ProjectID,
@@ -99,6 +106,7 @@ func (s *Server) registerMediaRoutes() {
 			AudioTrackIndex int     `json:"audio_track_index,omitempty"`
 			StartSec        float64 `json:"start_sec,omitempty"`
 			LowBitrate720p  bool    `json:"low_bitrate_720p,omitempty"`
+			TargetHeight    int     `json:"target_height,omitempty"`
 		}
 	}
 	type StartHLSOut struct {
@@ -172,6 +180,11 @@ func (s *Server) registerMediaRoutes() {
 			}
 		}
 
+		targetH := 0
+		switch in.Body.TargetHeight {
+		case 1080, 720, 480:
+			targetH = in.Body.TargetHeight
+		}
 		if err := s.deps.HLS.StartOrSeek(context.WithoutCancel(ctx), media.HLSRequest{
 			ProjectID:      proj.ID,
 			SourcePath:     srcFull,
@@ -181,6 +194,7 @@ func (s *Server) registerMediaRoutes() {
 			Tier:           tier,
 			HWEncoder:      hwEnc,
 			LowBitrate720p: in.Body.LowBitrate720p,
+			TargetHeight:   targetH,
 		}); err != nil {
 			return nil, humaInternal(err)
 		}

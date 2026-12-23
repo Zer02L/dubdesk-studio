@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { Check, Download, Loader2, Plus, RefreshCw, Subtitles, Trash2, Upload } from '@lucide/vue';
+import { Check, Download, Loader2, Plus, RefreshCw, Scan, Subtitles, Trash2, Upload } from '@lucide/vue';
 import {
   apiClient,
   normalizeSnapshot,
@@ -11,6 +11,7 @@ import {
 import { useCatalogStore } from '../stores/catalog';
 import { useProjectStore } from '../stores/project';
 import { useToastStore } from '../stores/toast';
+import { useTransportStore } from '../stores/transport';
 import {
   SUBTITLE_FONTS,
   normalizeSubtitleBgMode,
@@ -18,10 +19,12 @@ import {
   normalizeSubtitleFontFamily,
   parseOriginalVideoCodecInfo,
 } from '../utils/studioConstants';
+import { formatVideoSubtitleMatchToast, resolveOriginalVideoSubtitleMatch } from '../utils/videoSubtitleMatcher';
 
 const catalogStore = useCatalogStore();
 const projectStore = useProjectStore();
 const toastStore = useToastStore();
+const transport = useTransportStore();
 
 const encodingHint = ref('auto');
 const importMode = ref<'replace' | 'secondary'>('replace');
@@ -46,6 +49,12 @@ const embeddedSubStreams = computed(
 );
 
 const draft = ref<SubtitleStyle | null>(null);
+const preMatchValues = ref<{
+  fontSize: number;
+  bottomOffset: number;
+  lineHeight: number;
+  maxWidthPercent: number;
+} | null>(null);
 let syncingFromRecord = false;
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -60,7 +69,52 @@ function normalizeDraftStyle(src: SubtitleStyle): SubtitleStyle {
     outlineEnabled: src.outlineEnabled !== false,
     shadowEnabled: src.shadowEnabled !== false,
     speakerColorFromTrack: src.speakerColorFromTrack !== false,
+    matchOriginalVideo: Boolean(src.matchOriginalVideo),
   };
+}
+
+function applyMatchOriginalVideo(): void {
+  if (!draft.value) return;
+  const detected = transport.requestMeasureVideoSubtitles({
+    bgMode: draft.value.bgMode,
+    bgPaddingY: draft.value.bgPaddingY,
+  });
+  const matched = resolveOriginalVideoSubtitleMatch({
+    detected,
+    assMetrics: projectStore.snapshot?.subtitle_source_metrics,
+    currentStyle: draft.value,
+  });
+  draft.value.matchOriginalVideo = true;
+  draft.value.fontSize = matched.fontSize;
+  draft.value.bottomOffset = matched.bottomOffset;
+  draft.value.lineHeight = matched.lineHeight;
+  if (matched.maxWidthPercent && matched.maxWidthPercent > draft.value.maxWidthPercent) {
+    draft.value.maxWidthPercent = matched.maxWidthPercent;
+  }
+  toastStore.info(formatVideoSubtitleMatchToast(matched));
+}
+
+function toggleMatchOriginalVideo(e: Event): void {
+  if (!draft.value) return;
+  const checked = (e.target as HTMLInputElement).checked;
+  if (checked) {
+    preMatchValues.value = {
+      fontSize: draft.value.fontSize,
+      bottomOffset: draft.value.bottomOffset,
+      lineHeight: draft.value.lineHeight,
+      maxWidthPercent: draft.value.maxWidthPercent,
+    };
+    applyMatchOriginalVideo();
+  } else {
+    draft.value.matchOriginalVideo = false;
+    if (preMatchValues.value) {
+      draft.value.fontSize = preMatchValues.value.fontSize;
+      draft.value.bottomOffset = preMatchValues.value.bottomOffset;
+      draft.value.lineHeight = preMatchValues.value.lineHeight;
+      draft.value.maxWidthPercent = preMatchValues.value.maxWidthPercent;
+      preMatchValues.value = null;
+    }
+  }
 }
 
 watch(
@@ -122,6 +176,9 @@ async function importSubtitleFile(file: File): Promise<void> {
   try {
     const res = await uploadSubtitlesMultipart(projectStore.projectId, file, encodingHint.value, importMode.value);
     projectStore.applySnapshot(res.snapshot);
+    if (importMode.value === 'replace') {
+      projectStore.resetSessionCueShift();
+    }
     await projectStore.refreshWorkload();
     toastStore.success(`Загружено ${res.count} реплик (${res.format.toUpperCase()} · ${res.encoding})`);
   } catch (err) {
@@ -155,6 +212,7 @@ async function extractMkvSubtitles(streamIndex: number): Promise<void> {
       return;
     }
     projectStore.applySnapshot(normalizeSnapshot(data));
+    projectStore.resetSessionCueShift();
     await projectStore.refreshWorkload();
     toastStore.success(`Извлечена дорожка субтитров #${streamIndex}`);
   } finally {
@@ -460,6 +518,31 @@ onBeforeUnmount(() => {
 
     <!-- Typography & Actor Color Inspector -->
     <div v-if="draft" class="space-y-3 border-t border-hairline pt-2.5">
+      <div class="space-y-1.5 rounded border border-hairline bg-canvas p-2">
+        <label class="flex cursor-pointer items-center justify-between gap-2 text-[11px] font-medium text-ink">
+          <span>Подгонять под титры видео</span>
+          <input
+            data-testid="match-original-video-toggle"
+            type="checkbox"
+            class="accent-amber"
+            :checked="Boolean(draft.matchOriginalVideo)"
+            @change="toggleMatchOriginalVideo"
+          />
+        </label>
+        <p class="text-[10px] leading-snug text-ink-subtle">
+          Фиксирует титры по кадру видео без подъёма от панели и подбирает высоту и размер по кадру или ASS.
+        </p>
+        <button
+          type="button"
+          data-testid="match-original-video-btn"
+          class="flex w-full items-center justify-center gap-1.5 rounded border border-amber/40 bg-amber/15 py-1 text-[11px] font-semibold text-amber hover:bg-amber/25"
+          @click="applyMatchOriginalVideo"
+        >
+          <Scan class="h-3.5 w-3.5" />
+          <span>Подогнать по кадру</span>
+        </button>
+      </div>
+
       <div>
         <label class="mb-1 block text-[11px] text-ink-muted">Шрифт титров</label>
         <select
@@ -604,9 +687,9 @@ onBeforeUnmount(() => {
           <input
             v-model.number="draft.bottomOffset"
             type="range"
-            min="2"
+            min="0"
             max="35"
-            step="1"
+            step="0.5"
             class="studio-slider w-full"
           />
         </div>
@@ -623,6 +706,20 @@ onBeforeUnmount(() => {
             class="studio-slider w-full"
           />
         </div>
+      </div>
+
+      <div>
+        <label class="mb-1 block font-mono-tabular text-[10px] text-ink-muted"
+          >Межстрочный интервал: {{ (draft.lineHeight || 1.3).toFixed(2) }}</label
+        >
+        <input
+          v-model.number="draft.lineHeight"
+          type="range"
+          min="1"
+          max="1.6"
+          step="0.02"
+          class="studio-slider w-full"
+        />
       </div>
 
       <div>

@@ -3,17 +3,22 @@ package providers
 import (
 	"context"
 	"fmt"
+	"html"
 	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 )
+
+const browserSubUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
 
 var (
 	reOfficialFansub  = regexp.MustCompile(`(?i)crunchyroll|subsplease|erai|wakanim|netflix|hidive`)
@@ -25,11 +30,28 @@ var (
 	reSubtitleFileExt = regexp.MustCompile(`(?i)\.(srt|ass|ssa|vtt|sub)$`)
 	reSubRuFilename   = regexp.MustCompile(`(?i)(?:^|[-_.\[( ])(?:ru|rus|russian|рус|русск)(?:[-_.)\] ]|$)`)
 	reSubEnFilename   = regexp.MustCompile(`(?i)(?:^|[-_.\[( ])(?:en|eng|english|англ)(?:[-_.)\] ]|$)`)
+	reAnime365NonMain = regexp.MustCompile(`(?i)(?:mini\s*anime|chibi|special|\bova\b|\bona\b|●●)`)
+	reSubf2mTitleLink = regexp.MustCompile(`(?i)href=['"](/subtitles/[a-z0-9-]+)['"][^>]*>([^<]+)<`)
+	reSubf2mItemStart = regexp.MustCompile(`(?i)<li\s+class=['"]item\b[^>]*>`)
+	reSubf2mItemHref  = regexp.MustCompile(`(?i)href=['"](/subtitles/[^'"]+/(?:russian|english)/\d+)['"]`)
+	reSubf2mScrollUL  = regexp.MustCompile(`(?is)<ul\s+class=['"]scrolllist['"][^>]*>(.*?)</ul>`)
+	reSubf2mLI        = regexp.MustCompile(`(?is)<li[^>]*>(.*?)</li>`)
+	reSubf2mAssHint   = regexp.MustCompile(`(?i)(?:\.ass\b|\bssa\b|crunchyroll|subsplease|erai|mugi|mtbb|gnp|chihiro|commie|kaleido|lostyears|9volt)`)
+	reSubf2mSeasonNum = regexp.MustCompile(`(?i)(?:\bseason[\s-]*(\d+)\b|\b(\d+)(?:st|nd|rd|th)[\s-]*season\b)`)
+	reSubf2mMovieWord = regexp.MustCompile(`(?i)\b(?:movie|compilation|recap|film)\b`)
+	reSubf2mPackHint  = regexp.MustCompile(`(?i)(?:complete|batch|pack|full\s*season|\b0?1\s*[-–]\s*\d{2}\b|\be0?1\s*[-–]\s*e?\d{2}\b)`)
+	reYifyRow         = regexp.MustCompile(`(?is)<tr[^>]*data-id="(\d+)"[^>]*>(.*?)</tr>`)
+	reYifyLang        = regexp.MustCompile(`(?is)<span\s+class="sub-lang">([^<]+)</span>`)
+	reYifyRating      = regexp.MustCompile(`(?is)<span\s+class="label[^"]*">(-?\d+)</span>`)
+	reYifyHref        = regexp.MustCompile(`(?i)href="(/subtitles/([^"]+))"`)
+	reYifyRelease     = regexp.MustCompile(`(?is)<span\s+class="text-muted">subtitle</span>\s*([^<]+)`)
+	reHTMLTagStrip    = regexp.MustCompile(`<[^>]+>`)
 )
 
 type anime365SeriesData struct {
-	ID     int64 `json:"id"`
-	Titles struct {
+	ID            int64 `json:"id"`
+	MyAnimeListID int64 `json:"myAnimeListId"`
+	Titles        struct {
 		Ru     string `json:"ru"`
 		Romaji string `json:"romaji"`
 		En     string `json:"en"`
@@ -91,21 +113,37 @@ func FetchAnime365Subtitles(ctx context.Context, client *http.Client, baseURL st
 }
 
 func fetchAnime365SubtitlesWithCache(ctx context.Context, client *http.Client, cache *anime365SeriesCache, baseURL string, malID int64, episode int) ([]rankedSubTrack, error) {
+	tracks, _, err := fetchAnime365SubtitlesDetailed(ctx, client, cache, baseURL, malID, episode)
+	return tracks, err
+}
+
+func fetchAnime365SubtitlesDetailed(ctx context.Context, client *http.Client, cache *anime365SeriesCache, baseURL string, malID int64, episode int) ([]rankedSubTrack, []string, error) {
 	if malID <= 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	mirrors := []string{
-		"https://smotret-anime.com",
 		"https://smotret-anime.co",
+		"https://smotret-anime.com",
 		"https://smotret-anime.ru",
 		"https://anime-365.ru",
 	}
 	if strings.TrimSpace(baseURL) != "" {
 		mirrors = []string{strings.TrimRight(strings.TrimSpace(baseURL), "/")}
 	} else if cachedBase, cachedData, ok := cache.get(malID); ok {
-		tracks, err := fetchAnime365EpisodeFromSeries(ctx, client, cachedBase, malID, episode, cachedData)
+		cacheCtx, cacheCancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+		tracks, resolvedTitles, err := fetchAnime365EpisodeFromSeries(cacheCtx, client, cachedBase, malID, episode, cachedData)
+		cacheCancel()
 		if err == nil && len(tracks) > 0 {
-			return tracks, nil
+			return tracks, resolvedTitles, nil
+		}
+		filtered := make([]string, 0, len(mirrors))
+		for _, m := range mirrors {
+			if !strings.EqualFold(strings.TrimRight(m, "/"), strings.TrimRight(cachedBase, "/")) {
+				filtered = append(filtered, m)
+			}
+		}
+		if len(filtered) > 0 {
+			mirrors = filtered
 		}
 	}
 
@@ -114,8 +152,9 @@ func fetchAnime365SubtitlesWithCache(ctx context.Context, client *http.Client, c
 	}
 
 	type mirrorRes struct {
-		tracks []rankedSubTrack
-		err    error
+		tracks         []rankedSubTrack
+		resolvedTitles []string
+		err            error
 	}
 	raceCtx, cancelRace := context.WithCancel(ctx)
 	defer cancelRace()
@@ -125,8 +164,10 @@ func fetchAnime365SubtitlesWithCache(ctx context.Context, client *http.Client, c
 		wg.Add(1)
 		go func(m string) {
 			defer wg.Done()
-			tracks, err := fetchAnime365FromBase(raceCtx, client, cache, m, malID, episode)
-			resCh <- mirrorRes{tracks: tracks, err: err}
+			mCtx, mCancel := context.WithTimeout(raceCtx, 4500*time.Millisecond)
+			defer mCancel()
+			tracks, resolvedTitles, err := fetchAnime365FromBase(mCtx, client, cache, m, malID, episode)
+			resCh <- mirrorRes{tracks: tracks, resolvedTitles: resolvedTitles, err: err}
 		}(mirror)
 	}
 	go func() {
@@ -138,32 +179,109 @@ func fetchAnime365SubtitlesWithCache(ctx context.Context, client *http.Client, c
 	for res := range resCh {
 		if res.err == nil && len(res.tracks) > 0 {
 			cancelRace()
-			return res.tracks, nil
+			return res.tracks, res.resolvedTitles, nil
 		}
 		if res.err != nil {
 			lastErr = res.err
 		}
 	}
-	return nil, lastErr
+	return nil, nil, lastErr
 }
 
-func fetchAnime365FromBase(ctx context.Context, client *http.Client, cache *anime365SeriesCache, baseURL string, malID int64, episode int) ([]rankedSubTrack, error) {
+func fetchAnime365FromBase(ctx context.Context, client *http.Client, cache *anime365SeriesCache, baseURL string, malID int64, episode int) ([]rankedSubTrack, []string, error) {
 	var seriesResp struct {
 		Data []anime365SeriesData `json:"data"`
 	}
 	if err := doGetJSON(ctx, client, fmt.Sprintf("%s/api/series?myAnimeListId=%d", baseURL, malID), map[string]string{"User-Agent": "DubDeskStudio/2.0"}, &seriesResp); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(seriesResp.Data) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
-	if cache != nil {
+	tracks, resolvedTitles, err := fetchAnime365EpisodeFromSeries(ctx, client, baseURL, malID, episode, seriesResp.Data)
+	// Cache only after /api/episodes succeeds so slow/hanging mirrors never poison subsequent episodes.
+	if err == nil && len(tracks) > 0 && cache != nil {
 		cache.set(malID, baseURL, seriesResp.Data)
 	}
-	return fetchAnime365EpisodeFromSeries(ctx, client, baseURL, malID, episode, seriesResp.Data)
+	return tracks, resolvedTitles, err
 }
 
-func fetchAnime365EpisodeFromSeries(ctx context.Context, client *http.Client, baseURL string, malID int64, episode int, seriesData []anime365SeriesData) ([]rankedSubTrack, error) {
+func fetchAnime365ByTitleWithCache(ctx context.Context, client *http.Client, cache *anime365SeriesCache, titles []string, season, episode int) ([]rankedSubTrack, []string, error) {
+	queries := dedupeNonEmptyTitles(titles, 2)
+	if len(queries) == 0 {
+		return nil, nil, nil
+	}
+	searchCtx, cancel := context.WithTimeout(ctx, 4000*time.Millisecond)
+	defer cancel()
+
+	bases := []string{"https://smotret-anime.co", "https://smotret-anime.com"}
+	var lastErr error
+	for _, baseURL := range bases {
+		for _, q := range queries {
+			var seriesResp struct {
+				Data []anime365SeriesData `json:"data"`
+			}
+			endpoint := fmt.Sprintf("%s/api/series?query=%s", baseURL, url.QueryEscape(q))
+			if err := doGetJSON(searchCtx, client, endpoint, map[string]string{"User-Agent": "DubDeskStudio/2.0"}, &seriesResp); err != nil {
+				lastErr = err
+				break
+			}
+			bestIdx := -1
+			bestScore := 0.0
+			for i, item := range seriesResp.Data {
+				combined := strings.TrimSpace(item.Titles.En + " " + item.Titles.Romaji + " " + item.Titles.Ru)
+				if combined == "" {
+					continue
+				}
+				if season > 0 && HasWrongSeasonMarker(combined, season) {
+					continue
+				}
+				sim := 0.0
+				for _, target := range titles {
+					for _, cand := range []string{item.Titles.En, item.Titles.Romaji, item.Titles.Ru} {
+						if cand != "" {
+							sim = max(sim, catalog.ComputeTitleSimilarity(target, cand))
+						}
+					}
+				}
+				if sim < 0.55 {
+					continue
+				}
+				score := sim
+				if season <= 1 && reAnime365NonMain.MatchString(combined) {
+					score -= 0.25
+				}
+				for _, ep := range item.Episodes {
+					if ep.EpisodeInt == episode && strings.EqualFold(ep.EpisodeType, "tv") {
+						score += 0.1
+						break
+					}
+				}
+				if score > bestScore {
+					bestScore = score
+					bestIdx = i
+				}
+			}
+			if bestIdx < 0 {
+				continue
+			}
+			matched := seriesResp.Data[bestIdx]
+			tracks, resolvedTitles, err := fetchAnime365EpisodeFromSeries(searchCtx, client, baseURL, matched.MyAnimeListID, episode, []anime365SeriesData{matched})
+			if err == nil && len(tracks) > 0 {
+				if cache != nil && matched.MyAnimeListID > 0 {
+					cache.set(matched.MyAnimeListID, baseURL, []anime365SeriesData{matched})
+				}
+				return tracks, resolvedTitles, nil
+			}
+			if err != nil {
+				lastErr = err
+			}
+		}
+	}
+	return nil, nil, lastErr
+}
+
+func fetchAnime365EpisodeFromSeries(ctx context.Context, client *http.Client, baseURL string, malID int64, episode int, seriesData []anime365SeriesData) ([]rankedSubTrack, []string, error) {
 	epTypePriority := func(raw string) int {
 		switch strings.ToLower(strings.TrimSpace(raw)) {
 		case "tv":
@@ -184,7 +302,9 @@ func fetchAnime365EpisodeFromSeries(ctx context.Context, client *http.Client, ba
 	var targetEpID int64
 	bestPrio := 99
 	baseName := ""
-	for _, series := range seriesData {
+	var matchedSeries *anime365SeriesData
+	for idx := range seriesData {
+		series := &seriesData[idx]
 		for _, ep := range series.Episodes {
 			if ep.EpisodeInt != episode {
 				continue
@@ -193,6 +313,7 @@ func fetchAnime365EpisodeFromSeries(ctx context.Context, client *http.Client, ba
 			if p < bestPrio {
 				bestPrio = p
 				targetEpID = ep.ID
+				matchedSeries = series
 				baseName = series.Titles.En
 				if baseName == "" {
 					baseName = series.Titles.Romaji
@@ -201,7 +322,16 @@ func fetchAnime365EpisodeFromSeries(ctx context.Context, client *http.Client, ba
 		}
 	}
 	if targetEpID == 0 || bestPrio >= 9 {
-		return nil, nil
+		return nil, nil, nil
+	}
+
+	var resolvedTitles []string
+	if matchedSeries != nil {
+		for _, t := range []string{matchedSeries.Titles.En, matchedSeries.Titles.Romaji, matchedSeries.Titles.Ru} {
+			if trimmed := strings.TrimSpace(t); trimmed != "" {
+				resolvedTitles = append(resolvedTitles, trimmed)
+			}
+		}
 	}
 
 	var epResp struct {
@@ -212,13 +342,15 @@ func fetchAnime365EpisodeFromSeries(ctx context.Context, client *http.Client, ba
 				TypeKind       string `json:"typeKind"`
 				TypeLang       string `json:"typeLang"`
 				IsActive       *int   `json:"isActive"`
+				Priority       int    `json:"priority"`
+				QualityType    string `json:"qualityType"`
 				Height         int    `json:"height"`
 				AuthorsSummary string `json:"authorsSummary"`
 			} `json:"translations"`
 		} `json:"data"`
 	}
 	if err := doGetJSON(ctx, client, fmt.Sprintf("%s/api/episodes/%d", baseURL, targetEpID), map[string]string{"User-Agent": "DubDeskStudio/2.0"}, &epResp); err != nil {
-		return nil, err
+		return nil, resolvedTitles, err
 	}
 
 	if baseName == "" {
@@ -253,6 +385,7 @@ func fetchAnime365EpisodeFromSeries(ctx context.Context, client *http.Client, ba
 		if author == "" {
 			author = "Fansub"
 		}
+		authorLower := strings.ToLower(author)
 		qScore := 72
 		if reRuFansubGroup.MatchString(author) {
 			qScore = 88
@@ -260,8 +393,17 @@ func fetchAnime365EpisodeFromSeries(ctx context.Context, client *http.Client, ba
 		if reOfficialFansub.MatchString(author) {
 			qScore = 92
 		}
-		if strings.Contains(strings.ToLower(author), "crunchyroll") {
+		if strings.Contains(authorLower, "crunchyroll") {
 			qScore = 105
+		}
+		if strings.EqualFold(tr.QualityType, "bd") {
+			qScore += 6
+		}
+		if strings.Contains(authorLower, "yakusub") || strings.Contains(authorLower, "9volt") || strings.Contains(authorLower, "lostyears") {
+			qScore += 6
+		}
+		if tr.Priority >= 114000 {
+			qScore += 4
 		}
 		if tr.Height >= 1080 {
 			qScore += 8
@@ -270,6 +412,7 @@ func fetchAnime365EpisodeFromSeries(ctx context.Context, client *http.Client, ba
 		out = append(out, rankedSubTrack{
 			priority:     prio,
 			qualityScore: qScore,
+			exactIDMatch: true,
 			track: catalog.SubtitleTrack{
 				ID:        fmt.Sprintf("a365-%d", tr.ID),
 				Lang:      code,
@@ -281,7 +424,7 @@ func fetchAnime365EpisodeFromSeries(ctx context.Context, client *http.Client, ba
 			},
 		})
 	}
-	return out, nil
+	return out, resolvedTitles, nil
 }
 
 // FetchSubtitleCatFallback searches subtitlecat.com for fallback RU/EN SRT subtitles.
@@ -443,6 +586,7 @@ func fetchOpenSubtitlesRest(
 		if dlURL == "" {
 			continue
 		}
+		dlURL = rewriteOpenSubtitlesDownloadURL(dlURL, row.IDSubtitleFile)
 		if (episode > 0 && row.SeriesEpisode > 0 && row.SeriesEpisode != episode) || (episode == 0 && row.SeriesEpisode > 0) {
 			continue
 		}
@@ -481,7 +625,7 @@ func fetchOpenSubtitlesRest(
 		isAss := fmtLower == "ass" || fmtLower == "ssa" || strings.HasSuffix(strings.ToLower(filename), ".ass") || strings.HasSuffix(strings.ToLower(filename), ".ssa")
 		qScore := 12
 		if isAss {
-			qScore = 32
+			qScore = 52
 		}
 		if reRuFansubGroup.MatchString(filename) {
 			qScore += 24
@@ -505,6 +649,7 @@ func fetchOpenSubtitlesRest(
 			ranked: rankedSubTrack{
 				priority:     prio,
 				qualityScore: qScore,
+				exactIDMatch: !strictTitle && imdbID != "",
 				track: catalog.SubtitleTrack{
 					Lang:      code,
 					LangLabel: label,
@@ -665,6 +810,7 @@ func FetchSubDLSubtitles(ctx context.Context, client *http.Client, apiKey, imdbI
 			out = append(out, rankedSubTrack{
 				priority:     prio,
 				qualityScore: qScore,
+				exactIDMatch: reValidIMDbID.MatchString(imdbID),
 				track: catalog.SubtitleTrack{
 					ID:        fmt.Sprintf("subdl-%s-%d-%d", code, len(out), f.episode),
 					Lang:      code,
@@ -789,4 +935,334 @@ func FetchAnimeToshoSubtitles(ctx context.Context, client *http.Client, title, t
 		}
 	}
 	return out
+}
+
+func dedupeNonEmptyTitles(titles []string, limit int) []string {
+	seen := make(map[string]struct{}, len(titles))
+	out := make([]string, 0, min(len(titles), max(1, limit)))
+	for _, raw := range titles {
+		clean := strings.Join(strings.Fields(reTitleCleanPunct.ReplaceAllString(raw, " ")), " ")
+		if len([]rune(clean)) < 2 {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, clean)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+// FetchSubf2mSubtitles searches subf2m.co for RU/EN subtitle ZIP archives across anime, series, and movies.
+func FetchSubf2mSubtitles(ctx context.Context, client *http.Client, baseURL string, titles []string, season, episode int, isMovie bool) ([]rankedSubTrack, error) {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		base = "https://subf2m.co"
+	}
+	rawQueries := make([]string, 0, len(titles)+1)
+	for _, t := range titles {
+		rawQueries = append(rawQueries, t)
+		if before, _, ok := strings.Cut(t, ":"); ok && len(strings.Fields(t)) > 3 {
+			rawQueries = append(rawQueries, strings.TrimSpace(before))
+		}
+	}
+	queries := dedupeNonEmptyTitles(rawQueries, 2)
+	if len(queries) == 0 {
+		return nil, nil
+	}
+
+	sfCtx, cancel := context.WithTimeout(ctx, 4500*time.Millisecond)
+	defer cancel()
+	headers := map[string]string{"User-Agent": browserSubUserAgent, "Accept": "text/html,application/xhtml+xml,*/*"}
+
+	bestSlug := ""
+	bestScore := 0.0
+	var lastErr error
+	for _, q := range queries {
+		body, err := doGetText(sfCtx, client, base+"/subtitles/searchbytitle?query="+url.QueryEscape(q), headers)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		for _, m := range reSubf2mTitleLink.FindAllStringSubmatch(body, -1) {
+			slug := m[1]
+			if slug == "/subtitles/searchbytitle" {
+				continue
+			}
+			candTitle := strings.Join(strings.Fields(html.UnescapeString(m[2])), " ")
+			if len([]rune(candTitle)) < 2 {
+				continue
+			}
+			if !isMovie && season > 0 && HasWrongSeasonMarker(candTitle, season) {
+				continue
+			}
+			sim := 0.0
+			for _, t := range titles {
+				if strings.TrimSpace(t) != "" {
+					sim = max(sim, catalog.ComputeTitleSimilarity(t, candTitle))
+				}
+			}
+			if sim < 0.48 {
+				continue
+			}
+			score := sim
+			if !isMovie {
+				sMatch := reSubf2mSeasonNum.FindStringSubmatch(candTitle)
+				if season >= 2 {
+					if len(sMatch) > 0 {
+						sNumStr := sMatch[1]
+						if sNumStr == "" {
+							sNumStr = sMatch[2]
+						}
+						if sNum, serr := strconv.Atoi(sNumStr); serr == nil && sNum == season {
+							score += 0.15
+						}
+					}
+				} else if len(sMatch) == 0 && !reSubf2mMovieWord.MatchString(candTitle) {
+					score += 0.15
+				}
+			}
+			if score > bestScore {
+				bestScore = score
+				bestSlug = slug
+			}
+		}
+		if bestSlug != "" {
+			break
+		}
+	}
+	if bestSlug == "" {
+		return nil, lastErr
+	}
+
+	langs := []struct {
+		path string
+		code string
+	}{
+		{"russian", "ru"},
+		{"english", "en"},
+	}
+	perLang := make([][]rankedSubTrack, len(langs))
+	errs := make([]error, len(langs))
+	var wg sync.WaitGroup
+	for i, lang := range langs {
+		wg.Add(1)
+		go func(idx int, lp, code string) {
+			defer wg.Done()
+			pageHTML, err := doGetText(sfCtx, client, base+bestSlug+"/"+lp, headers)
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			perLang[idx] = parseSubf2mLangPage(base, pageHTML, code, season, episode, isMovie)
+		}(i, lang.path, lang.code)
+	}
+	wg.Wait()
+
+	var out []rankedSubTrack
+	for _, list := range perLang {
+		out = append(out, list...)
+	}
+	if len(out) == 0 {
+		for _, err := range errs {
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}
+
+func parseSubf2mLangPage(base, pageHTML, langCode string, season, episode int, isMovie bool) []rankedSubTrack {
+	indices := reSubf2mItemStart.FindAllStringIndex(pageHTML, -1)
+	if len(indices) == 0 {
+		return nil
+	}
+	var singles []rankedSubTrack
+	var packs []rankedSubTrack
+	seen := make(map[string]struct{})
+	code, label, prio := normalizeSubtitleLangInfo(langCode)
+
+	for i, loc := range indices {
+		end := len(pageHTML)
+		if i+1 < len(indices) {
+			end = indices[i+1][0]
+		}
+		blk := pageHTML[loc[0]:end]
+		hm := reSubf2mItemHref.FindStringSubmatch(blk)
+		if len(hm) < 2 {
+			continue
+		}
+		href := hm[1]
+		if !strings.Contains(strings.ToLower(href), "/"+map[string]string{"ru": "russian", "en": "english"}[langCode]+"/") {
+			continue
+		}
+		dlURL := base + href + "/download"
+		if _, dup := seen[dlURL]; dup {
+			continue
+		}
+		seen[dlURL] = struct{}{}
+
+		rel := ""
+		if ulm := reSubf2mScrollUL.FindStringSubmatch(blk); len(ulm) > 1 {
+			if lim := reSubf2mLI.FindStringSubmatch(ulm[1]); len(lim) > 1 {
+				rel = strings.Join(strings.Fields(html.UnescapeString(reHTMLTagStrip.ReplaceAllString(lim[1], " "))), " ")
+			}
+		}
+		if rel == "" {
+			rel = href
+		}
+
+		isAss := reSubf2mAssHint.MatchString(rel)
+		format := "SRT"
+		if isAss {
+			format = "ASS"
+		}
+		qScore := 46
+		if isAss {
+			qScore += 8
+		}
+		idPart := href
+		if slash := strings.LastIndex(href, "/"); slash >= 0 {
+			idPart = href[slash+1:]
+		}
+		tr := catalog.SubtitleTrack{
+			ID:        fmt.Sprintf("subf2m-%s-%s", code, idPart),
+			Lang:      code,
+			LangLabel: label,
+			URL:       dlURL,
+			Filename:  rel,
+			Source:    "Subf2m · ZIP",
+			Format:    format,
+		}
+
+		if isMovie {
+			if len(singles) < 5 {
+				singles = append(singles, rankedSubTrack{priority: prio, qualityScore: qScore, track: tr})
+			}
+			continue
+		}
+
+		isPack := reSubBatchBlock.MatchString(rel) || reSubf2mPackHint.MatchString(rel)
+		if !isPack && SubtitleTrackMatchesSeasonEpisode(rel, season, episode) {
+			if hasExplicitZipEpisodeMatch(rel, season, episode) {
+				qScore += 6
+			}
+			if len(singles) < 5 {
+				singles = append(singles, rankedSubTrack{priority: prio, qualityScore: qScore, track: tr})
+			}
+		} else if isPack && len(packs) < 2 {
+			tr.Filename = fmt.Sprintf("%s [S%02dE%02d]", rel, max(1, season), max(1, episode))
+			packs = append(packs, rankedSubTrack{priority: prio, qualityScore: qScore - 4, track: tr})
+		}
+	}
+
+	out := append([]rankedSubTrack{}, singles...)
+	if len(out) < 2 && len(packs) > 0 {
+		need := 2 - len(out)
+		if need > len(packs) {
+			need = len(packs)
+		}
+		out = append(out, packs[:need]...)
+	}
+	return out
+}
+
+// FetchYIFYSubtitles fetches RU/EN subtitle ZIPs for movies by IMDb ID from yifysubtitles.ch.
+func FetchYIFYSubtitles(ctx context.Context, client *http.Client, baseURL, imdbID, _ string) ([]rankedSubTrack, error) {
+	if !reValidIMDbID.MatchString(strings.TrimSpace(imdbID)) {
+		return nil, nil
+	}
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		base = "https://yifysubtitles.ch"
+	}
+	yfCtx, cancel := context.WithTimeout(ctx, 4000*time.Millisecond)
+	defer cancel()
+	body, err := doGetText(yfCtx, client, base+"/movie-imdb/"+url.PathEscape(strings.TrimSpace(imdbID)), map[string]string{
+		"User-Agent": browserSubUserAgent,
+		"Accept":     "text/html,application/xhtml+xml,*/*",
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	type yifyCand struct {
+		rating int
+		ranked rankedSubTrack
+	}
+	var ruList, enList []yifyCand
+	for _, m := range reYifyRow.FindAllStringSubmatch(body, -1) {
+		rowID := m[1]
+		rowHTML := m[2]
+		lm := reYifyLang.FindStringSubmatch(rowHTML)
+		if len(lm) < 2 {
+			continue
+		}
+		langName := strings.ToLower(strings.TrimSpace(lm[1]))
+		langCode := ""
+		switch langName {
+		case "russian":
+			langCode = "ru"
+		case "english":
+			langCode = "en"
+		default:
+			continue
+		}
+		hm := reYifyHref.FindStringSubmatch(rowHTML)
+		if len(hm) < 3 {
+			continue
+		}
+		slug := hm[2]
+		rating := 0
+		if rm := reYifyRating.FindStringSubmatch(rowHTML); len(rm) > 1 {
+			rating, _ = strconv.Atoi(rm[1])
+		}
+		release := slug
+		if relm := reYifyRelease.FindStringSubmatch(rowHTML); len(relm) > 1 {
+			if cleaned := strings.Join(strings.Fields(html.UnescapeString(relm[1])), " "); cleaned != "" {
+				release = cleaned
+			}
+		}
+		code, label, prio := normalizeSubtitleLangInfo(langCode)
+		qScore := 48 + max(0, min(15, rating))
+		cand := yifyCand{
+			rating: rating,
+			ranked: rankedSubTrack{
+				priority:     prio,
+				qualityScore: qScore,
+				exactIDMatch: true,
+				track: catalog.SubtitleTrack{
+					ID:        "yify-" + rowID,
+					Lang:      code,
+					LangLabel: label,
+					URL:       base + "/subtitle/" + slug + ".zip",
+					Filename:  release,
+					Source:    "YIFYSubtitles · ZIP",
+					Format:    "SRT",
+				},
+			},
+		}
+		if langCode == "ru" {
+			ruList = append(ruList, cand)
+		} else {
+			enList = append(enList, cand)
+		}
+	}
+
+	sort.SliceStable(ruList, func(i, j int) bool { return ruList[i].rating > ruList[j].rating })
+	sort.SliceStable(enList, func(i, j int) bool { return enList[i].rating > enList[j].rating })
+	var out []rankedSubTrack
+	for i := 0; i < len(ruList) && i < 4; i++ {
+		out = append(out, ruList[i].ranked)
+	}
+	for i := 0; i < len(enList) && i < 4; i++ {
+		out = append(out, enList[i].ranked)
+	}
+	return out, nil
 }

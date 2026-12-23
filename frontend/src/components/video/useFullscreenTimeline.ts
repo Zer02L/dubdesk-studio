@@ -1,10 +1,10 @@
-import { onBeforeUnmount, onMounted, ref, type Ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref } from 'vue';
 import type { FullscreenTimelineMode } from './FullscreenTimelineOverlay.vue';
 
 /**
  * Manages fullscreen theater toggling and scrubber-hover multi-lane timeline visibility.
  */
-export function useFullscreenTimeline(stageContainerEl: Ref<HTMLElement | null>) {
+export function useFullscreenTimeline(stageContainerEl: Ref<HTMLElement | null>, enabled?: ComputedRef<boolean>) {
   const isFullscreen = ref(false);
   const fullscreenTimelineOpen = ref(false);
   const fullscreenTimelineMode = ref<FullscreenTimelineMode>('actors');
@@ -43,7 +43,8 @@ export function useFullscreenTimeline(stageContainerEl: Ref<HTMLElement | null>)
   function handleScrubberAreaEnter(): void {
     fullscreenTimelinePointerInside = true;
     clearFullscreenTimelineHideTimer();
-    if (isFullscreen.value) {
+    const isEnabled = enabled ? enabled.value : true;
+    if (isFullscreen.value && isEnabled) {
       fullscreenTimelineOpen.value = true;
     }
   }
@@ -77,6 +78,16 @@ export function useFullscreenTimeline(stageContainerEl: Ref<HTMLElement | null>)
       fullscreenTimelineDragging = false;
       scrubberHoverSec.value = null;
     }
+  }
+
+  if (enabled) {
+    watch(enabled, (isEnabled) => {
+      if (!isEnabled) {
+        clearFullscreenTimelineHideTimer();
+        fullscreenTimelineOpen.value = false;
+        fullscreenTimelineDragging = false;
+      }
+    });
   }
 
   onMounted(() => {

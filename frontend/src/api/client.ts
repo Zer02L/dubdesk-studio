@@ -26,6 +26,7 @@ export type ProviderStatus = components['schemas']['ProviderStatus'];
 export type AudioTrackDTO = components['schemas']['AudioTrackDTO'];
 export type SubtitleStyle = components['schemas']['SubtitleStyle'];
 export type SubtitleStyleRecordDTO = components['schemas']['SubtitleStyleRecordDTO'];
+export type SubtitleSourceMetrics = components['schemas']['SubtitleSourceMetrics'];
 export type MediaAssetDTO = components['schemas']['MediaAssetDTO'];
 export type RenderJobDTO = components['schemas']['RenderJobDTO'];
 export type WorkloadReport = NonNullArrays<components['schemas']['WorkloadReport']>;
@@ -188,6 +189,12 @@ export function subtitleExportUrl(
   includeSpeaker = true
 ): string {
   return `/api/projects/${encodeURIComponent(projectId)}/subtitles/export?format=${format}&includeSpeaker=${includeSpeaker ? 'true' : 'false'}`;
+}
+
+export function characterVoiceSampleUrl(projectId: string, charId: string, index = 0, cacheBust?: string): string {
+  const qs = new URLSearchParams({ index: String(index) });
+  if (cacheBust) qs.set('v', cacheBust);
+  return `/api/projects/${encodeURIComponent(projectId)}/characters/${encodeURIComponent(charId)}/voice-sample?${qs.toString()}`;
 }
 
 export async function uploadChunkBinary(meta: PendingChunkMeta, pcm: ArrayBuffer): Promise<void> {

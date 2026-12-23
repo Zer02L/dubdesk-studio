@@ -105,9 +105,9 @@ export function normalizeSubtitleBgMode(raw?: string): 'none' | 'per-line' | 'bo
 export function normalizeSubtitleBottomOffset(raw?: number): number {
   if (raw == null || Number.isNaN(raw)) return 8;
   if (raw > 40) {
-    return Math.min(35, Math.max(2, Math.round(raw * 0.25)));
+    return Math.min(35, Math.max(0, Math.round(raw * 0.25 * 2) / 2));
   }
-  return Math.min(35, Math.max(2, Math.round(raw)));
+  return Math.min(35, Math.max(0, Math.round(raw * 2) / 2));
 }
 
 export function hexToRgba(hex: string, opacity: number): string {

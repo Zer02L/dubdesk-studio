@@ -260,7 +260,26 @@ const {
   handleScrubberAreaEnter,
   handleScrubberAreaLeave,
   handleFullscreenTimelineDragChange,
-} = useFullscreenTimeline(stageContainerEl);
+} = useFullscreenTimeline(
+  stageContainerEl,
+  computed(() => transport.showFullscreenTimeline)
+);
+
+async function handleShiftCues(deltaMs: number): Promise<void> {
+  try {
+    await projectStore.shiftAllCues(deltaMs);
+  } catch (err) {
+    toastStore.error(err instanceof Error ? err.message : 'Не удалось сдвинуть тайминги');
+  }
+}
+
+async function handleResetCueShift(): Promise<void> {
+  try {
+    await projectStore.resetCueShift();
+  } catch (err) {
+    toastStore.error(err instanceof Error ? err.message : 'Не удалось сбросить сдвиг субтитров');
+  }
+}
 
 const headerPopoverOpen = ref(false);
 const qualityPopoverOpen = ref(false);
@@ -465,7 +484,9 @@ onBeforeUnmount(() => {
         :stage-width="stageWidth"
         :stage-height="stageHeight"
         :video-aspect="videoAspect"
-        :controls-lift-px="autoHide.controlsVisible.value ? 72 : 0"
+        :controls-lift-px="
+          autoHide.controlsVisible.value && !projectStore.activeSubtitleStyle?.matchOriginalVideo ? 72 : 0
+        "
       />
 
       <!-- Auto-hiding Top HUD -->
@@ -525,7 +546,7 @@ onBeforeUnmount(() => {
             leave-to-class="opacity-0 translate-y-1"
           >
             <FullscreenTimelineOverlay
-              v-if="isFullscreen && fullscreenTimelineOpen"
+              v-if="isFullscreen && transport.showFullscreenTimeline && fullscreenTimelineOpen"
               v-model:mode="fullscreenTimelineMode"
               :current-time-sec="transport.currentTimeSec"
               :duration-sec="projectStore.durationSec"
@@ -551,7 +572,7 @@ onBeforeUnmount(() => {
             :characters="projectStore.snapshot?.characters || []"
             :selected-cue-id="projectStore.selectedCueId"
             :loop-cue-id="transport.loopCueId"
-            :suppress-tooltip="isFullscreen && fullscreenTimelineOpen"
+            :suppress-tooltip="isFullscreen && transport.showFullscreenTimeline && fullscreenTimelineOpen"
             @seek="videoTransport.seekTo"
             @select-cue="
               projectStore.selectedCueId = $event.id;
@@ -574,6 +595,9 @@ onBeforeUnmount(() => {
           "
           :is-fullscreen="isFullscreen"
           :simple-mode="!props.compactRoomMode && (props.layoutPreset === 'simple' || props.layoutPreset === 'watch')"
+          :cue-count="projectStore.snapshot?.cues.length || 0"
+          :subtitle-shift-ms="projectStore.sessionCueShiftMs"
+          :show-fullscreen-timeline="transport.showFullscreenTimeline"
           :quality-options="qualityState.options"
           :active-quality-id="qualityState.activeId"
           :quality-trigger-label="qualityState.triggerLabel"
@@ -585,6 +609,9 @@ onBeforeUnmount(() => {
           @toggle-mute="transport.toggleMuted()"
           @toggle-loop-cue="transport.toggleLoopCue(projectStore.selectedCueId)"
           @toggle-fullscreen="toggleCinema"
+          @shift-cues="handleShiftCues"
+          @reset-cue-shift="handleResetCueShift"
+          @toggle-fullscreen-timeline="transport.showFullscreenTimeline = !transport.showFullscreenTimeline"
           @select-quality="handleSelectQuality"
           @quality-popover-open-change="qualityPopoverOpen = $event"
         />

@@ -126,6 +126,7 @@ export const useProjectStore = defineStore('project', () => {
     const isSameProject = snapshot.value?.project.id === id;
     if (!isSameProject) {
       mutations.setPreviewSubtitleStyle(null);
+      mutations.resetSessionCueShift();
     }
     loading.value = true;
     error.value = '';

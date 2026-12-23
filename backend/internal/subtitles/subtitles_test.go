@@ -191,3 +191,222 @@ func TestParseASSSkipsNonSpeechAndCleansGenericSpeakers(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltinPresetsDefaultStyle(t *testing.T) {
+	presets := BuiltinPresets()
+	if len(presets) != 5 {
+		t.Fatalf("expected 5 builtin presets, got %d", len(presets))
+	}
+
+	def := presets[0]
+	if def.ID != "preset-default" || def.Name != "По умолчанию" || !def.BuiltIn {
+		t.Fatalf("unexpected default preset header: %+v", def)
+	}
+
+	st := def.Style
+	if st.TextColorFromActor == nil || !*st.TextColorFromActor {
+		t.Fatalf("expected TextColorFromActor=true, got %v", st.TextColorFromActor)
+	}
+	if st.ShadowColorFromActor == nil || *st.ShadowColorFromActor {
+		t.Fatalf("expected ShadowColorFromActor=false, got %v", st.ShadowColorFromActor)
+	}
+
+	want := SubtitleStyle{
+		FontFamily:            "Montserrat",
+		FontSize:              31,
+		FontWeight:            700,
+		LetterSpacing:         0.3,
+		LineHeight:            1.35,
+		TextColor:             "#deddda",
+		TextColorFromActor:    st.TextColorFromActor,
+		TextAlign:             "center",
+		BottomOffset:          9,
+		MaxWidthPercent:       78,
+		ShowSpeakerName:       false,
+		SpeakerColorFromTrack: false,
+		ShowSecondaryLang:     false,
+		OutlineEnabled:        true,
+		OutlineWidth:          2,
+		OutlineColor:          "#0D0F13",
+		ShadowEnabled:         false,
+		ShadowColor:           "#ff7800",
+		ShadowColorFromActor:  st.ShadowColorFromActor,
+		ShadowOpacity:         0.95,
+		ShadowOffsetX:         1,
+		ShadowOffsetY:         2,
+		ShadowBlur:            8,
+		BgMode:                "box",
+		BgColor:               "#000000",
+		BgOpacity:             0.9,
+		BgPaddingX:            12,
+		BgPaddingY:            6,
+		BgRadius:              4,
+		BgBlur:                0,
+	}
+	if st != want {
+		t.Fatalf("default style mismatch:\ngot:  %+v\nwant: %+v", st, want)
+	}
+
+	wantRest := []string{"preset-anime", "preset-cinema", "preset-streaming", "preset-teleprompter"}
+	for i, id := range wantRest {
+		if presets[i+1].ID != id {
+			t.Fatalf("presets[%d].ID = %q, want %q", i+1, presets[i+1].ID, id)
+		}
+	}
+}
+
+func TestParseSRTFiltersNonSpeakerColonPrefixes(t *testing.T) {
+	srt := strings.Join([]string{
+		"1",
+		"00:00:01,000 --> 00:00:03,000",
+		"Глава 5: «Фантом»",
+		"",
+		"2",
+		"00:00:04,000 --> 00:00:06,000",
+		"ДАЛЕЕ: Глава 6",
+		"",
+		"3",
+		"00:00:07,000 --> 00:00:09,000",
+		"Развеять их просто:",
+		"",
+		"4",
+		"00:00:10,000 --> 00:00:12,000",
+		"Фрирен сказала: привет",
+		"",
+		"5",
+		"00:00:13,000 --> 00:00:15,000",
+		"Spike: Привет, Джет!",
+		"",
+		"6",
+		"00:00:16,000 --> 00:00:18,000",
+		"Spike Spiegel: Я дома.",
+		"",
+	}, "\n")
+
+	res, err := Parse([]byte(srt), "utf-8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Cues) != 6 {
+		t.Fatalf("expected 6 cues, got %d: %+v", len(res.Cues), res.Cues)
+	}
+	for i, wantText := range []string{"Глава 5: «Фантом»", "ДАЛЕЕ: Глава 6", "Развеять их просто:", "Фрирен сказала: привет"} {
+		if res.Cues[i].Speaker != "" || res.Cues[i].Text != wantText {
+			t.Fatalf("cue %d: got speaker=%q text=%q, want speaker=\"\" text=%q", i, res.Cues[i].Speaker, res.Cues[i].Text, wantText)
+		}
+	}
+	if res.Cues[4].Speaker != "Spike" || res.Cues[4].Text != "Привет, Джет!" {
+		t.Fatalf("cue 4: unexpected speaker/text: %+v", res.Cues[4])
+	}
+	if res.Cues[5].Speaker != "Spike Spiegel" || res.Cues[5].Text != "Я дома." {
+		t.Fatalf("cue 5: unexpected speaker/text: %+v", res.Cues[5])
+	}
+}
+
+func TestExtractASSSourceMetrics(t *testing.T) {
+	ass1080 := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"PlayResX: 1920",
+		"PlayResY: 1080",
+		"[V4+ Styles]",
+		"Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+		"Style: Основной-сверху,Tahoma,66,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,2,2,8,30,30,60,204",
+		"Style: Основной,Tahoma,66,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,2,2,2,30,30,60,204",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Основной,Фрирен,0,0,0,,Привет.",
+	}, "\n")
+
+	m1080 := ExtractASSSourceMetrics([]byte(ass1080))
+	if m1080 == nil {
+		t.Fatal("expected non-nil metrics for 1080p ASS")
+	}
+	if m1080.PlayResY != 1080 || m1080.FontSize != 66 || m1080.MarginV != 60 || m1080.DubDeskSize != 37 || m1080.BottomOffset != 5.5 || m1080.LineHeight != 1.22 {
+		t.Fatalf("unexpected 1080p ASS metrics: %+v", m1080)
+	}
+
+	ass720 := strings.Join([]string{
+		"[Script Info]",
+		"PlayResY: 720",
+		"[V4+ Styles]",
+		"Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+		"Style: Default,Arial,44,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,2,2,2,30,30,36,204",
+	}, "\n")
+
+	m720 := ExtractASSSourceMetrics([]byte(ass720))
+	if m720 == nil {
+		t.Fatal("expected non-nil metrics for 720p ASS")
+	}
+	if m720.PlayResY != 720 || m720.FontSize != 66 || m720.MarginV != 54 || m720.DubDeskSize != 37 || m720.BottomOffset != 5.0 {
+		t.Fatalf("unexpected 720p ASS metrics: %+v", m720)
+	}
+
+	plainSRT := "1\n00:00:01,000 --> 00:00:03,000\nПривет, мир!\n"
+	if got := ExtractASSSourceMetrics([]byte(plainSRT)); got != nil {
+		t.Fatalf("expected nil metrics for SRT, got %+v", got)
+	}
+
+	st := BuiltinPresets()[0].Style
+	st.BottomOffset = 0.5
+	exported := ExportASS("SubOffset", []Cue{{StartMs: 0, EndMs: 1000, Text: "Тест"}}, st)
+	if !strings.Contains(exported, ",2,60,60,5,1") {
+		t.Fatalf("expected ExportASS MarginV=5 for BottomOffset=0.5, got:\n%s", exported)
+	}
+}
+
+func TestBuiltinPresetCinemaStyle(t *testing.T) {
+	presets := BuiltinPresets()
+	cinema := presets[2]
+	if cinema.ID != "preset-cinema" || cinema.Name != "Кинотеатр" || !cinema.BuiltIn {
+		t.Fatalf("unexpected cinema preset header: %+v", cinema)
+	}
+
+	st := cinema.Style
+	if st.TextColorFromActor == nil || !*st.TextColorFromActor {
+		t.Fatalf("expected TextColorFromActor=true, got %v", st.TextColorFromActor)
+	}
+	if st.ShadowColorFromActor == nil || *st.ShadowColorFromActor {
+		t.Fatalf("expected ShadowColorFromActor=false, got %v", st.ShadowColorFromActor)
+	}
+	if st.MatchOriginalVideo == nil || !*st.MatchOriginalVideo {
+		t.Fatalf("expected MatchOriginalVideo=true, got %v", st.MatchOriginalVideo)
+	}
+
+	want := SubtitleStyle{
+		FontFamily:            "Montserrat",
+		FontSize:              26,
+		FontWeight:            700,
+		LetterSpacing:         0.3,
+		LineHeight:            1.22,
+		TextColor:             "#deddda",
+		TextColorFromActor:    st.TextColorFromActor,
+		TextAlign:             "center",
+		BottomOffset:          7,
+		MaxWidthPercent:       96,
+		ShowSpeakerName:       false,
+		SpeakerColorFromTrack: false,
+		ShowSecondaryLang:     false,
+		OutlineEnabled:        true,
+		OutlineWidth:          2,
+		OutlineColor:          "#0D0F13",
+		ShadowEnabled:         false,
+		ShadowColor:           "#ff7800",
+		ShadowColorFromActor:  st.ShadowColorFromActor,
+		ShadowOpacity:         0.95,
+		ShadowOffsetX:         1,
+		ShadowOffsetY:         2,
+		ShadowBlur:            8,
+		BgMode:                "box",
+		BgColor:               "#000000",
+		BgOpacity:             0.95,
+		BgPaddingX:            12,
+		BgPaddingY:            6,
+		BgRadius:              4,
+		BgBlur:                0,
+		MatchOriginalVideo:    st.MatchOriginalVideo,
+	}
+	if st != want {
+		t.Fatalf("cinema style mismatch:\ngot:  %+v\nwant: %+v", st, want)
+	}
+}

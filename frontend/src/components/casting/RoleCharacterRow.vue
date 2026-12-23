@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Trash2, Volume2, VolumeX } from '@lucide/vue';
+import { Loader2, Play, Square, Trash2, Volume2, VolumeX } from '@lucide/vue';
 import { proxiedImageUrl, type ActorDTO, type CharacterDTO } from '../../api/client';
 import { GENDER_META } from '../../utils/studioConstants';
 
@@ -12,9 +12,23 @@ const props = withDefaults(
     isMain: boolean;
     isHighDialogue: boolean;
     compact?: boolean;
+    voiceCanPlay?: boolean;
+    voiceDisabledReason?: string;
+    voicePlaying?: boolean;
+    voiceLoading?: boolean;
+    voiceSampleIndex?: number;
+    voiceSampleTotal?: number;
+    voiceProgress?: number;
   }>(),
   {
     compact: false,
+    voiceCanPlay: false,
+    voiceDisabledReason: '',
+    voicePlaying: false,
+    voiceLoading: false,
+    voiceSampleIndex: 0,
+    voiceSampleTotal: 0,
+    voiceProgress: 0,
   }
 );
 
@@ -25,7 +39,20 @@ const emit = defineEmits<{
   (e: 'assign-actor', charId: string, actorId: string): void;
   (e: 'toggle-mute', charId: string, muted: boolean): void;
   (e: 'delete', charId: string): void;
+  (e: 'play-voice', charId: string): void;
+  (e: 'next-voice', charId: string): void;
 }>();
+
+const effectiveSampleTotal = computed(() =>
+  props.voiceSampleTotal > 0 ? props.voiceSampleTotal : Math.min(3, Math.max(0, props.cueCount))
+);
+
+const voicePlayTitle = computed(() => {
+  if (props.voiceLoading) return 'Загрузка примера голоса…';
+  if (props.voicePlaying) return `Остановить пример голоса: ${props.character.name}`;
+  if (!props.voiceCanPlay && props.voiceDisabledReason) return props.voiceDisabledReason;
+  return `Прослушать голос: ${props.character.name}`;
+});
 
 const assignedActor = computed(() =>
   props.character.actor_id ? props.actors.find((act) => act.id === props.character.actor_id) || null : null
@@ -132,6 +159,38 @@ const metaText = computed(() => props.character.note || props.character.aliases?
           <span class="rounded-md bg-surface px-2 py-0.5 font-mono-tabular text-xs font-medium text-ink-muted">
             {{ props.cueCount }} репл.
           </span>
+
+          <div
+            v-if="props.cueCount > 0"
+            class="inline-flex items-center overflow-hidden rounded-md border bg-canvas font-mono-tabular text-xs"
+            :class="props.voicePlaying ? 'border-teal/60 text-teal' : 'border-hairline text-ink-muted'"
+          >
+            <button
+              type="button"
+              data-testid="voice-sample-play"
+              :title="voicePlayTitle"
+              :aria-label="voicePlayTitle"
+              :disabled="!props.voiceCanPlay && !props.voicePlaying && !props.voiceLoading"
+              class="flex items-center gap-1 px-2 py-0.5 transition-colors hover:text-teal disabled:opacity-40"
+              @click="emit('play-voice', props.character.id)"
+            >
+              <Loader2 v-if="props.voiceLoading" class="h-3 w-3 animate-spin" />
+              <Square v-else-if="props.voicePlaying" class="h-3 w-3 fill-current" />
+              <Play v-else class="h-3 w-3 fill-current" />
+            </button>
+            <button
+              v-if="effectiveSampleTotal > 1"
+              type="button"
+              data-testid="voice-sample-next"
+              :title="props.voiceDisabledReason || 'Следующая реплика персонажа'"
+              :aria-label="`Следующий пример голоса ${props.character.name}`"
+              :disabled="!props.voiceCanPlay && !props.voicePlaying && !props.voiceLoading"
+              class="border-l border-hairline px-1.5 py-0.5 text-[11px] font-semibold transition-colors hover:bg-surface hover:text-ink disabled:opacity-40"
+              @click="emit('next-voice', props.character.id)"
+            >
+              {{ props.voiceSampleIndex + 1 }}/{{ effectiveSampleTotal }}
+            </button>
+          </div>
         </div>
 
         <p v-if="metaText" :title="metaText" class="line-clamp-2 text-xs leading-relaxed text-ink-muted">
@@ -265,6 +324,51 @@ const metaText = computed(() => props.character.note || props.character.aliases?
       >
         {{ props.cueCount }} репл.
       </span>
+
+      <!-- Bottom-right: character voice sample pill -->
+      <div
+        v-if="props.cueCount > 0"
+        class="absolute right-1.5 bottom-1.5 z-10 flex items-center overflow-hidden rounded border bg-canvas/85 font-mono-tabular text-[11px] leading-tight font-semibold backdrop-blur-xs transition-colors"
+        :class="props.voicePlaying ? 'border-teal/70 text-teal' : 'border-hairline/80 text-ink'"
+      >
+        <button
+          type="button"
+          data-testid="voice-sample-play"
+          :title="voicePlayTitle"
+          :aria-label="voicePlayTitle"
+          :disabled="!props.voiceCanPlay && !props.voicePlaying && !props.voiceLoading"
+          class="flex items-center justify-center px-1.5 py-0.5 transition-colors hover:bg-canvas hover:text-teal disabled:opacity-40"
+          @click="emit('play-voice', props.character.id)"
+        >
+          <Loader2 v-if="props.voiceLoading" class="h-3 w-3 animate-spin" />
+          <Square v-else-if="props.voicePlaying" class="h-3 w-3 fill-current" />
+          <Play v-else class="h-3 w-3 fill-current" />
+        </button>
+        <button
+          v-if="effectiveSampleTotal > 1"
+          type="button"
+          data-testid="voice-sample-next"
+          :title="props.voiceDisabledReason || 'Следующая реплика персонажа'"
+          :aria-label="`Следующий пример голоса ${props.character.name}`"
+          :disabled="!props.voiceCanPlay && !props.voicePlaying && !props.voiceLoading"
+          class="border-l border-hairline/70 px-1.5 py-0.5 text-[10px] text-ink-muted transition-colors hover:bg-canvas hover:text-ink disabled:opacity-40"
+          @click="emit('next-voice', props.character.id)"
+        >
+          {{ props.voiceSampleIndex + 1 }}/{{ effectiveSampleTotal }}
+        </button>
+      </div>
+
+      <!-- GPU-composited voice sample progress bar -->
+      <div
+        v-if="props.voicePlaying"
+        class="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-0.5 bg-canvas/60"
+        aria-hidden="true"
+      >
+        <div
+          class="h-full w-full origin-left bg-teal"
+          :style="{ transform: `scaleX(${Math.max(0, Math.min(1, props.voiceProgress))})` }"
+        />
+      </div>
     </div>
 
     <!-- Compact card body -->

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -89,20 +90,39 @@ func (s *Server) handleSubtitleImport(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+var workingSubtitleExts = []string{"ass", "ssa", "srt", "vtt", "csv", "txt"}
+
 func (s *Server) importParsedSubtitles(ctx context.Context, proj sqlc.Project, parsed subtitles.ParseResult, rawBytes []byte, asSecondary bool) error {
-	// Save raw working subtitle copy into subtitles/working.ass or source_ru.ass on disk.
-	subRel := "subtitles/working." + parsed.Format
-	if parsed.Format == "unknown" {
-		subRel = "subtitles/working.txt"
+	ext := parsed.Format
+	if ext == "" || ext == "unknown" {
+		ext = "txt"
 	}
+	if asSecondary {
+		if fullPath, err := s.deps.ProjectFS.Resolve(proj.FolderName, "subtitles/secondary."+ext); err == nil {
+			_ = store.AtomicWriteFile(fullPath, rawBytes, 0o644)
+		}
+		return s.importSecondarySubtitles(ctx, proj.ID, parsed)
+	}
+
+	// Remove stale working.* files of other extensions so the primary file is unambiguous.
+	for _, oldExt := range workingSubtitleExts {
+		if oldExt == ext {
+			continue
+		}
+		if oldPath, err := s.deps.ProjectFS.Resolve(proj.FolderName, "subtitles/working."+oldExt); err == nil {
+			_ = os.Remove(oldPath)
+		}
+	}
+	subRel := "subtitles/working." + ext
 	if fullPath, err := s.deps.ProjectFS.Resolve(proj.FolderName, subRel); err == nil {
 		_ = store.AtomicWriteFile(fullPath, rawBytes, 0o644)
 	}
 
-	if asSecondary {
-		return s.importSecondarySubtitles(ctx, proj.ID, parsed)
+	if err := s.importPrimarySubtitles(ctx, proj, parsed); err != nil {
+		return err
 	}
-	return s.importPrimarySubtitles(ctx, proj, parsed)
+	s.clearVoiceSampleCache(proj.FolderName)
+	return nil
 }
 
 func (s *Server) importSecondarySubtitles(ctx context.Context, projectID string, parsed subtitles.ParseResult) error {
@@ -176,11 +196,13 @@ func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, 
 
 		// Pre-collect dialogue cues per cleaned speaker name so gender inference
 		// and Main/Supporting role classification use the character's full episode lines.
+		explicitSpeakerCount := 0
 		speakerCues := make(map[string][]casting.Cue)
 		for _, c := range parsed.Cues {
-			if c.Speaker == "" {
+			if strings.TrimSpace(c.Speaker) == "" {
 				continue
 			}
+			explicitSpeakerCount++
 			cleanSp, _, _ := subtitles.CleanSpeakerLabel(c.Speaker)
 			key := strings.ToLower(strings.TrimSpace(cleanSp))
 			if key == "" {
@@ -223,13 +245,15 @@ func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, 
 			return nil
 		}
 
+		unattributedTrack := len(parsed.Cues) >= 10 && explicitSpeakerCount*100 < len(parsed.Cues)*15
 		uniqueCharCount := len(existingChars)
 		autoIdx := 0
 		prevCharID := ""
 		maxEndMs := proj.DurationMs
 		for i, c := range parsed.Cues {
 			var charID string
-			if c.Speaker != "" {
+			switch {
+			case c.Speaker != "":
 				cleanSp, genderHint, isGeneric := subtitles.CleanSpeakerLabel(c.Speaker)
 				var hit *sqlc.Character
 
@@ -316,7 +340,17 @@ func (s *Server) importPrimarySubtitles(ctx context.Context, proj sqlc.Project, 
 					}
 					charID = hit.ID
 				}
-			} else {
+			case unattributedTrack:
+				if hit := findSelfIntroMatch(c.Text, matcher); hit != nil {
+					charID = hit.ID
+					for pi, pc := range episodePool {
+						if pc.ID == hit.ID {
+							autoIdx = pi
+							break
+						}
+					}
+				}
+			default:
 				if err := ensureFallbackPool(); err != nil {
 					return err
 				}

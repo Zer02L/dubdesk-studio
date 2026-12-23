@@ -1,22 +1,28 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import {
   AlertCircle,
+  AudioLines,
   CheckCircle2,
   Loader2,
   MoreHorizontal,
   Plus,
   RefreshCw,
   Search,
+  SkipForward,
   Sparkles,
+  Square,
   UserPlus,
   Wand2,
 } from '@lucide/vue';
 import type { CharacterDTO } from '../../api/client';
 import { useDismissible } from '../../composables/useDismissible';
+import { useProjectStore } from '../../stores/project';
+import { formatTimecode } from '../../utils/studioConstants';
 import AnidbCharacterSearchPanel from './AnidbCharacterSearchPanel.vue';
 import CharacterAvatarGalleryModal from './CharacterAvatarGalleryModal.vue';
 import RoleCharacterRow from './RoleCharacterRow.vue';
+import { useCharacterVoiceSamples } from './useCharacterVoiceSamples';
 import { useRoleAssignment } from './useRoleAssignment';
 
 const props = withDefaults(
@@ -75,6 +81,12 @@ const {
   runAutoBalance,
   pullCharacters,
 } = useRoleAssignment();
+
+const projectStore = useProjectStore();
+const voiceSamples = useCharacterVoiceSamples();
+const speakingCharIds = computed(() =>
+  characters.value.filter((ch) => (cueCountByChar.value.get(ch.id) || 0) > 0).map((ch) => ch.id)
+);
 
 function runToolAction(action: () => void | Promise<void>): void {
   toolsMenuOpen.value = false;
@@ -184,6 +196,22 @@ function runToolAction(action: () => void | Promise<void>): void {
             <button
               type="button"
               role="menuitem"
+              :disabled="
+                !voiceSamples.canPlay.value || speakingCharIds.length === 0 || voiceSamples.batchState.value.active
+              "
+              :title="
+                voiceSamples.disabledReason.value || 'Заранее нарезать по 1 примеру голоса для всех персонажей серии'
+              "
+              class="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium text-ink transition-colors hover:bg-elevated disabled:opacity-40"
+              @click="runToolAction(() => voiceSamples.prepareAllSamples(speakingCharIds))"
+            >
+              <AudioLines class="h-3.5 w-3.5 shrink-0 text-teal" />
+              <span>Подготовить примеры голосов</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
               :disabled="catalogStore.charactersLoading"
               class="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium text-ink transition-colors hover:bg-elevated disabled:opacity-40"
               @click="runToolAction(pullCharacters)"
@@ -228,6 +256,86 @@ function runToolAction(action: () => void | Promise<void>): void {
     >
       <Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin" />
       <span>Подтягиваем каст текущей серии (AniDB · Shikimori · AniList · TVmaze)...</span>
+    </div>
+
+    <!-- Unattributed subtitles warning banner -->
+    <div
+      v-if="voiceSamples.subtitlesUnattributed.value && (projectStore.snapshot?.cues.length || 0) > 0"
+      data-testid="voice-samples-unattributed-banner"
+      class="flex items-start gap-2 rounded-lg border border-amber/40 bg-amber/10 px-2.5 py-2 text-xs text-amber"
+    >
+      <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+      <span>
+        В загруженных субтитрах нет имён персонажей — примеры голосов недоступны, пока не выбраны субтитры с ролями (ASS
+        в «Субтитры команд») или не назначены реплики персонажам на таймлайне.
+        <template v-if="voiceSamples.subtitlesLegacyGuessed.value">
+          Текущие привязки ролей расставлены автоматически и являются приблизительными.
+        </template>
+      </span>
+    </div>
+
+    <!-- Batch voice sample pre-generation banner -->
+    <div
+      v-if="voiceSamples.batchState.value.active"
+      data-testid="voice-sample-batch-banner"
+      class="flex items-center justify-between gap-2 rounded-lg border border-teal/35 bg-teal/10 px-2.5 py-1.5 text-xs text-teal"
+    >
+      <div class="flex min-w-0 items-center gap-2">
+        <Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin" />
+        <span class="truncate font-mono-tabular">
+          Подготовка голосов: {{ voiceSamples.batchState.value.done }}/{{ voiceSamples.batchState.value.total }}
+        </span>
+      </div>
+      <button
+        type="button"
+        class="shrink-0 rounded border border-teal/50 bg-canvas/70 px-2 py-0.5 text-[11px] font-semibold text-teal hover:bg-canvas"
+        @click="voiceSamples.cancelBatch()"
+      >
+        Остановить
+      </button>
+    </div>
+
+    <!-- Active voice sample playback bar -->
+    <div
+      v-if="voiceSamples.activeSampleMeta.value"
+      data-testid="voice-sample-now-playing"
+      class="flex items-center gap-2 rounded-lg border border-teal/40 bg-elevated px-2.5 py-1.5 text-xs"
+    >
+      <button
+        type="button"
+        title="Остановить пример голоса"
+        aria-label="Остановить пример голоса"
+        class="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-teal/50 bg-teal/15 text-teal hover:bg-teal/25"
+        @click="voiceSamples.stop()"
+      >
+        <Square class="h-3 w-3 fill-current" />
+      </button>
+      <span class="shrink-0 font-bold text-ink">{{ voiceSamples.activeSampleMeta.value.charName }}</span>
+      <span class="shrink-0 rounded bg-canvas px-1.5 py-0.5 font-mono-tabular text-[11px] text-teal">
+        {{ voiceSamples.activeSampleMeta.value.index + 1 }}/{{ voiceSamples.activeSampleMeta.value.total }}
+      </span>
+      <span class="shrink-0 font-mono-tabular text-[11px] text-ink-muted">
+        {{ formatTimecode(voiceSamples.activeSampleMeta.value.startMs) }}
+      </span>
+      <span class="min-w-0 flex-1 truncate text-ink-muted" :title="voiceSamples.activeSampleMeta.value.text">
+        {{ voiceSamples.activeSampleMeta.value.text }}
+      </span>
+      <button
+        v-if="voiceSamples.activeSampleMeta.value.total > 1"
+        type="button"
+        title="Следующая реплика"
+        aria-label="Следующая реплика примера голоса"
+        class="flex shrink-0 items-center gap-1 rounded border border-hairline bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink-muted hover:border-teal/50 hover:text-ink"
+        @click="
+          voiceSamples.cycleSample(
+            voiceSamples.activeSampleMeta.value.charId,
+            cueCountByChar.get(voiceSamples.activeSampleMeta.value.charId) || voiceSamples.activeSampleMeta.value.total
+          )
+        "
+      >
+        <SkipForward class="h-3 w-3" />
+        <span>Ещё</span>
+      </button>
     </div>
 
     <!-- Hint banner if no actors exist yet -->
@@ -384,12 +492,21 @@ function runToolAction(action: () => void | Promise<void>): void {
             :is-main="isMainRole(ch.role)"
             :is-high-dialogue="isHighDialogueInEpisode(ch.id)"
             :compact="props.compact"
+            :voice-can-play="voiceSamples.canPlay.value"
+            :voice-disabled-reason="voiceSamples.disabledReason.value"
+            :voice-playing="voiceSamples.playingCharId.value === ch.id"
+            :voice-loading="voiceSamples.loadingCharId.value === ch.id"
+            :voice-sample-index="voiceSamples.activeIndexByChar.value[ch.id] ?? 0"
+            :voice-sample-total="voiceSamples.totalByChar.value[ch.id] ?? 0"
+            :voice-progress="voiceSamples.playingCharId.value === ch.id ? voiceSamples.progress.value : 0"
             @open-gallery="galleryChar = $event"
             @set-role="(cid, role) => patchCharacter(cid, { role })"
             @set-gender="(cid, gender) => patchCharacter(cid, { gender })"
             @assign-actor="(cid, actorId) => patchCharacter(cid, { actor_id: actorId })"
             @toggle-mute="(cid, muted) => patchCharacter(cid, { muted })"
             @delete="deleteCharacter"
+            @play-voice="voiceSamples.playSample($event)"
+            @next-voice="(cid) => voiceSamples.cycleSample(cid, cueCountByChar.get(cid) || 1)"
           />
         </div>
       </div>

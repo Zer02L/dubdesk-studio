@@ -6,11 +6,27 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
 )
+
+var reNumericSubID = regexp.MustCompile(`^\d+$`)
+
+func rewriteOpenSubtitlesDownloadURL(rawURL, idSubtitleFile string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return rawURL
+	}
+	host := strings.ToLower(u.Hostname())
+	id := strings.TrimSpace(idSubtitleFile)
+	if (host == "dl.opensubtitles.org" || strings.HasSuffix(host, ".opensubtitles.org")) && reNumericSubID.MatchString(id) {
+		return "https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/" + id
+	}
+	return rawURL
+}
 
 // OpenSubtitles implements CatalogProvider subtitle search using OpenSubtitles v3 Stremio / REST API.
 type OpenSubtitles struct {
@@ -139,7 +155,7 @@ func (o *OpenSubtitles) Subtitles(ctx context.Context, q catalog.SubtitleQuery) 
 					ID:        "os:" + row.IDSubtitleFile,
 					Lang:      lang,
 					LangLabel: langLabel(lang),
-					URL:       row.SubDownloadLink,
+					URL:       rewriteOpenSubtitlesDownloadURL(row.SubDownloadLink, row.IDSubtitleFile),
 					Filename:  row.SubFileName,
 					Source:    "OpenSubtitles REST",
 					Downloads: parseFlexJSONInt(row.SubDownloadsCnt),

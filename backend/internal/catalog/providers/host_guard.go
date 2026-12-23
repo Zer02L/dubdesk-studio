@@ -39,6 +39,9 @@ var strictHostRules = map[string]hostRule{
 	"anime-365.ru":           {rps: 3.0, burst: 2, maxConcurrent: 2},
 	"opensubtitles.org":      {rps: 2.5, burst: 2, maxConcurrent: 2},
 	"rest.opensubtitles.org": {rps: 2.5, burst: 2, maxConcurrent: 2},
+	"subs5.strem.io":         {rps: 4.0, burst: 4, maxConcurrent: 4},
+	"subf2m.co":              {rps: 2.5, burst: 2, maxConcurrent: 2},
+	"yifysubtitles.ch":       {rps: 2.5, burst: 2, maxConcurrent: 2},
 }
 
 var defaultExternalHostRule = hostRule{rps: 4.0, burst: 3, maxConcurrent: 3}

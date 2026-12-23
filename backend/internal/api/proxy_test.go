@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -11,12 +12,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/dubdesk/dubdesk-studio/backend/internal/catalog"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/media"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/proc"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/store"
+	"github.com/dubdesk/dubdesk-studio/backend/internal/store/sqlc"
 	"github.com/dubdesk/dubdesk-studio/backend/internal/subtitles"
 )
 
@@ -886,5 +894,189 @@ func TestHandleDiscordWebhookRelay(t *testing.T) {
 	}
 	if strings.Contains(body, "missing_tok_123") {
 		t.Fatalf("error body must not leak webhook token: %s", body)
+	}
+}
+
+func TestCharacterVoiceSampleOnlineDASHRefererAndQueryToken(t *testing.T) {
+	ffmpegPath, ffprobePath := media.NewDetector("", "").ResolvePaths()
+	if ffmpegPath == "" || ffprobePath == "" {
+		if os.Getenv("DUBDESK_REQUIRE_FFMPEG") == "1" {
+			t.Fatal("DUBDESK_REQUIRE_FFMPEG=1 but ffmpeg/ffprobe not found")
+		}
+		t.Skip("ffmpeg/ffprobe unavailable; skipping DASH voice sample regression test")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	tmp := t.TempDir()
+	segDir := filepath.Join(tmp, "dash_segs")
+	if err := os.MkdirAll(segDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gen := exec.CommandContext(ctx, ffmpegPath,
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=4",
+		"-c:a", "aac", "-b:a", "96k",
+		"-f", "hls", "-hls_time", "4", "-hls_playlist_type", "vod",
+		"-hls_segment_type", "fmp4",
+		"-hls_fmp4_init_filename", "init-stream1.m4s",
+		"-hls_segment_filename", filepath.Join(segDir, "chunk-stream1-%05d.m4s"),
+		filepath.Join(segDir, "index.m3u8"),
+	)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Fatalf("failed generating fMP4 audio segment: %v (%s)", err, string(out))
+	}
+	initBytes, err := os.ReadFile(filepath.Join(segDir, "init-stream1.m4s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	segBytes, err := os.ReadFile(filepath.Join(segDir, "chunk-stream1-00001.m4s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const mpdURL = "https://old.tut-video.net/static13/video/test/1080.mpd"
+	mpdBody := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<MPD mediaPresentationDuration="PT4S">
+  <Period>
+    <AdaptationSet contentType="video" mimeType="video/mp4">
+      <Representation id="0" width="1920" height="1080" bandwidth="2000000">
+        <SegmentTemplate timescale="1000" duration="4000" startNumber="1" initialization="init-stream0.m4s?tok=vinit" media="chunk-stream0-$Number%05d$.m4s?tok=vseg"/>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="jpn">
+      <Representation id="1" codecs="mp4a.40.2" bandwidth="128000">
+        <SegmentTemplate timescale="1000" duration="4000" startNumber="1" initialization="init-stream1.m4s?tok=init1" media="chunk-stream1-$Number%05d$.m4s?tok=seg1"/>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>`)
+
+	var mu sync.Mutex
+	seenMPD := false
+	seenSeg := false
+	db, err := store.Open(ctx, filepath.Join(tmp, "dubdesk.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	pfs, err := store.NewProjectFS(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sup := proc.NewSupervisor()
+	defer func() { _ = sup.Shutdown(context.Background()) }()
+	me := media.NewDetector(ffmpegPath, ffprobePath)
+	me.SetDataDir(tmp)
+
+	srv := NewServer(Dependencies{
+		Version:    "test",
+		DataDir:    tmp,
+		DB:         db,
+		ProjectFS:  pfs,
+		Supervisor: sup,
+		MediaEnv:   me,
+	})
+	srv.mediaStreamClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Header.Get("Referer") != "https://player.aksor.tv/" || r.Header.Get("User-Agent") != proxyBrowserUserAgent {
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Header:     http.Header{"Content-Type": {"text/plain"}},
+					Body:       io.NopCloser(strings.NewReader("missing referer or user-agent")),
+					Request:    r,
+				}, nil
+			}
+			switch r.URL.Path {
+			case "/static13/video/test/1080.mpd":
+				mu.Lock()
+				seenMPD = true
+				mu.Unlock()
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"application/dash+xml"}},
+					Body:       io.NopCloser(bytes.NewReader(mpdBody)),
+					Request:    r,
+				}, nil
+			case "/static13/video/test/init-stream1.m4s":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"audio/mp4"}},
+					Body:       io.NopCloser(bytes.NewReader(initBytes)),
+					Request:    r,
+				}, nil
+			case "/static13/video/test/chunk-stream1-00001.m4s":
+				mu.Lock()
+				seenSeg = true
+				mu.Unlock()
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"audio/mp4"}},
+					Body:       io.NopCloser(bytes.NewReader(segBytes)),
+					Request:    r,
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Header:     http.Header{"Content-Type": {"text/plain"}},
+					Body:       io.NopCloser(strings.NewReader("not found: " + r.URL.String())),
+					Request:    r,
+				}, nil
+			}
+		}),
+	}
+
+	if _, err := pfs.EnsureLayout("dash_test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteQ.CreateProject(ctx, sqlc.CreateProjectParams{
+		ID: "proj-dash", Slug: "dash_test", FolderName: "dash_test", TitleRu: "DASH Test",
+		FpsNum: 24000, FpsDen: 1001, DurationMs: 10000, CreatedAt: 1, UpdatedAt: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteQ.CreateCharacter(ctx, sqlc.CreateCharacterParams{
+		ID: "char-1", ProjectID: "proj-dash", Name: "Фрирен", Role: "Main", Gender: "female", AliasesJson: "[]",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteQ.CreateCue(ctx, sqlc.CreateCueParams{
+		ID: "cue-1", ProjectID: "proj-dash", StartMs: 500, EndMs: 3000,
+		Text: "Тестовая реплика из DASH потока", Status: "pending",
+		CharacterID: sql.NullString{String: "char-1", Valid: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteQ.CreateMediaAsset(ctx, sqlc.CreateMediaAssetParams{
+		ID: "media-dash", ProjectID: "proj-dash", Kind: "online_stream",
+		RelPath: mpdURL, CodecInfoJson: `{"kind":"hls"}`, CreatedAt: 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	res, err := http.Get(ts.URL + "/api/projects/proj-dash/characters/char-1/voice-sample?index=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for DASH voice sample, got %d: %s", res.StatusCode, string(body))
+	}
+	if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "audio/mp4") {
+		t.Fatalf("expected audio/mp4, got %q", ct)
+	}
+	if len(body) < 256 {
+		t.Fatalf("expected valid m4a payload >= 256 bytes, got %d", len(body))
+	}
+	mu.Lock()
+	okMPD, okSeg := seenMPD, seenSeg
+	mu.Unlock()
+	if !okMPD || !okSeg {
+		t.Fatalf("expected MPD and segment fetched with Referer header, seenMPD=%v seenSeg=%v", okMPD, okSeg)
 	}
 }

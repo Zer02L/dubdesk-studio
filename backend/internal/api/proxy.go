@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -159,6 +160,7 @@ func (s *Server) handleProxyMedia(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			w.Header().Set("Content-Length", strconv.Itoa(len(hlsBytes)))
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 			w.WriteHeader(resp.StatusCode)
@@ -181,6 +183,7 @@ func (s *Server) handleProxyMedia(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			w.Header().Set("Content-Length", strconv.Itoa(len(rewritten)))
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 			w.WriteHeader(resp.StatusCode)

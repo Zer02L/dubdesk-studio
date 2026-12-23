@@ -19,6 +19,7 @@ func (s *Server) registerCastingRoutes() {
 	s.registerCastingActorRoutes()
 	s.registerCastingCharacterRoutes()
 	s.registerCastingAnalysisRoutes()
+	s.router.Get("/api/projects/{id}/characters/{charId}/voice-sample", s.handleCharacterVoiceSample)
 }
 
 func (s *Server) registerCastingActorRoutes() {

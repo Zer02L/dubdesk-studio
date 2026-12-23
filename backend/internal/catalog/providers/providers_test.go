@@ -1,6 +1,7 @@
 package providers_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -2180,5 +2181,387 @@ func TestVideoDiscoveryWaitsForYummyAnimeDefault(t *testing.T) {
 	}
 	if !sawAnisub {
 		t.Fatalf("expected anisubtv retained after ru_yummyanime, got %+v", sources)
+	}
+}
+
+func TestFrierenExactIDPreservationAndTrack05(t *testing.T) {
+	ruASS := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Default,Штарк,0,0,0,,Так это был след от ваших тренировок?",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Default,Фрирен,0,0,0,,Да, он тренировался здесь каждый день.",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Default,Ферн,0,0,0,,Это действительно впечатляющая сила.",
+	}, "\n")
+	enASS := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Default,STARK,0,0,0,,So this fissure was left by your training?",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Default,FRIEREN,0,0,0,,Yes, he trained here every single day.",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Default,FERN,0,0,0,,That is truly incredible strength.",
+	}, "\n")
+
+	if providers.HasUnexpectedSequelWords("Sousou_no_Frieren_[S01E06]_[AniLibria_TV]_[WEBRip_1080p_HEVC]_Track05.ass", []string{"Sousou no Frieren"}) {
+		t.Fatal("Track05 must be stripped as a tech token and not flagged as a sequel word")
+	}
+
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body string) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			switch r.URL.Hostname() {
+			case "smotret-anime.co", "smotret-anime.com":
+				switch {
+				case r.URL.Path == "/api/series":
+					return mk(http.StatusOK, `{"data":[{"id":30414,"myAnimeListId":52991,"titles":{"ru":"Провожающая в последний путь Фрирен","romaji":"Sousou no Frieren","en":"Frieren: Beyond Journey's End"},"episodes":[{"id":313150,"episodeInt":6,"episodeType":"tv"}]}]}`), nil
+				case r.URL.Path == "/api/episodes/313150":
+					return mk(http.StatusOK, `{"data":{"translations":[
+						{"id":5526729,"type":"subRu","typeKind":"sub","typeLang":"ru","qualityType":"bd","priority":114111,"height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":4848079,"type":"subEn","typeKind":"sub","typeLang":"en","qualityType":"tv","priority":113900,"height":1080,"authorsSummary":"Crunchyroll"}
+					]}}`), nil
+				case strings.Contains(r.URL.Path, "/episodeTranslations/5526729.ass"):
+					return mk(http.StatusOK, ruASS), nil
+				case strings.Contains(r.URL.Path, "/episodeTranslations/4848079.ass"):
+					return mk(http.StatusOK, enASS), nil
+				}
+			case "rest.opensubtitles.org":
+				if strings.Contains(r.URL.Path, "sublanguageid-rus") {
+					return mk(http.StatusOK, `[{"IDSubtitleFile":"1958330169","SubFileName":"Sousou_no_Frieren_[S01E06]_[AniLibria_TV]_[WEBRip_1080p_HEVC]_Track05.ass","SubFormat":"ssa","SubDownloadsCnt":"90","SubDownloadLink":"https://dl.opensubtitles.org/en/download/src-api/vrf-1/filead/1958330169.gz","ISO639":"ru","SubLanguageID":"rus","SeriesSeason":"1","SeriesEpisode":"6","MovieName":"Frieren: Beyond Journey's End"}]`), nil
+				}
+				return mk(http.StatusOK, `[{"IDSubtitleFile":"1961381580","SubFileName":"Frieren.Beyond.Journey's.End.2023.S01E06.006.The.Hero.of.the.Village.CR.WEBDL1080p.srt","SubFormat":"srt","SubDownloadsCnt":"5818","SubDownloadLink":"https://dl.opensubtitles.org/en/download/src-api/vrf-2/filead/1961381580.gz","ISO639":"en","SubLanguageID":"eng","SeriesSeason":"1","SeriesEpisode":"6","MovieName":"Frieren: Beyond Journey's End"}]`), nil
+			case "subs5.strem.io":
+				if strings.HasSuffix(r.URL.Path, "/1958330169") {
+					return mk(http.StatusOK, ruASS), nil
+				}
+				return mk(http.StatusOK, enASS), nil
+			}
+			return mk(http.StatusNotFound, ""), nil
+		}),
+	}
+
+	svc := providers.NewSubtitleDiscoveryService(mockClient)
+	q := catalog.SubtitleQuery{
+		Title:     "Sousou no Frieren",
+		TitleEn:   "Sousou no Frieren",
+		TitleRu:   "Провожающая в последний путь Фрирен",
+		IMDbID:    "tt22248376",
+		Type:      "anime",
+		MALID:     52991,
+		Season:    1,
+		Episode:   6,
+		CastNames: []string{"Штарк", "Фрирен", "Ферн", "Stark", "Frieren", "Fern"},
+	}
+	tracks, _ := svc.SearchExtraSubtitles(context.Background(), q)
+	var sawA365RU, sawA365EN, sawOSASS bool
+	for _, tr := range tracks {
+		if tr.ID == "a365-5526729" {
+			sawA365RU = true
+		}
+		if tr.ID == "a365-4848079" {
+			sawA365EN = true
+		}
+		if strings.Contains(tr.Filename, "Track05.ass") && strings.Contains(tr.URL, "subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/1958330169") {
+			sawOSASS = true
+		}
+	}
+	if !sawA365RU || !sawA365EN || !sawOSASS {
+		t.Fatalf("expected Anime365 RU/EN and rewritten OpenSubtitles ASS to survive filtering (a365RU=%v a365EN=%v osASS=%v), got %+v", sawA365RU, sawA365EN, sawOSASS, tracks)
+	}
+
+	res, err := svc.FetchBestSubtitles(context.Background(), q)
+	if err != nil {
+		t.Fatalf("FetchBestSubtitles failed: %v", err)
+	}
+	if res.PrimaryLang != "ru" || res.SecondaryLang != "en" || res.Primary == nil || res.Secondary == nil {
+		t.Fatalf("expected RU primary + EN secondary, got primary=%q secondary=%q", res.PrimaryLang, res.SecondaryLang)
+	}
+}
+
+func TestAnime365MirrorCacheNotPoisonedOnEpisodeFailure(t *testing.T) {
+	var ruEpHits atomic.Int32
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body string) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			host := r.URL.Hostname()
+			if r.URL.Path == "/api/series" && (host == "smotret-anime.ru" || host == "smotret-anime.co") {
+				return mk(http.StatusOK, `{"data":[{"id":30414,"myAnimeListId":52991,"titles":{"en":"Frieren: Beyond Journey's End"},"episodes":[{"id":101,"episodeInt":1,"episodeType":"tv"},{"id":106,"episodeInt":6,"episodeType":"tv"}]}]}`), nil
+			}
+			if host == "smotret-anime.ru" && strings.HasPrefix(r.URL.Path, "/api/episodes/") {
+				ruEpHits.Add(1)
+				return mk(http.StatusInternalServerError, `{"error":"broken"}`), nil
+			}
+			if host == "smotret-anime.co" && strings.HasPrefix(r.URL.Path, "/api/episodes/") {
+				return mk(http.StatusOK, `{"data":{"translations":[{"id":777,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"}]}}`), nil
+			}
+			return mk(http.StatusNotFound, ""), nil
+		}),
+	}
+
+	svc := providers.NewSubtitleDiscoveryService(mockClient)
+	tr1, _ := svc.SearchExtraSubtitles(context.Background(), catalog.SubtitleQuery{
+		TitleEn: "Frieren: Beyond Journey's End", Type: "anime", MALID: 52991, Season: 1, Episode: 1,
+	})
+	if len(tr1) == 0 {
+		t.Fatal("expected ep 1 tracks from healthy smotret-anime.co")
+	}
+	tr6, _ := svc.SearchExtraSubtitles(context.Background(), catalog.SubtitleQuery{
+		TitleEn: "Frieren: Beyond Journey's End", Type: "anime", MALID: 52991, Season: 1, Episode: 6,
+	})
+	if len(tr6) == 0 || tr6[0].ID != "a365-777" {
+		t.Fatalf("expected ep 6 tracks from healthy smotret-anime.co, got %+v", tr6)
+	}
+	if ruEpHits.Load() > 1 {
+		t.Fatalf("expected broken smotret-anime.ru not to be cached as primary mirror (hits=%d)", ruEpHits.Load())
+	}
+}
+
+func TestAnime365TitleSearchFallbackWithoutMALID(t *testing.T) {
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body string) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			if r.URL.Hostname() == "smotret-anime.co" {
+				switch r.URL.Path {
+				case "/api/series":
+					if r.URL.Query().Get("query") != "" {
+						return mk(http.StatusOK, `{"data":[
+							{"id":35064,"myAnimeListId":56885,"titles":{"en":"Frieren Mini Anime","romaji":"Sousou no Frieren Mini Anime"},"episodes":[{"id":906,"episodeInt":6,"episodeType":"ona"}]},
+							{"id":37673,"myAnimeListId":59978,"titles":{"en":"Frieren: Beyond Journey's End Season 2","romaji":"Sousou no Frieren 2nd Season"},"episodes":[{"id":806,"episodeInt":6,"episodeType":"tv"}]},
+							{"id":30414,"myAnimeListId":52991,"titles":{"en":"Frieren: Beyond Journey's End","romaji":"Sousou no Frieren","ru":"Провожающая в последний путь Фрирен"},"episodes":[{"id":313150,"episodeInt":6,"episodeType":"tv"}]}
+						]}`), nil
+					}
+				case "/api/episodes/313150":
+					return mk(http.StatusOK, `{"data":{"translations":[{"id":5526729,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"}]}}`), nil
+				}
+			}
+			return mk(http.StatusNotFound, ""), nil
+		}),
+	}
+
+	svc := providers.NewSubtitleDiscoveryService(mockClient)
+	tracks, _ := svc.SearchExtraSubtitles(context.Background(), catalog.SubtitleQuery{
+		Title:   "Sousou no Frieren",
+		TitleEn: "Sousou no Frieren",
+		TitleRu: "Провожающая в последний путь Фрирен",
+		Type:    "anime",
+		MALID:   0,
+		Season:  1,
+		Episode: 6,
+	})
+	found := false
+	for _, tr := range tracks {
+		if tr.ID == "a365-5526729" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected title-search fallback to pick S1 TV series (ep 313150), got %+v", tracks)
+	}
+}
+
+func TestOpenSubtitlesLoginWallRejectedAndRewrittenToSubs5(t *testing.T) {
+	loginStub := "1\n00:00:00,001 --> 04:00:00,000\nIn order to continue OpenSubtitles.org\nsubtitles service you need to Log In\n"
+	if providers.LooksLikeValidSubtitleText(loginStub) {
+		t.Fatal("expected OpenSubtitles login-nag stub to be rejected")
+	}
+
+	mockClient := &http.Client{
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Hostname() == "rest.opensubtitles.org" {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`[{"IDSubtitleFile":"1958330169","SubFileName":"Frieren.S01E06.ass","ISO639":"ru","SubFormat":"ass","SubDownloadLink":"https://dl.opensubtitles.org/en/download/src-api/vrf-1/filead/1958330169.gz","SubDownloadsCnt":"90","SeriesSeason":"1","SeriesEpisode":"6"}]`)),
+					Request:    r,
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"subtitles":[]}`)),
+				Request:    r,
+			}, nil
+		}),
+	}
+	osProv := providers.NewOpenSubtitles("https://rest.opensubtitles.org", "https://opensubtitles-v3.strem.io", mockClient)
+	tracks, err := osProv.Subtitles(context.Background(), catalog.SubtitleQuery{
+		Title: "Frieren", Type: "anime", Season: 1, Episode: 6,
+	})
+	if err != nil || len(tracks) != 1 {
+		t.Fatalf("expected 1 REST track, err=%v tracks=%+v", err, tracks)
+	}
+	want := "https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/1958330169"
+	if tracks[0].URL != want {
+		t.Fatalf("expected rewritten subs5 URL %q, got %q", want, tracks[0].URL)
+	}
+}
+
+func TestFetchBestSubtitlesDoesNotStopAfterFiveUnattributedTracks(t *testing.T) {
+	plainRU := strings.Join([]string{
+		"1",
+		"00:00:01,000 --> 00:00:03,000",
+		"Привет, сегодня хорошая погода для прогулки.",
+		"",
+		"2",
+		"00:00:04,000 --> 00:00:06,000",
+		"Давай пойдём дальше по этой дороге в деревню.",
+		"",
+		"3",
+		"00:00:07,000 --> 00:00:09,000",
+		"Там нас уже ждут друзья и вкусный ужин.",
+	}, "\n")
+	attributedASS := strings.Join([]string{
+		"[Script Info]",
+		"ScriptType: v4.00+",
+		"[Events]",
+		"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+		"Dialogue: 0,0:00:01.00,0:00:03.00,Default,Штарк,0,0,0,,Привет, сегодня хорошая погода для прогулки.",
+		"Dialogue: 0,0:00:04.00,0:00:06.00,Default,Фрирен,0,0,0,,Давай пойдём дальше по этой дороге в деревню.",
+		"Dialogue: 0,0:00:07.00,0:00:09.00,Default,Ферн,0,0,0,,Там нас уже ждут друзья и вкусный ужин.",
+	}, "\n")
+
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body string) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			if r.URL.Hostname() == "smotret-anime.co" || r.URL.Hostname() == "smotret-anime.com" {
+				switch {
+				case r.URL.Path == "/api/series":
+					return mk(http.StatusOK, `{"data":[{"id":30414,"myAnimeListId":52991,"titles":{"en":"Frieren: Beyond Journey's End"},"episodes":[{"id":313150,"episodeInt":6,"episodeType":"tv"}]}]}`), nil
+				case r.URL.Path == "/api/episodes/313150":
+					return mk(http.StatusOK, `{"data":{"translations":[
+						{"id":601,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":602,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":603,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":604,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":605,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":606,"type":"subRu","typeKind":"sub","typeLang":"ru","height":1080,"authorsSummary":"Crunchyroll"},
+						{"id":607,"type":"subRu","typeKind":"sub","typeLang":"ru","height":720,"authorsSummary":"Fansub"}
+					]}}`), nil
+				case strings.Contains(r.URL.Path, "/episodeTranslations/607.ass"):
+					return mk(http.StatusOK, attributedASS), nil
+				case strings.Contains(r.URL.Path, "/episodeTranslations/60"):
+					// Slight unique suffix so content hashes differ across the 6 plain tracks.
+					return mk(http.StatusOK, plainRU+"\n\n4\n00:00:10,000 --> 00:00:11,000\nМетка "+r.URL.Path+"\n"), nil
+				}
+			}
+			return mk(http.StatusNotFound, ""), nil
+		}),
+	}
+
+	svc := providers.NewSubtitleDiscoveryService(mockClient)
+	res, err := svc.FetchBestSubtitles(context.Background(), catalog.SubtitleQuery{
+		TitleEn:   "Frieren: Beyond Journey's End",
+		Type:      "anime",
+		MALID:     52991,
+		Season:    1,
+		Episode:   6,
+		CastNames: []string{"Штарк", "Фрирен", "Ферн"},
+	})
+	if err != nil {
+		t.Fatalf("expected FetchBestSubtitles to scan past 6 unattributed tracks and pick 607: %v", err)
+	}
+	if res.Primary == nil || res.Primary.ID != "a365-607" {
+		t.Fatalf("expected track a365-607, got %+v", res.Primary)
+	}
+}
+
+func TestSubf2mEpisodeZipAndYIFYSubtitlesReferer(t *testing.T) {
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	f1, _ := zw.Create("Frieren.S01E01.srt")
+	_, _ = f1.Write([]byte("1\n00:00:01,000 --> 00:00:03,000\nEPISODE_ONE_CONTENT\n"))
+	f6, _ := zw.Create("Frieren.S01E06.ass")
+	_, _ = f6.Write([]byte("[Script Info]\n[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,Stark,0,0,0,,EPISODE_SIX_CONTENT\n"))
+	_ = zw.Close()
+
+	var sawYifyReferer string
+	mockClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(code int, body []byte) *http.Response {
+				return &http.Response{
+					StatusCode: code,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(bytes.NewReader(body)),
+					Request:    r,
+				}
+			}
+			switch r.URL.Hostname() {
+			case "subf2m.co":
+				switch r.URL.Path {
+				case "/subtitles/searchbytitle":
+					return mk(http.StatusOK, []byte(`<a href="/subtitles/sousou-no-frieren">Sousou no Frieren (Frieren: Beyond Journey&#39;s End)</a>`)), nil
+				case "/subtitles/sousou-no-frieren/russian":
+					return mk(http.StatusOK, []byte(`<ul></ul>`)), nil
+				case "/subtitles/sousou-no-frieren/english":
+					return mk(http.StatusOK, []byte(`<li class='item '><div class='col-info'><ul class='scrolllist'><li>Frieren.S01.Complete.WEB-DL</li></ul></div><a class='download icon-download' href='/subtitles/sousou-no-frieren/english/3193323'></a></li>`)), nil
+				case "/subtitles/sousou-no-frieren/english/3193323/download":
+					return mk(http.StatusOK, zipBuf.Bytes()), nil
+				}
+			case "yifysubtitles.ch":
+				if r.URL.Path == "/movie-imdb/tt0133093" {
+					return mk(http.StatusOK, []byte(`<table><tr data-id="119129"><td><span class="label label-success">12</span></td><td><span class="sub-lang">Russian</span></td><td><a href="/subtitles/the-matrix-1999-russian-yify-119129"><span class="text-muted">subtitle</span> The.Matrix.1999.1080p.BluRay</a></td></tr></table>`)), nil
+				}
+				if r.URL.Path == "/subtitle/the-matrix-1999-russian-yify-119129.zip" {
+					sawYifyReferer = r.Header.Get("Referer")
+					return mk(http.StatusOK, zipBuf.Bytes()), nil
+				}
+			}
+			return mk(http.StatusNotFound, nil), nil
+		}),
+	}
+
+	sfTracks, err := providers.FetchSubf2mSubtitles(context.Background(), mockClient, "https://subf2m.co", []string{"Frieren: Beyond Journey's End"}, 1, 6, false)
+	if err != nil || len(sfTracks) != 1 || sfTracks[0].Track().URL != "https://subf2m.co/subtitles/sousou-no-frieren/english/3193323/download" {
+		t.Fatalf("unexpected Subf2m result: err=%v tracks=%+v", err, sfTracks)
+	}
+	extracted, err := providers.DownloadOnlineSubtitleForEpisode(context.Background(), mockClient, sfTracks[0].Track().URL, 1, 6)
+	if err != nil || !strings.Contains(string(extracted), "EPISODE_SIX_CONTENT") {
+		t.Fatalf("expected episode 6 .ass extraction from season pack ZIP, err=%v body=%q", err, string(extracted))
+	}
+
+	yfTracks, err := providers.FetchYIFYSubtitles(context.Background(), mockClient, "https://yifysubtitles.ch", "tt0133093", "The Matrix")
+	if err != nil || len(yfTracks) != 1 || yfTracks[0].Track().Lang != "ru" {
+		t.Fatalf("unexpected YIFYSubtitles result: err=%v tracks=%+v", err, yfTracks)
+	}
+	if _, err := providers.DownloadOnlineSubtitleForEpisode(context.Background(), mockClient, yfTracks[0].Track().URL, 0, 0); err != nil {
+		t.Fatalf("YIFY download failed: %v", err)
+	}
+	if sawYifyReferer != "https://yifysubtitles.ch/" {
+		t.Fatalf("expected YIFY Referer header, got %q", sawYifyReferer)
 	}
 }

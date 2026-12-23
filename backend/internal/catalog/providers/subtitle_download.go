@@ -12,7 +12,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -36,6 +38,10 @@ var allowedSubtitleHosts = []string{
 	"storage.animetosho.org",
 	"www.subtitlecat.com",
 	"subtitlecat.com",
+	"subf2m.co",
+	"www.subf2m.co",
+	"yifysubtitles.ch",
+	"www.yifysubtitles.ch",
 	"api.subdl.com",
 	"dl.subdl.com",
 	"subdl.com",
@@ -50,10 +56,11 @@ var allowedSubtitleHosts = []string{
 }
 
 var (
-	reArrowTimingLine = regexp.MustCompile(`\d{1,2}:\d{2}[.,]\d{1,3}\s*-->\s*`)
-	reAssDialogueLine = regexp.MustCompile(`(?im)^dialogue\s*:`)
-	reMicroDVDBracket = regexp.MustCompile(`\{\d+\}\{\d+\}`)
-	reSubtitleAdLine  = regexp.MustCompile(`(?i)(?:sync(?:ed)?\s+and\s+corrections?|corrected\s+by|subtitles?\s+by|www\.|https?://|opensubtitles|yifysubtitles|subdl\.com|subscene\.com)`)
+	reArrowTimingLine   = regexp.MustCompile(`\d{1,2}:\d{2}[.,]\d{1,3}\s*-->\s*`)
+	reAssDialogueLine   = regexp.MustCompile(`(?im)^dialogue\s*:`)
+	reMicroDVDBracket   = regexp.MustCompile(`\{\d+\}\{\d+\}`)
+	reSubtitleAdLine    = regexp.MustCompile(`(?i)(?:sync(?:ed)?\s+and\s+corrections?|corrected\s+by|subtitles?\s+by|www\.|https?://|opensubtitles|yifysubtitles|subdl\.com|subscene\.com)`)
+	reSubtitleLoginWall = regexp.MustCompile(`(?i)(?:in order to continue\s+opensubtitles|opensubtitles\.org[\s\S]{0,120}(?:need to log in|download limit|vip account|quota exceeded))`)
 )
 
 // IsAllowedSubtitleHost validates HTTPS hosts allowed for online subtitle downloading.
@@ -79,9 +86,15 @@ func ValidateSubtitleURL(rawURL string) (*url.URL, error) {
 	return u, nil
 }
 
-// DownloadOnlineSubtitle downloads an allowlisted HTTPS subtitle file, unzips gzip payloads,
+// DownloadOnlineSubtitle downloads an allowlisted HTTPS subtitle file, unzips gzip/ZIP payloads,
 // detects/normalizes charset via subtitles.DecodeBytes, and validates subtitle syntax.
 func DownloadOnlineSubtitle(ctx context.Context, client *http.Client, rawURL string) ([]byte, error) {
+	return DownloadOnlineSubtitleForEpisode(ctx, client, rawURL, 0, 0)
+}
+
+// DownloadOnlineSubtitleForEpisode downloads an allowlisted HTTPS subtitle file and prefers the
+// requested season/episode entry when the upstream returns a multi-episode ZIP archive.
+func DownloadOnlineSubtitleForEpisode(ctx context.Context, client *http.Client, rawURL string, season, episode int) ([]byte, error) {
 	u, err := ValidateSubtitleURL(rawURL)
 	if err != nil {
 		return nil, err
@@ -89,9 +102,17 @@ func DownloadOnlineSubtitle(ctx context.Context, client *http.Client, rawURL str
 	if client == nil {
 		client = http.DefaultClient
 	}
+	hostLower := strings.ToLower(u.Hostname())
 	ua := "DubDeskStudio/2.0"
-	if strings.Contains(strings.ToLower(u.Hostname()), "opensubtitles.org") {
+	referer := ""
+	switch {
+	case strings.Contains(hostLower, "opensubtitles.org"):
 		ua = "TemporaryUserAgent"
+	case hostLower == "subf2m.co" || strings.HasSuffix(hostLower, ".subf2m.co"):
+		ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+	case hostLower == "yifysubtitles.ch" || strings.HasSuffix(hostLower, ".yifysubtitles.ch"):
+		ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+		referer = "https://yifysubtitles.ch/"
 	}
 
 	reqClient := *client
@@ -108,6 +129,9 @@ func DownloadOnlineSubtitle(ctx context.Context, client *http.Client, rawURL str
 		return nil, err
 	}
 	req.Header.Set("User-Agent", ua)
+	if referer != "" {
+		req.Header.Set("Referer", referer)
+	}
 	req.Header.Set("Accept", "text/plain, application/x-subrip, text/vtt, application/gzip, */*")
 
 	resp, err := reqClient.Do(req)
@@ -140,9 +164,9 @@ func DownloadOnlineSubtitle(ctx context.Context, client *http.Client, rawURL str
 		}
 		raw = unzipped
 	}
-	// Many subtitle providers (SubDL, YIFY) serve a ZIP archive instead of a plain file.
+	// Many subtitle providers (SubDL, Subf2m, YIFY) serve a ZIP archive instead of a plain file.
 	if len(raw) > 4 && raw[0] == 'P' && raw[1] == 'K' && raw[2] == 0x03 && raw[3] == 0x04 {
-		unzipped, zerr := extractFirstSubtitleFromZip(raw)
+		unzipped, zerr := extractSubtitleFromZip(raw, season, episode)
 		if zerr != nil {
 			return nil, zerr
 		}
@@ -159,7 +183,7 @@ func DownloadOnlineSubtitle(ctx context.Context, client *http.Client, rawURL str
 	return []byte(decoded), nil
 }
 
-// LooksLikeValidSubtitleText rejects HTML error pages and verifies subtitle timing markers.
+// LooksLikeValidSubtitleText rejects HTML error pages and login-wall stubs, verifying subtitle timing markers.
 func LooksLikeValidSubtitleText(text string) bool {
 	if len(text) < 20 {
 		return false
@@ -169,22 +193,94 @@ func LooksLikeValidSubtitleText(text string) bool {
 	if strings.Contains(head, "<!doctype html") || strings.Contains(head, "<html") || strings.Contains(head, "<head>") {
 		return false
 	}
+	if len(text) < 2048 && reSubtitleLoginWall.MatchString(text) {
+		return false
+	}
 	return reArrowTimingLine.MatchString(text) || reAssDialogueLine.MatchString(text) || reMicroDVDBracket.MatchString(text)
 }
 
-// extractFirstSubtitleFromZip picks the first plausible subtitle file from a
-// ZIP archive, ignoring macOS metadata and readme files.
-func extractFirstSubtitleFromZip(raw []byte) ([]byte, error) {
+func hasExplicitZipEpisodeMatch(baseName string, season, episode int) bool {
+	if episode <= 0 {
+		return false
+	}
+	cleaned := reTechTokens.ReplaceAllString(reYearTag.ReplaceAllString(reHashTag.ReplaceAllString(strings.TrimSpace(baseName), " "), " "), " ")
+	if seMatches := reSubSEExplicit.FindAllStringSubmatch(cleaned, -1); len(seMatches) > 0 {
+		for _, m := range seMatches {
+			var sStr, eStr string
+			if m[1] != "" {
+				sStr, eStr = m[1], m[2]
+			} else {
+				sStr, eStr = m[3], m[4]
+			}
+			var sNum, epNum int
+			_, _ = fmt.Sscanf(sStr, "%d", &sNum)
+			_, _ = fmt.Sscanf(eStr, "%d", &epNum)
+			if epNum == episode && (season <= 0 || sNum == season) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, m := range reSubEpExplicit.FindAllStringSubmatch(cleaned, -1) {
+		for _, grp := range m[1:] {
+			if grp == "" {
+				continue
+			}
+			var epNum int
+			if _, err := fmt.Sscanf(grp, "%d", &epNum); err == nil && epNum == episode {
+				return SubtitleTrackMatchesSeasonEpisode(baseName, season, episode)
+			}
+		}
+	}
+	return false
+}
+
+// extractSubtitleFromZip picks the best matching subtitle file from a ZIP archive,
+// ignoring macOS metadata and preferring the requested episode and ASS/SSA format.
+func extractSubtitleFromZip(raw []byte, season, episode int) ([]byte, error) {
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return nil, fmt.Errorf("subtitle zip open: %w", err)
 	}
+	type scoredZipFile struct {
+		file     *zip.File
+		mismatch bool
+		score    int
+	}
+	candidates := make([]scoredZipFile, 0, len(zr.File))
 	for _, f := range zr.File {
-		name := strings.ToLower(f.Name)
-		if strings.HasPrefix(name, "__macosx/") || !reSubtitleFileExt.MatchString(name) {
+		slashName := strings.ReplaceAll(f.Name, "\\", "/")
+		lowerName := strings.ToLower(slashName)
+		if strings.HasPrefix(lowerName, "__macosx/") || !reSubtitleFileExt.MatchString(lowerName) {
 			continue
 		}
-		rc, oerr := f.Open()
+		baseName := path.Base(slashName)
+		score := 0
+		if strings.HasSuffix(lowerName, ".ass") || strings.HasSuffix(lowerName, ".ssa") {
+			score += 20
+		}
+		mismatch := false
+		if episode > 0 {
+			if !SubtitleTrackMatchesSeasonEpisode(baseName, season, episode) {
+				mismatch = true
+			} else if hasExplicitZipEpisodeMatch(baseName, season, episode) {
+				score += 50
+			}
+		}
+		candidates = append(candidates, scoredZipFile{
+			file:     f,
+			mismatch: mismatch,
+			score:    score,
+		})
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].mismatch != candidates[j].mismatch {
+			return !candidates[i].mismatch
+		}
+		return candidates[i].score > candidates[j].score
+	})
+	for _, cand := range candidates {
+		rc, oerr := cand.file.Open()
 		if oerr != nil {
 			continue
 		}
@@ -532,6 +628,7 @@ type rankedSubTrack struct {
 	track        catalog.SubtitleTrack
 	priority     int
 	qualityScore int
+	exactIDMatch bool
 }
 
 // Track exposes the DTO for external tests and service callers.

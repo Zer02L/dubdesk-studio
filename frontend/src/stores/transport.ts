@@ -1,10 +1,12 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { DubPreviewMixer } from '../audio/previewMixer';
+import type { DetectedVideoSubtitleMetrics, VideoSubtitleMatchOptions } from '../utils/videoSubtitleMatcher';
 
 export interface TransportHandlers {
   togglePlay?: () => void;
   seekTo?: (sec: number) => void;
+  measureVideoSubtitles?: (opts?: VideoSubtitleMatchOptions) => DetectedVideoSubtitleMetrics | null;
 }
 
 export const useTransportStore = defineStore('transport', () => {
@@ -22,6 +24,7 @@ export const useTransportStore = defineStore('transport', () => {
   const showSecondaryText = ref(true);
   const showWaveform = ref(true);
   const showRythmo = ref(false);
+  const showFullscreenTimeline = ref(true);
   const mixer = new DubPreviewMixer();
 
   let activeHandlers: TransportHandlers | null = null;
@@ -64,6 +67,10 @@ export const useTransportStore = defineStore('transport', () => {
     setTime(target);
   }
 
+  function requestMeasureVideoSubtitles(opts?: VideoSubtitleMatchOptions): DetectedVideoSubtitleMetrics | null {
+    return activeHandlers?.measureVideoSubtitles?.(opts) ?? null;
+  }
+
   function setVolume(val: number): void {
     volume.value = Math.max(0, Math.min(1, val));
     if (volume.value > 0 && muted.value) {
@@ -98,6 +105,7 @@ export const useTransportStore = defineStore('transport', () => {
     showSecondaryText,
     showWaveform,
     showRythmo,
+    showFullscreenTimeline,
     mixer,
     setTime,
     setPlaying,
@@ -108,5 +116,6 @@ export const useTransportStore = defineStore('transport', () => {
     registerHandlers,
     requestTogglePlay,
     requestSeek,
+    requestMeasureVideoSubtitles,
   };
 });

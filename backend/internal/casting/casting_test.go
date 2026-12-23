@@ -371,3 +371,90 @@ func TestAutoBalanceAndWorkloadWithoutLinkedCues(t *testing.T) {
 		t.Fatalf("expected all %d assigned characters in workload fallback, got %d", len(chars), totalAssigned)
 	}
 }
+
+func TestSelectVoiceSampleCandidates(t *testing.T) {
+	t.Run("solo medium dialogue beats overlapping and short interjection cues", func(t *testing.T) {
+		cues := []Cue{
+			{ID: "short", CharacterID: "c1", StartMs: 1000, EndMs: 1600, Text: "А?!"},
+			{ID: "overlap", CharacterID: "c1", StartMs: 5000, EndMs: 8500, Text: "Это перекрытая длинная реплика персонажа"},
+			{ID: "other_ov", CharacterID: "c2", StartMs: 5500, EndMs: 8000, Text: "Другой голос сверху"},
+			{ID: "clean", CharacterID: "c1", StartMs: 20000, EndMs: 23800, Text: "Я готов выдвигаться прямо сейчас, прикрой меня!"},
+			{ID: "music", CharacterID: "c1", StartMs: 40000, EndMs: 43500, Text: "♪ Напевает мелодию ♪"},
+		}
+		got := SelectVoiceSampleCandidates(cues, "c1", 3)
+		if len(got) != 3 {
+			t.Fatalf("expected 3 candidates, got %d: %+v", len(got), got)
+		}
+		if got[0].CueID != "clean" || got[0].OverlapMs != 0 {
+			t.Fatalf("expected clean solo dialogue first, got %+v", got[0])
+		}
+		if got[0].ClipStartMs != 19850 || got[0].ClipDurMs != 4150 {
+			t.Fatalf("expected padded window [19850, +4150], got start=%d dur=%d", got[0].ClipStartMs, got[0].ClipDurMs)
+		}
+	})
+
+	t.Run("neighbor-clamped padding does not cross adjacent speakers", func(t *testing.T) {
+		cues := []Cue{
+			{ID: "prev", CharacterID: "c2", StartMs: 1000, EndMs: 2950, Text: "Предыдущая реплика"},
+			{ID: "target", CharacterID: "c1", StartMs: 3000, EndMs: 6000, Text: "Привет, проверь соседние границы паузы!"},
+			{ID: "next", CharacterID: "c2", StartMs: 6050, EndMs: 8000, Text: "Следующая реплика"},
+		}
+		got := SelectVoiceSampleCandidates(cues, "c1", 3)
+		if len(got) != 1 {
+			t.Fatalf("expected 1 candidate, got %d", len(got))
+		}
+		if got[0].ClipStartMs != 2950 {
+			t.Fatalf("expected ClipStartMs clamped to 2950, got %d", got[0].ClipStartMs)
+		}
+		if got[0].ClipStartMs+got[0].ClipDurMs != 6050 {
+			t.Fatalf("expected ClipEnd clamped to 6050, got %d", got[0].ClipStartMs+got[0].ClipDurMs)
+		}
+	})
+
+	t.Run("caps long clips at 7000ms", func(t *testing.T) {
+		cues := []Cue{
+			{ID: "long", CharacterID: "c1", StartMs: 10000, EndMs: 22000, Text: "Очень длинный монолог на двенадцать секунд без перерыва."},
+		}
+		got := SelectVoiceSampleCandidates(cues, "c1", 3)
+		if len(got) != 1 || got[0].ClipDurMs != 7000 {
+			t.Fatalf("expected ClipDurMs capped at 7000ms, got %+v", got)
+		}
+	})
+
+	t.Run("temporal spread across 3 candidates", func(t *testing.T) {
+		cues := []Cue{
+			{ID: "a1", CharacterID: "c1", StartMs: 1000, EndMs: 4800, Text: "Первая чистая фраза из начала серии."},
+			{ID: "a2", CharacterID: "c1", StartMs: 5200, EndMs: 9000, Text: "Вторая чистая фраза совсем рядом с первой."},
+			{ID: "b1", CharacterID: "c1", StartMs: 30000, EndMs: 33800, Text: "Чистая фраза из середины серии для примера."},
+			{ID: "c1", CharacterID: "c1", StartMs: 65000, EndMs: 68800, Text: "Чистая фраза из концовки этой серии."},
+		}
+		got := SelectVoiceSampleCandidates(cues, "c1", 3)
+		if len(got) != 3 {
+			t.Fatalf("expected 3 candidates, got %d", len(got))
+		}
+		ids := map[string]bool{got[0].CueID: true, got[1].CueID: true, got[2].CueID: true}
+		if !ids["a1"] || !ids["b1"] || !ids["c1"] {
+			t.Fatalf("expected temporally spread picks a1/b1/c1, got %+v", got)
+		}
+	})
+
+	t.Run("fallback for single short or overlapping cue and empty inputs", func(t *testing.T) {
+		if got := SelectVoiceSampleCandidates(nil, "c1", 3); got != nil {
+			t.Fatalf("expected nil for empty cues, got %+v", got)
+		}
+		if got := SelectVoiceSampleCandidates([]Cue{{ID: "x", CharacterID: "c1", StartMs: 100, EndMs: 300}}, "", 3); got != nil {
+			t.Fatalf("expected nil for empty charID, got %+v", got)
+		}
+		cues := []Cue{
+			{ID: "tiny", CharacterID: "c1", StartMs: 2000, EndMs: 2200, Text: "Эй!"},
+			{ID: "ov", CharacterID: "c2", StartMs: 1900, EndMs: 2400, Text: "Фон"},
+		}
+		got := SelectVoiceSampleCandidates(cues, "c1", 0)
+		if len(got) != 1 || got[0].CueID != "tiny" || got[0].OverlapMs != 200 {
+			t.Fatalf("expected fallback single short overlapping cue, got %+v", got)
+		}
+		if got[0].ClipDurMs < 200 || got[0].ClipDurMs > 800 {
+			t.Fatalf("unexpected fallback ClipDurMs: %d", got[0].ClipDurMs)
+		}
+	})
+}

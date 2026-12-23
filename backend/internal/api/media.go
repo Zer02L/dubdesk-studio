@@ -86,6 +86,7 @@ func (s *Server) registerMediaRoutes() {
 				ID:         proj.ID,
 			})
 		}
+		s.clearVoiceSampleCache(proj.FolderName)
 		return &AssetOut{Body: MediaAssetDTO{
 			ID:              row.ID,
 			ProjectID:       row.ProjectID,

@@ -67,6 +67,25 @@ export function useProjectMutations(deps: {
     };
   }
 
+  async function patchActiveSubtitleStyle(patch: Partial<SubtitleStyle>): Promise<boolean> {
+    const styles = snapshot.value?.subtitle_styles || [];
+    const active = styles.find((s) => s.is_active) || styles[0];
+    if (!active || !projectId.value) return false;
+    const nextStyle: SubtitleStyle = { ...active.style, ...patch };
+    setPreviewSubtitleStyle(nextStyle);
+    const { data, error: apiErr } = await apiClient.PATCH('/api/subtitle-styles/{styleId}', {
+      params: { path: { styleId: active.id } },
+      body: {
+        name: active.name,
+        style: nextStyle,
+      },
+    });
+    if (apiErr || !data) return false;
+    updateSubtitleStyleLocal(data);
+    setPreviewSubtitleStyle(null);
+    return true;
+  }
+
   async function deleteSubtitleStyle(styleId: string): Promise<void> {
     const { error: apiErr } = await apiClient.DELETE('/api/subtitle-styles/{styleId}', {
       params: { path: { styleId } },
@@ -241,17 +260,64 @@ export function useProjectMutations(deps: {
     };
   }
 
-  async function shiftAllCues(deltaMs: number): Promise<void> {
-    if (!projectId.value || deltaMs === 0) return;
-    const { data, error: apiErr } = await apiClient.POST('/api/projects/{id}/cues/shift', {
-      params: { path: { id: projectId.value } },
-      body: { delta_ms: Math.round(deltaMs) },
-    });
-    if (apiErr || !data) {
-      throw new Error('Не удалось сдвинуть тайминги');
+  const sessionCueShiftMs = ref(0);
+  let shiftInFlight = false;
+  let queuedShiftDeltaMs = 0;
+
+  function resetSessionCueShift(): void {
+    sessionCueShiftMs.value = 0;
+  }
+
+  async function drainCueShiftQueue(): Promise<void> {
+    if (shiftInFlight || queuedShiftDeltaMs === 0) return;
+    shiftInFlight = true;
+    try {
+      while (queuedShiftDeltaMs !== 0) {
+        const batch = queuedShiftDeltaMs;
+        queuedShiftDeltaMs = 0;
+        if (!projectId.value) continue;
+        const { data, error: apiErr } = await apiClient.POST('/api/projects/{id}/cues/shift', {
+          params: { path: { id: projectId.value } },
+          body: { delta_ms: batch },
+        });
+        if (apiErr || !data) {
+          const failedDelta = batch + queuedShiftDeltaMs;
+          queuedShiftDeltaMs = 0;
+          sessionCueShiftMs.value -= failedDelta;
+          await refreshProjectSnapshot();
+          throw new Error('Не удалось сдвинуть тайминги');
+        }
+        if (queuedShiftDeltaMs === 0) {
+          applySnapshot(normalizeSnapshot(data));
+          await refreshWorkload();
+        }
+      }
+    } finally {
+      shiftInFlight = false;
     }
-    applySnapshot(normalizeSnapshot(data));
-    await refreshWorkload();
+  }
+
+  async function shiftAllCues(deltaMs: number): Promise<void> {
+    const step = Math.round(deltaMs);
+    if (!projectId.value || step === 0) return;
+    sessionCueShiftMs.value += step;
+    if (snapshot.value) {
+      snapshot.value = {
+        ...snapshot.value,
+        cues: snapshot.value.cues.map((c) => {
+          const nextStart = Math.max(0, c.start_ms + step);
+          const nextEnd = Math.max(nextStart + 100, c.end_ms + step);
+          return { ...c, start_ms: nextStart, end_ms: nextEnd };
+        }),
+      };
+    }
+    queuedShiftDeltaMs += step;
+    await drainCueShiftQueue();
+  }
+
+  async function resetCueShift(): Promise<void> {
+    if (sessionCueShiftMs.value === 0) return;
+    await shiftAllCues(-sessionCueShiftMs.value);
   }
 
   async function swapCueLanguages(): Promise<void> {
@@ -340,6 +406,7 @@ export function useProjectMutations(deps: {
       throw new Error('Подходящие RU/EN субтитры не найдены');
     }
     applySnapshot(normalizeSnapshot(data.snapshot));
+    resetSessionCueShift();
     await refreshWorkload();
     return data;
   }
@@ -352,6 +419,9 @@ export function useProjectMutations(deps: {
     });
     if (error || !data) return false;
     applySnapshot(normalizeSnapshot(data));
+    if (!asSecondary) {
+      resetSessionCueShift();
+    }
     await refreshWorkload();
     return true;
   }
@@ -388,6 +458,7 @@ export function useProjectMutations(deps: {
     setPreviewSubtitleStyle,
     updateSubtitleStyleLocal,
     activateSubtitleStyleLocal,
+    patchActiveSubtitleStyle,
     deleteSubtitleStyle,
     updateCue,
     createCueAt,
@@ -397,6 +468,9 @@ export function useProjectMutations(deps: {
     batchCreateCharacters,
     classifyGenders,
     shiftAllCues,
+    sessionCueShiftMs,
+    resetSessionCueShift,
+    resetCueShift,
     swapCueLanguages,
     uploadCueTake,
     deleteCueTake,

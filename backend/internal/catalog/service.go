@@ -36,6 +36,10 @@ func SubtitleCandidateScore(tr SubtitleTrack) float64 {
 		score += 26
 	case strings.Contains(lowerSource, "subdl"):
 		score += 24
+	case strings.Contains(lowerSource, "subf2m"):
+		score += 18
+	case strings.Contains(lowerSource, "yifysubtitles"):
+		score += 16
 	case strings.Contains(lowerSource, "opensubtitles"):
 		score += 12
 	case strings.Contains(lowerSource, "anisub"):
@@ -406,7 +410,7 @@ func cloneSubtitlesResponseCached(resp SubtitlesResponse) SubtitlesResponse {
 
 // Subtitles fans out subtitle searches across all providers supporting subtitles.
 func (s *Service) Subtitles(ctx context.Context, q SubtitleQuery) SubtitlesResponse {
-	aggKey := fmt.Sprintf("subs:v5:%s:%s:%s:%s:%d:%d:%d",
+	aggKey := fmt.Sprintf("subs:v6:%s:%s:%s:%s:%d:%d:%d",
 		strings.ToLower(strings.TrimSpace(q.Title)),
 		strings.ToLower(strings.TrimSpace(q.TitleEn)),
 		q.IMDbID, q.Type, q.MALID, q.Season, q.Episode,

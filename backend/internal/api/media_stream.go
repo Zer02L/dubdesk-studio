@@ -137,6 +137,7 @@ func (s *Server) handleMediaUpload(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:  time.Now().UnixMilli(),
 		ID:         proj.ID,
 	})
+	s.clearVoiceSampleCache(proj.FolderName)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"asset":           asset,

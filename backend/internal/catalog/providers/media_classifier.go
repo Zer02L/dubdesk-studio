@@ -34,7 +34,7 @@ var (
 
 	reHashTag         = regexp.MustCompile(`(?i)\[[0-9a-f]{8}\]`)
 	reYearTag         = regexp.MustCompile(`\b(?:19\d{2}|20\d{2})\b`)
-	reTechTokens      = regexp.MustCompile(`(?i)\b(?:2160p|1080p|720p|576p|480p|360p|x264|x265|h\.?264|h\.?265|hevc|av1|10bit|8bit|5\.1|2\.0|60fps|24fps|crf\s*\d+|aac\s*2\.0|ddp\s*5\.1)\b`)
+	reTechTokens      = regexp.MustCompile(`(?i)\b(?:2160p|1080p|720p|576p|480p|360p|x264|x265|h\.?264|h\.?265|hevc|av1|10bit|8bit|5\.1|2\.0|60fps|24fps|crf\s*\d+|aac\s*2\.0|ddp\s*5\.1|track\s*\d+)\b`)
 	reEpRange         = regexp.MustCompile(`\b0?\d+\s*[-–—]\s*0?\d+\b`)
 	reAnyExplicit     = regexp.MustCompile(`(?i)(?:s\d{1,2}[\s._\-]*e(\d{1,3})|\d+x(\d{1,3})|\bep\.?[\s._\-]*(\d{1,3})|\bepisode[\s._\-]*(\d{1,3})|серия[\s._\-]*(\d{1,3})|第\s*(\d{1,3})\s*話)`)
 	reSeasonPrefix    = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])(?:s|season|sezon|part)[\s._\-]*0?\d+($|[\s._\-\])])`)

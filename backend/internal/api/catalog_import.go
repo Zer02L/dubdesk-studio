@@ -45,7 +45,12 @@ func (s *Server) registerCatalogImportRoutes() {
 		if client == nil {
 			client = newSubtitleDownloadClient()
 		}
-		raw, err := providers.DownloadOnlineSubtitle(ctx, client, in.Body.URL)
+		season, episode := 0, 0
+		if ep, eerr := s.deps.DB.ReadQ.GetEpisodeByProject(ctx, proj.ID); eerr == nil {
+			season = int(ep.Season)
+			episode = int(ep.EpisodeNum)
+		}
+		raw, err := providers.DownloadOnlineSubtitleForEpisode(ctx, client, in.Body.URL, season, episode)
 		if err != nil {
 			return nil, humaBadRequest(err)
 		}
@@ -466,6 +471,33 @@ func (s *Server) registerEpisodeCharactersRoute() {
 	})
 }
 
+func countRealAttributedSpeakers(parsed subtitles.ParseResult) (attributedCues int, distinctSpeakers int) {
+	seen := make(map[string]struct{})
+	for _, c := range parsed.Cues {
+		sp := strings.TrimSpace(c.Speaker)
+		if sp == "" || subtitles.IsNonSpeechSpeaker(sp) || subtitles.IsKnownDubberNickname(sp) {
+			continue
+		}
+		cleanSp, _, _ := subtitles.CleanSpeakerLabel(sp)
+		key := strings.ToLower(strings.TrimSpace(cleanSp))
+		if key == "" {
+			key = strings.ToLower(sp)
+		}
+		attributedCues++
+		seen[key] = struct{}{}
+	}
+	return attributedCues, len(seen)
+}
+
+func isASSLikeSubtitleTrack(tr catalog.SubtitleTrack) bool {
+	fmtLower := strings.ToLower(strings.TrimSpace(tr.Format))
+	if fmtLower == "ass" || fmtLower == "ssa" {
+		return true
+	}
+	nameLower := strings.ToLower(tr.Filename + " " + tr.URL)
+	return strings.Contains(nameLower, ".ass") || strings.Contains(nameLower, ".ssa")
+}
+
 func (s *Server) downloadTeamSubtitleFallback(ctx context.Context, q catalog.SubtitleQuery) (catalog.SubtitleTrack, []byte, subtitles.ParseResult, error) {
 	if s.deps.Catalog == nil {
 		return catalog.SubtitleTrack{}, nil, subtitles.ParseResult{}, errors.New("catalog disabled")
@@ -474,20 +506,44 @@ func (s *Server) downloadTeamSubtitleFallback(ctx context.Context, q catalog.Sub
 	if len(subsResp.Tracks) == 0 {
 		return catalog.SubtitleTrack{}, nil, subtitles.ParseResult{}, errors.New("no team subtitle tracks found")
 	}
+
+	ordered := make([]catalog.SubtitleTrack, len(subsResp.Tracks))
+	copy(ordered, subsResp.Tracks)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		ai := isASSLikeSubtitleTrack(ordered[i])
+		aj := isASSLikeSubtitleTrack(ordered[j])
+		if ai != aj {
+			return ai
+		}
+		return false
+	})
+
 	client := s.subtitleDownloadClient
 	if client == nil {
 		client = newSubtitleDownloadClient()
 	}
+
+	type fallbackCandidate struct {
+		track  catalog.SubtitleTrack
+		raw    []byte
+		parsed subtitles.ParseResult
+		score  int
+	}
+	var bestAttributed *fallbackCandidate
+	var firstUnattributed *fallbackCandidate
+
 	tried := 0
-	for _, tr := range subsResp.Tracks {
+	for _, tr := range ordered {
 		if strings.TrimSpace(tr.URL) == "" {
 			continue
 		}
-		if tried >= 4 {
+		if tried >= 8 {
 			break
 		}
 		tried++
-		raw, err := providers.DownloadOnlineSubtitle(ctx, client, tr.URL)
+		dlCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		raw, err := providers.DownloadOnlineSubtitleForEpisode(dlCtx, client, tr.URL, q.Season, q.Episode)
+		cancel()
 		if err != nil || len(raw) == 0 {
 			continue
 		}
@@ -495,7 +551,27 @@ func (s *Server) downloadTeamSubtitleFallback(ctx context.Context, q catalog.Sub
 		if err != nil || len(parsed.Cues) == 0 {
 			continue
 		}
-		return tr, raw, parsed, nil
+		attrCues, distinct := countRealAttributedSpeakers(parsed)
+		isAttributed := attrCues >= 2 && attrCues*4 >= len(parsed.Cues) && distinct >= 2
+		if isAttributed {
+			if strings.EqualFold(tr.Lang, "ru") {
+				return tr, raw, parsed, nil
+			}
+			score := attrCues + distinct*10
+			if bestAttributed == nil || score > bestAttributed.score {
+				bestAttributed = &fallbackCandidate{track: tr, raw: raw, parsed: parsed, score: score}
+			}
+			continue
+		}
+		if firstUnattributed == nil {
+			firstUnattributed = &fallbackCandidate{track: tr, raw: raw, parsed: parsed}
+		}
+	}
+	if bestAttributed != nil {
+		return bestAttributed.track, bestAttributed.raw, bestAttributed.parsed, nil
+	}
+	if firstUnattributed != nil {
+		return firstUnattributed.track, firstUnattributed.raw, firstUnattributed.parsed, nil
 	}
 	return catalog.SubtitleTrack{}, nil, subtitles.ParseResult{}, errors.New("failed to download team subtitle tracks")
 }

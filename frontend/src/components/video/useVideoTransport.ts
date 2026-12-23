@@ -4,6 +4,7 @@ import type { useProjectStore } from '../../stores/project';
 import type { useRoomStore } from '../../stores/room';
 import type { useToastStore } from '../../stores/toast';
 import type { useTransportStore } from '../../stores/transport';
+import { detectVideoSubtitleFromElement } from '../../utils/videoSubtitleMatcher';
 
 type ProjectStore = ReturnType<typeof useProjectStore>;
 type RoomStore = ReturnType<typeof useRoomStore>;
@@ -408,7 +409,11 @@ export function useVideoTransport(opts: UseVideoTransportOptions) {
   );
 
   onMounted(() => {
-    unregisterHandlers = transport.registerHandlers({ togglePlay, seekTo });
+    unregisterHandlers = transport.registerHandlers({
+      togglePlay,
+      seekTo,
+      measureVideoSubtitles: (matchOpts) => detectVideoSubtitleFromElement(videoEl.value, matchOpts),
+    });
   });
 
   onBeforeUnmount(() => {

@@ -28,14 +28,22 @@ const props = withDefaults(
 
 const REFERENCE_PLAYER_HEIGHT = 1080;
 
-const playerScale = computed(() => {
+const videoMetrics = computed(() => {
   const h = props.stageHeight ?? 0;
   const w = props.stageWidth ?? 0;
-  if (h <= 0) return 0.45;
+  if (h <= 0) {
+    return { effectiveHeight: 0, effectiveWidth: 0, letterboxY: 0, letterboxX: 0, scale: 0.45 };
+  }
   const aspect = props.videoAspect && props.videoAspect > 0 ? props.videoAspect : 16 / 9;
   const effectiveHeight = w > 0 ? Math.min(h, w / aspect) : h;
-  return Math.max(0.18, Math.min(2, effectiveHeight / REFERENCE_PLAYER_HEIGHT));
+  const effectiveWidth = w > 0 ? Math.min(w, h * aspect) : h * aspect;
+  const letterboxY = Math.max(0, (h - effectiveHeight) / 2);
+  const letterboxX = w > 0 ? Math.max(0, (w - effectiveWidth) / 2) : 0;
+  const scale = Math.max(0.18, Math.min(2, effectiveHeight / REFERENCE_PLAYER_HEIGHT));
+  return { effectiveHeight, effectiveWidth, letterboxY, letterboxX, scale };
 });
+
+const playerScale = computed(() => videoMetrics.value.scale);
 
 const character = computed(() =>
   props.cue?.character_id ? props.characters.find((c) => c.id === props.cue?.character_id) || null : null
@@ -59,12 +67,29 @@ const containerBottom = computed(() => {
   return `${pct}%`;
 });
 
-const containerStyle = computed(() => ({
-  bottom:
-    props.controlsLiftPx > 0 ? `calc(${containerBottom.value} + ${props.controlsLiftPx}px)` : containerBottom.value,
-  paddingLeft: `${Math.max(8, Math.round(48 * playerScale.value))}px`,
-  paddingRight: `${Math.max(8, Math.round(48 * playerScale.value))}px`,
-}));
+const effectiveControlsLiftPx = computed(() =>
+  props.styleSpec?.matchOriginalVideo ? 0 : Math.max(0, props.controlsLiftPx || 0)
+);
+
+const containerStyle = computed(() => {
+  const pct = normalizeSubtitleBottomOffset(props.styleSpec?.bottomOffset);
+  const lift = effectiveControlsLiftPx.value;
+  const vm = videoMetrics.value;
+  const sidePad = Math.max(8, Math.round(48 * vm.scale));
+  if (vm.effectiveHeight > 0) {
+    const bottomPx = vm.letterboxY + (pct / 100) * vm.effectiveHeight + lift;
+    return {
+      bottom: `${bottomPx.toFixed(1)}px`,
+      paddingLeft: `${Math.round(vm.letterboxX + sidePad)}px`,
+      paddingRight: `${Math.round(vm.letterboxX + sidePad)}px`,
+    };
+  }
+  return {
+    bottom: lift > 0 ? `calc(${containerBottom.value} + ${lift}px)` : containerBottom.value,
+    paddingLeft: `${sidePad}px`,
+    paddingRight: `${sidePad}px`,
+  };
+});
 
 const bgMode = computed(() => normalizeSubtitleBgMode(props.styleSpec?.bgMode));
 

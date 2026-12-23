@@ -1,7 +1,7 @@
 import { createApp, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ProjectSnapshotDTO } from '../api/client';
+import { apiClient, type ProjectSnapshotDTO } from '../api/client';
 import VideoMonitor from '../components/VideoMonitor.vue';
 import { useProjectStore } from '../stores/project';
 import { useTransportStore } from '../stores/transport';
@@ -348,6 +348,127 @@ describe('Fullscreen hover multi-lane timeline overlay', () => {
     setMockFullscreen(false);
     await nextTick();
     expect(ctx.mountEl.querySelector('[data-testid="fullscreen-timeline-overlay"]')).toBeNull();
+
+    ctx.app.unmount();
+  });
+
+  it('toggles fullscreen timeline overlay off and back on via transport button', async () => {
+    const ctx = mountMonitor(false);
+    setMockFullscreen(true);
+    await nextTick();
+
+    const toggleBtn = ctx.mountEl.querySelector('[data-testid="toggle-fullscreen-timeline-btn"]') as HTMLButtonElement;
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Open overlay by hovering scrubber
+    ctx.scrubberWrap.dispatchEvent(new Event('pointerenter'));
+    await nextTick();
+    expect(ctx.mountEl.querySelector('[data-testid="fullscreen-timeline-overlay"]')).not.toBeNull();
+
+    // Toggle OFF closes open overlay and blocks hover reopen
+    toggleBtn.click();
+    await vi.advanceTimersByTimeAsync(200);
+    await nextTick();
+    expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(ctx.transport.showFullscreenTimeline).toBe(false);
+    const leavingOverlay = ctx.mountEl.querySelector('[data-testid="fullscreen-timeline-overlay"]');
+    if (leavingOverlay) {
+      leavingOverlay.dispatchEvent(new Event('transitionend'));
+      await nextTick();
+    }
+    expect(ctx.mountEl.querySelector('[data-testid="fullscreen-timeline-overlay"]')).toBeNull();
+
+    ctx.scrubberWrap.dispatchEvent(new Event('pointerenter'));
+    await nextTick();
+    expect(ctx.mountEl.querySelector('[data-testid="fullscreen-timeline-overlay"]')).toBeNull();
+
+    // Toggle ON restores normal hover behavior unchanged
+    toggleBtn.click();
+    await nextTick();
+    expect(toggleBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(ctx.transport.showFullscreenTimeline).toBe(true);
+
+    ctx.scrubberWrap.dispatchEvent(new Event('pointerenter'));
+    await nextTick();
+    expect(ctx.mountEl.querySelector('[data-testid="fullscreen-timeline-overlay"]')).not.toBeNull();
+
+    ctx.app.unmount();
+  });
+
+  it('shifts cues optimistically, posts to backend shift endpoint, and resets shift to 0с', async () => {
+    const ctx = mountMonitor(false);
+    let serverShiftMs = 0;
+    const postSpy = vi.spyOn(apiClient, 'POST').mockImplementation((async (
+      path: string,
+      init?: { body?: { delta_ms?: number } }
+    ) => {
+      if (path === '/api/projects/{id}/cues/shift') {
+        const delta = init?.body?.delta_ms ?? 0;
+        serverShiftMs += delta;
+        const base = makeSnapshot(false);
+        return {
+          data: {
+            ...base,
+            cues: base.cues.map((c) => {
+              const nextStart = Math.max(0, c.start_ms + serverShiftMs);
+              const nextEnd = Math.max(nextStart + 100, c.end_ms + serverShiftMs);
+              return { ...c, start_ms: nextStart, end_ms: nextEnd };
+            }),
+          },
+          error: undefined,
+        };
+      }
+      return { data: undefined, error: undefined };
+    }) as typeof apiClient.POST);
+    vi.spyOn(apiClient, 'GET').mockResolvedValue({ data: undefined, error: undefined } as never);
+
+    await nextTick();
+    const minus100 = ctx.mountEl.querySelector('[data-testid="player-shift-minus-100"]') as HTMLButtonElement;
+    const plus500 = ctx.mountEl.querySelector('[data-testid="player-shift-plus-500"]') as HTMLButtonElement;
+    const resetBtn = ctx.mountEl.querySelector('[data-testid="player-shift-reset"]') as HTMLButtonElement;
+
+    expect(minus100).not.toBeNull();
+    expect(plus500).not.toBeNull();
+    expect(resetBtn.textContent?.trim()).toBe('0с');
+    expect(resetBtn.disabled).toBe(true);
+
+    minus100.click();
+    await nextTick();
+    expect(ctx.projectStore.snapshot?.cues[0].start_ms).toBe(9_900);
+    expect(resetBtn.textContent?.trim()).toBe('-0.1с');
+    expect(resetBtn.disabled).toBe(false);
+
+    plus500.click();
+    await nextTick();
+    expect(ctx.projectStore.snapshot?.cues[0].start_ms).toBe(10_400);
+    expect(resetBtn.textContent?.trim()).toBe('+0.4с');
+
+    await vi.waitFor(() => {
+      expect(postSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(postSpy).toHaveBeenNthCalledWith(1, '/api/projects/{id}/cues/shift', {
+      params: { path: { id: 'proj-fs' } },
+      body: { delta_ms: -100 },
+    });
+    expect(postSpy).toHaveBeenNthCalledWith(2, '/api/projects/{id}/cues/shift', {
+      params: { path: { id: 'proj-fs' } },
+      body: { delta_ms: 500 },
+    });
+
+    resetBtn.click();
+    await nextTick();
+    expect(ctx.projectStore.snapshot?.cues[0].start_ms).toBe(10_000);
+    expect(resetBtn.textContent?.trim()).toBe('0с');
+    expect(resetBtn.disabled).toBe(true);
+
+    await vi.waitFor(() => {
+      expect(postSpy).toHaveBeenCalledTimes(3);
+    });
+    expect(postSpy).toHaveBeenNthCalledWith(3, '/api/projects/{id}/cues/shift', {
+      params: { path: { id: 'proj-fs' } },
+      body: { delta_ms: -400 },
+    });
 
     ctx.app.unmount();
   });

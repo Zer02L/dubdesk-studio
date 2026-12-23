@@ -59,6 +59,16 @@ type Server struct {
 	availMu    sync.Mutex
 	availCache map[string]cachedVideoAvailability
 
+	voiceSampleSem      chan struct{}
+	voiceSampleFlightMu sync.Mutex
+	voiceSampleFlights  map[string]*voiceSampleFlight
+
+	audioProbeMu    sync.Mutex
+	audioProbeCache map[string]cachedAudioProbe
+
+	subAttrMu    sync.Mutex
+	subAttrCache map[string]cachedSubAttribution
+
 	mpvMu  sync.Mutex
 	mpvMap map[string]mpv.MpvBridge
 }
@@ -93,6 +103,10 @@ func NewServer(deps Dependencies) *Server {
 		subtitleDownloadClient: newSubtitleDownloadClient(),
 		discordWebhookClient:   newDiscordWebhookClient(),
 		availCache:             make(map[string]cachedVideoAvailability),
+		voiceSampleSem:         make(chan struct{}, 2),
+		voiceSampleFlights:     make(map[string]*voiceSampleFlight),
+		audioProbeCache:        make(map[string]cachedAudioProbe),
+		subAttrCache:           make(map[string]cachedSubAttribution),
 		mpvMap:                 make(map[string]mpv.MpvBridge),
 	}
 

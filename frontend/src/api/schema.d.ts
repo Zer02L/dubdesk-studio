@@ -1751,7 +1751,10 @@ export interface components {
             media_assets: components["schemas"]["MediaAssetDTO"][] | null;
             project: components["schemas"]["ProjectDTO"];
             render_jobs: components["schemas"]["RenderJobDTO"][] | null;
+            subtitle_source_metrics?: components["schemas"]["SubtitleSourceMetrics"];
             subtitle_styles: components["schemas"]["SubtitleStyleRecordDTO"][] | null;
+            subtitles_legacy_guessed?: boolean;
+            subtitles_unattributed?: boolean;
         };
         ProviderStatus: {
             cached: boolean;
@@ -1891,6 +1894,20 @@ export interface components {
             video_duration_ms?: number;
             video_filename?: string;
         };
+        SubtitleSourceMetrics: {
+            /** Format: double */
+            bottom_offset: number;
+            /** Format: int64 */
+            dubdesk_size: number;
+            /** Format: int64 */
+            font_size: number;
+            /** Format: double */
+            line_height: number;
+            /** Format: int64 */
+            margin_v: number;
+            /** Format: int64 */
+            play_res_y: number;
+        };
         SubtitleStyle: {
             /** Format: double */
             bgBlur: number;
@@ -1915,6 +1932,7 @@ export interface components {
             letterSpacing: number;
             /** Format: double */
             lineHeight: number;
+            matchOriginalVideo?: boolean;
             /** Format: double */
             maxWidthPercent: number;
             outlineColor: string;

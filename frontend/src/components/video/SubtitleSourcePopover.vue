@@ -17,6 +17,7 @@ import { useProjectStore } from '../../stores/project';
 import { useToastStore } from '../../stores/toast';
 import { useTransportStore } from '../../stores/transport';
 import { parseOriginalVideoCodecInfo } from '../../utils/studioConstants';
+import { formatVideoSubtitleMatchToast, resolveOriginalVideoSubtitleMatch } from '../../utils/videoSubtitleMatcher';
 
 const props = defineProps<{
   open: boolean;
@@ -131,6 +132,34 @@ watch(
   }
 );
 
+async function toggleMatchOriginalVideo(e: Event): Promise<void> {
+  const checked = (e.target as HTMLInputElement).checked;
+  if (!checked) {
+    await projectStore.patchActiveSubtitleStyle({ matchOriginalVideo: false });
+    return;
+  }
+  const cur = projectStore.activeSubtitleStyle;
+  const detected = transport.requestMeasureVideoSubtitles({
+    bgMode: cur?.bgMode,
+    bgPaddingY: cur?.bgPaddingY,
+  });
+  const matched = resolveOriginalVideoSubtitleMatch({
+    detected,
+    assMetrics: projectStore.snapshot?.subtitle_source_metrics,
+    currentStyle: cur,
+  });
+  await projectStore.patchActiveSubtitleStyle({
+    matchOriginalVideo: true,
+    fontSize: matched.fontSize,
+    bottomOffset: matched.bottomOffset,
+    lineHeight: matched.lineHeight,
+    ...(matched.maxWidthPercent && cur && matched.maxWidthPercent > cur.maxWidthPercent
+      ? { maxWidthPercent: matched.maxWidthPercent }
+      : {}),
+  });
+  toastStore.info(formatVideoSubtitleMatchToast(matched));
+}
+
 async function autoImportBest(): Promise<void> {
   const params = currentSubParams();
   if (!params || importing.value) return;
@@ -178,6 +207,7 @@ async function handleSubtitleFile(e: Event): Promise<void> {
   try {
     const res = await uploadSubtitlesMultipart(projectStore.projectId, file, 'auto', 'replace');
     projectStore.applySnapshot(res.snapshot);
+    projectStore.resetSessionCueShift();
     await projectStore.refreshWorkload();
     catalogStore.activeSubtitleUrl = '';
     toastStore.success(`Загружено ${res.count} реплик (${res.format.toUpperCase()})`);
@@ -188,6 +218,28 @@ async function handleSubtitleFile(e: Event): Promise<void> {
     importing.value = false;
     input.value = '';
   }
+}
+
+async function shiftCues(deltaMs: number): Promise<void> {
+  try {
+    await projectStore.shiftAllCues(deltaMs);
+  } catch (err) {
+    toastStore.error(err instanceof Error ? err.message : 'Не удалось сдвинуть тайминги');
+  }
+}
+
+async function resetShift(): Promise<void> {
+  try {
+    await projectStore.resetCueShift();
+  } catch (err) {
+    toastStore.error(err instanceof Error ? err.message : 'Не удалось сбросить сдвиг субтитров');
+  }
+}
+
+function formatShiftBadge(ms = 0): string {
+  if (ms === 0) return '0с';
+  const sec = (ms / 1000).toFixed(1).replace(/\.0$/, '');
+  return `${ms > 0 ? '+' : ''}${sec}с`;
 }
 
 async function extractMkvStream(streamIndex: number): Promise<void> {
@@ -203,6 +255,7 @@ async function extractMkvStream(streamIndex: number): Promise<void> {
       return;
     }
     projectStore.applySnapshot(normalizeSnapshot(data));
+    projectStore.resetSessionCueShift();
     await projectStore.refreshWorkload();
     catalogStore.activeSubtitleUrl = '';
     toastStore.success(`Извлечена дорожка субтитров #${streamIndex}`);
@@ -251,6 +304,19 @@ async function extractMkvStream(streamIndex: number): Promise<void> {
             <input v-model="transport.showSecondaryText" type="checkbox" class="accent-teal" />
             <span>2-й язык</span>
           </label>
+          <label
+            class="flex cursor-pointer items-center gap-1 text-[11px] text-ink-muted"
+            title="Подогнать высоту и размер шрифта под титры в оригинальном видео"
+          >
+            <input
+              data-testid="popover-match-original-video"
+              type="checkbox"
+              class="accent-amber"
+              :checked="Boolean(projectStore.activeSubtitleStyle?.matchOriginalVideo)"
+              @change="toggleMatchOriginalVideo"
+            />
+            <span>Под видео</span>
+          </label>
         </div>
         <button
           type="button"
@@ -263,6 +329,61 @@ async function extractMkvStream(streamIndex: number): Promise<void> {
           <SlidersHorizontal class="h-3 w-3 text-amber" />
           <span>Стиль титров</span>
         </button>
+      </div>
+
+      <!-- Timeline shift strip -->
+      <div
+        v-if="cueCount > 0"
+        data-testid="popover-sub-shift-controls"
+        class="flex flex-wrap items-center justify-between gap-1.5 border-b border-hairline bg-elevated/40 px-3 py-1.5 text-[11px]"
+      >
+        <div class="flex items-center gap-1.5">
+          <span class="text-ink-muted">Сдвиг титров</span>
+          <span
+            v-if="projectStore.sessionCueShiftMs !== 0"
+            class="rounded bg-amber/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber"
+          >
+            {{ formatShiftBadge(projectStore.sessionCueShiftMs) }}
+          </span>
+        </div>
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            class="rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono-tabular text-[10px] text-ink-muted hover:border-amber/60 hover:text-ink"
+            @click="shiftCues(-500)"
+          >
+            -0.5с
+          </button>
+          <button
+            type="button"
+            class="rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono-tabular text-[10px] text-ink-muted hover:border-amber/60 hover:text-ink"
+            @click="shiftCues(-100)"
+          >
+            -0.1с
+          </button>
+          <button
+            type="button"
+            class="rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono-tabular text-[10px] text-ink-muted hover:border-amber/60 hover:text-ink"
+            @click="shiftCues(100)"
+          >
+            +0.1с
+          </button>
+          <button
+            type="button"
+            class="rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono-tabular text-[10px] text-ink-muted hover:border-amber/60 hover:text-ink"
+            @click="shiftCues(500)"
+          >
+            +0.5с
+          </button>
+          <button
+            v-if="projectStore.sessionCueShiftMs !== 0"
+            type="button"
+            class="rounded border border-amber/50 bg-amber/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber hover:bg-amber/25"
+            @click="resetShift"
+          >
+            Сброс
+          </button>
+        </div>
       </div>
 
       <!-- Primary actions -->

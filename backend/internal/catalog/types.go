@@ -1,6 +1,10 @@
 package catalog
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"time"
+)
 
 // SearchQuery describes a multi-provider title search request.
 type SearchQuery struct {
@@ -53,6 +57,55 @@ type CatalogItem struct {
 	Score         string               `json:"score,omitempty"`
 	ScoreSources  []CatalogScoreSource `json:"score_sources,omitempty"`
 	Synopsis      string               `json:"synopsis,omitempty"`
+	SeasonKey     string               `json:"season_key,omitempty"`
+	SeasonLabel   string               `json:"season_label,omitempty"`
+	ReleasedOn    string               `json:"released_on,omitempty"`
+}
+
+// SeasonWindow identifies a completed anime broadcast quarter (e.g. summer_2026 / "Лето 2026").
+type SeasonWindow struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Year  int    `json:"year"`
+	Name  string `json:"name"` // "winter" | "spring" | "summer" | "fall"
+}
+
+// RecommendationsResponse bundles recently completed seasonal anime recommendations.
+type RecommendationsResponse struct {
+	Seasons []SeasonWindow `json:"seasons"`
+	Items   []CatalogItem  `json:"items"`
+	Status  ProviderStatus `json:"status"`
+}
+
+// RecentCompletedAnimeSeasons returns the last count fully finished broadcast quarters, newest first.
+func RecentCompletedAnimeSeasons(now time.Time, count int) []SeasonWindow {
+	if count <= 0 {
+		count = 3
+	}
+	if count > 4 {
+		count = 4
+	}
+	names := [4]string{"winter", "spring", "summer", "fall"}
+	labels := [4]string{"Зима", "Весна", "Лето", "Осень"}
+
+	utc := now.UTC()
+	year := utc.Year()
+	q := (int(utc.Month()) - 1) / 3
+	windows := make([]SeasonWindow, 0, count)
+	for range count {
+		q--
+		if q < 0 {
+			q = 3
+			year--
+		}
+		windows = append(windows, SeasonWindow{
+			Key:   fmt.Sprintf("%s_%d", names[q], year),
+			Label: fmt.Sprintf("%s %d", labels[q], year),
+			Year:  year,
+			Name:  names[q],
+		})
+	}
+	return windows
 }
 
 // CatalogCharacter describes a voice-castable character returned by a provider.
@@ -282,6 +335,10 @@ type DetailsEnricher interface {
 
 type BestSubtitlesFetcher interface {
 	FetchBestSubtitles(ctx context.Context, q SubtitleQuery) (*BestSubtitlesResult, error)
+}
+
+type SeasonalRecommender interface {
+	RecentCompletedAnime(ctx context.Context, seasons []SeasonWindow, limit int) ([]CatalogItem, error)
 }
 
 // SubtitleExtraSearcher allows additional subtitle aggregators (Anime365, AniSub.tv, SubtitleCat, OpenSubtitles v3)

@@ -2565,3 +2565,121 @@ func TestSubf2mEpisodeZipAndYIFYSubtitlesReferer(t *testing.T) {
 		t.Fatalf("expected YIFY Referer header, got %q", sawYifyReferer)
 	}
 }
+
+func TestShikimoriRecommendationsBBCodeScoreAndJikanFallback(t *testing.T) {
+	windows := []catalog.SeasonWindow{
+		{Key: "summer_2026", Label: "Лето 2026", Year: 2026, Name: "summer"},
+		{Key: "spring_2026", Label: "Весна 2026", Year: 2026, Name: "spring"},
+		{Key: "winter_2026", Label: "Зима 2026", Year: 2026, Name: "winter"},
+	}
+
+	shikiClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			mk := func(body string) *http.Response {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    r,
+				}
+			}
+			switch {
+			case r.URL.Path == "/api/animes" && r.URL.Query().Get("season") != "":
+				return mk(`[
+					{"id":61316,"name":"Re:Zero 4","russian":"Re:Zero 4","score":"8.490000000","status":"released","kind":"tv","episodes":19,"aired_on":"2026-04-08","released_on":"2026-09-30","image":{"original":"/system/animes/61316.jpg"}},
+					{"id":100,"name":"Short Special","russian":"Короткий","score":"8.1","status":"released","kind":"tv","episodes":2,"aired_on":"2026-05-01","released_on":"2026-05-08","image":{"original":"/system/animes/100.jpg"}},
+					{"id":101,"name":"Still Airing","russian":"Онгоинг","score":"8.5","status":"ongoing","kind":"tv","episodes":12,"aired_on":"2026-07-01","released_on":"2026-09-20","image":{"original":"/system/animes/101.jpg"}},
+					{"id":102,"name":"Future Release","russian":"Будущий","score":"8.2","status":"released","kind":"tv","episodes":12,"aired_on":"2026-07-01","released_on":"2099-01-01","image":{"original":"/system/animes/102.jpg"}},
+					{"id":62340,"name":"Snapped Winter","russian":"Зимний","score":"8.7","status":"released","kind":"tv","episodes":12,"aired_on":"2025-12-28","released_on":"2026-03-20","image":{"original":"/system/animes/62340.jpg"}}
+				]`), nil
+			case r.URL.Path == "/api/animes/61316":
+				return mk(`{"id":61316,"name":"Re:Zero 4","russian":"Re:Zero 4","score":"9.04000000","episodes":19,"duration":25,"aired_on":"2026-04-08","description":"История про [character=118735]Субару Нацуки[/character] и [b]друзей[/b].","image":{"original":"/system/animes/61316.jpg"}}`), nil
+			case r.URL.Path == "/api/animes/61316/roles":
+				return mk(`[]`), nil
+			}
+			return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+		}),
+	}
+
+	shiki := providers.NewShikimori("https://shikimori.io", shikiClient)
+	items, err := shiki.RecentCompletedAnime(context.Background(), windows, 12)
+	if err != nil {
+		t.Fatalf("RecentCompletedAnime error: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 filtered completed series, got %d: %+v", len(items), items)
+	}
+	if items[0].Score != "8.49" || items[0].SeasonKey != "spring_2026" || items[0].SeasonLabel != "Весна 2026" {
+		t.Fatalf("unexpected first item normalization: %+v", items[0])
+	}
+	if items[1].Score != "8.70" || items[1].SeasonKey != "winter_2026" || items[1].SeasonLabel != "Зима 2026" {
+		t.Fatalf("expected late-Dec premiere snapped to winter_2026, got %+v", items[1])
+	}
+
+	det, err := shiki.Details(context.Background(), "61316")
+	if err != nil {
+		t.Fatalf("Details error: %v", err)
+	}
+	if strings.Contains(det.Item.Synopsis, "[character") || strings.Contains(det.Item.Synopsis, "[b]") {
+		t.Fatalf("expected BBCode stripped from synopsis, got %q", det.Item.Synopsis)
+	}
+	if !strings.Contains(det.Item.Synopsis, "Субару Нацуки") || det.Item.Score != "9.04" {
+		t.Fatalf("unexpected cleaned details: score=%q synopsis=%q", det.Item.Score, det.Item.Synopsis)
+	}
+
+	// Verify Jikan fallback when Shikimori fails.
+	failShiki := providers.NewShikimori("https://shikimori.io", &http.Client{
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+		}),
+	})
+	jikan := providers.NewJikan("https://api.jikan.moe/v4", &http.Client{
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			body := `{"data":[{"mal_id":59978,"title":"Frieren 2","title_english":"Frieren S2","year":2026,"episodes":10,"status":"Finished Airing","score":8.83,"members":500000,"aired":{"to":"2026-03-27T00:00:00+00:00"},"images":{"jpg":{"large_image_url":"https://cdn.myanimelist.net/images/frieren2.jpg"}}}]}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Request:    r,
+			}, nil
+		}),
+	})
+	recSvc := providers.NewSeasonalRecommender(failShiki, jikan)
+	fb, err := recSvc.RecentCompletedAnime(context.Background(), windows[:1], 10)
+	if err != nil || len(fb) != 1 || fb[0].Provider != "jikan" || fb[0].Score != "8.83" {
+		t.Fatalf("expected Jikan fallback result, err=%v items=%+v", err, fb)
+	}
+}
+
+func TestResolveAniZipMappingSkipsNonNumericSpecialKeys(t *testing.T) {
+	client := &http.Client{
+		Transport: mockRoundTripper(func(r *http.Request) (*http.Response, error) {
+			body := `{
+				"titles": {"en": "Re:Zero 4"},
+				"mappings": {"mal_id": 61316, "anidb_id": 19242},
+				"episodes": {
+					"1": {"episodeNumber": 1, "title": {"en": "Ep One"}},
+					"19": {"episodeNumber": 19, "title": {"en": "Hero"}},
+					"S1": {"episodeNumber": 89, "title": {"en": "Special 89"}},
+					"C1": {"episodeNumber": 95, "title": {"en": "Credit"}}
+				}
+			}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Request:    r,
+			}, nil
+		}),
+	}
+	mp := providers.ResolveAniZipMapping(context.Background(), client, 61316, 0)
+	if mp == nil || len(mp.Episodes) != 2 {
+		t.Fatalf("expected only 2 numeric episodes (special keys skipped), got %+v", mp)
+	}
+	for _, ep := range mp.Episodes {
+		if ep.Number > 19 {
+			t.Fatalf("special episode leaked into numeric episode list: %+v", ep)
+		}
+	}
+}

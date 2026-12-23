@@ -38,6 +38,31 @@ func (s *Server) registerCatalogRoutes() {
 		return &SearchOut{Body: resp}, nil
 	})
 
+	type RecommendationsIn struct {
+		Seasons int `query:"seasons"`
+		Limit   int `query:"limit"`
+	}
+	type RecommendationsOut struct {
+		Body catalog.RecommendationsResponse
+	}
+	huma.Register(s.huma, huma.Operation{
+		OperationID: "get-catalog-recommendations",
+		Method:      http.MethodGet,
+		Path:        "/api/catalog/recommendations",
+		Summary:     "Get recently completed anime recommendations from previous broadcast seasons",
+		Tags:        []string{"Catalog"},
+	}, func(ctx context.Context, in *RecommendationsIn) (*RecommendationsOut, error) {
+		if s.deps.Catalog == nil {
+			return &RecommendationsOut{Body: catalog.RecommendationsResponse{
+				Seasons: catalog.RecentCompletedAnimeSeasons(time.Now().UTC(), in.Seasons),
+				Items:   []catalog.CatalogItem{},
+				Status:  catalog.ProviderStatus{Provider: "recommendations", OK: true, Count: 0},
+			}}, nil
+		}
+		resp := s.deps.Catalog.Recommendations(ctx, in.Seasons, in.Limit)
+		return &RecommendationsOut{Body: resp}, nil
+	})
+
 	type DetailsIn struct {
 		Provider string `query:"provider" required:"true"`
 		ID       string `query:"id" required:"true"`

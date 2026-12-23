@@ -26,14 +26,11 @@ const kpPane = ref<'list' | 'details'>('list');
 const launchingFileId = ref<number | null>(null);
 const launchingKpId = ref<string | null>(null);
 
-const isCatalogDetailsView = computed(() => browseMode.value === 'catalog' && catalogStore.catalogPane === 'details');
+const isCatalogMode = computed(() => browseMode.value === 'catalog');
+const isCatalogDetailsView = computed(() => isCatalogMode.value && catalogStore.catalogPane === 'details');
 const isKinopoiskDetailsView = computed(() => browseMode.value === 'kinopoisk' && kpPane.value === 'details');
 const activePane = computed(() =>
-  browseMode.value === 'catalog'
-    ? catalogStore.catalogPane
-    : browseMode.value === 'torrents'
-      ? torrentPane.value
-      : kpPane.value
+  isCatalogMode.value ? catalogStore.catalogPane : browseMode.value === 'torrents' ? torrentPane.value : kpPane.value
 );
 
 function inspectItem(item: CatalogItem): void {
@@ -106,69 +103,91 @@ onMounted(() => {
   if (!catalogStore.hasSearched) {
     void catalogStore.runSearch();
   }
+  if (!catalogStore.recommendationsLoaded) {
+    void catalogStore.loadRecommendations();
+  }
 });
 </script>
 
 <template>
   <div class="flex h-full min-h-0 flex-1 overflow-hidden lg:grid lg:grid-cols-12">
     <div
-      class="min-h-0 flex-1 flex-col overflow-hidden bg-surface lg:col-span-4 lg:border-r lg:border-hairline xl:col-span-3"
+      data-testid="catalog-list-pane"
+      class="min-h-0 flex-1 flex-col overflow-hidden bg-surface"
       :class="
-        isCatalogDetailsView || isKinopoiskDetailsView
-          ? 'hidden'
-          : activePane === 'list'
-            ? 'flex lg:flex lg:flex-initial'
-            : 'hidden lg:flex lg:flex-initial'
+        isCatalogMode
+          ? isCatalogDetailsView
+            ? 'hidden'
+            : 'flex lg:col-span-12 lg:flex'
+          : isKinopoiskDetailsView
+            ? 'hidden'
+            : activePane === 'list'
+              ? 'flex lg:col-span-4 lg:flex lg:flex-initial lg:border-r lg:border-hairline xl:col-span-3'
+              : 'hidden lg:col-span-4 lg:flex lg:flex-initial lg:border-r lg:border-hairline xl:col-span-3'
       "
     >
-      <div class="grid shrink-0 grid-cols-3 gap-1 border-b border-hairline bg-canvas px-3 pt-2.5 pb-2 text-xs">
-        <button
-          type="button"
-          class="rounded border py-1.5 font-semibold transition-colors"
-          :class="
-            browseMode === 'catalog'
-              ? 'border-amber bg-amber/20 text-amber'
-              : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
-          "
-          @click="switchToCatalog"
-        >
-          Каталог
-        </button>
-        <button
-          type="button"
-          class="rounded border py-1.5 font-semibold transition-colors"
-          :class="
-            browseMode === 'torrents'
-              ? 'border-amber bg-amber/20 text-amber'
-              : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
-          "
-          @click="switchToTorrents"
-        >
-          Торренты
-        </button>
-        <button
-          type="button"
-          class="rounded border py-1.5 font-semibold transition-colors"
-          :class="
-            browseMode === 'kinopoisk'
-              ? 'border-amber bg-amber/20 text-amber'
-              : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
-          "
-          @click="switchToKinopoisk"
-        >
-          Зеркала КП
-        </button>
+      <div class="shrink-0 border-b border-hairline bg-canvas text-xs">
+        <div :class="isCatalogMode ? 'mx-auto w-full max-w-[1440px] px-3 pt-2.5 pb-2 sm:px-4' : 'px-3 pt-2.5 pb-2'">
+          <div
+            :class="
+              isCatalogMode ? 'grid w-full grid-cols-3 gap-1 sm:inline-grid sm:w-[360px]' : 'grid grid-cols-3 gap-1'
+            "
+          >
+            <button
+              type="button"
+              class="rounded border py-1.5 font-semibold transition-colors"
+              :class="
+                browseMode === 'catalog'
+                  ? 'border-amber bg-amber/20 text-amber'
+                  : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+              "
+              @click="switchToCatalog"
+            >
+              Каталог
+            </button>
+            <button
+              type="button"
+              class="rounded border py-1.5 font-semibold transition-colors"
+              :class="
+                browseMode === 'torrents'
+                  ? 'border-amber bg-amber/20 text-amber'
+                  : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+              "
+              @click="switchToTorrents"
+            >
+              Торренты
+            </button>
+            <button
+              type="button"
+              class="rounded border py-1.5 font-semibold transition-colors"
+              :class="
+                browseMode === 'kinopoisk'
+                  ? 'border-amber bg-amber/20 text-amber'
+                  : 'border-hairline bg-elevated text-ink-muted hover:text-ink'
+              "
+              @click="switchToKinopoisk"
+            >
+              Зеркала КП
+            </button>
+          </div>
+        </div>
       </div>
 
       <CatalogSearchPane
         v-if="browseMode === 'catalog'"
         v-model:query="catalogStore.query"
         v-model:media-type="catalogStore.mediaType"
+        v-model:selected-rec-season="catalogStore.selectedRecSeason"
         :loading="catalogStore.searching"
         :items="catalogStore.items"
         :statuses="catalogStore.statuses"
         :selected-id="catalogStore.selectedId"
+        :recommendations="catalogStore.recommendations"
+        :recommendation-seasons="catalogStore.recommendationSeasons"
+        :recommendations-loading="catalogStore.recommendationsLoading"
+        :recommendations-error="catalogStore.recommendationsError"
         @search="catalogStore.runSearch()"
+        @retry-recommendations="catalogStore.loadRecommendations(true)"
         @inspect="inspectItem"
       />
       <TorrentSearchPane
@@ -197,13 +216,18 @@ onMounted(() => {
     </div>
 
     <div
+      data-testid="catalog-details-pane"
       class="min-h-0 flex-col overflow-hidden"
       :class="
-        isCatalogDetailsView || isKinopoiskDetailsView
-          ? 'flex flex-1 lg:col-span-12'
-          : activePane === 'details'
-            ? 'flex flex-1 lg:col-span-8 lg:flex xl:col-span-9'
-            : 'hidden lg:col-span-8 lg:flex xl:col-span-9'
+        isCatalogMode
+          ? isCatalogDetailsView
+            ? 'flex flex-1 lg:col-span-12'
+            : 'hidden'
+          : isKinopoiskDetailsView
+            ? 'flex flex-1 lg:col-span-12'
+            : activePane === 'details'
+              ? 'flex flex-1 lg:col-span-8 lg:flex xl:col-span-9'
+              : 'hidden lg:col-span-8 lg:flex xl:col-span-9'
       "
     >
       <EpisodeDetailsPane

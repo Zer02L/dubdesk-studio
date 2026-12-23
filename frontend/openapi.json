@@ -670,6 +670,9 @@
           "provider": {
             "type": "string"
           },
+          "released_on": {
+            "type": "string"
+          },
           "score": {
             "type": "string"
           },
@@ -681,6 +684,12 @@
               "array",
               "null"
             ]
+          },
+          "season_key": {
+            "type": "string"
+          },
+          "season_label": {
+            "type": "string"
           },
           "synopsis": {
             "type": "string"
@@ -2710,6 +2719,47 @@
         ],
         "type": "object"
       },
+      "RecommendationsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/RecommendationsResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "seasons": {
+            "items": {
+              "$ref": "#/components/schemas/SeasonWindow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProviderStatus"
+          }
+        },
+        "required": [
+          "seasons",
+          "items",
+          "status"
+        ],
+        "type": "object"
+      },
       "RenderJobDTO": {
         "additionalProperties": false,
         "properties": {
@@ -2800,6 +2850,31 @@
         "required": [
           "items",
           "statuses"
+        ],
+        "type": "object"
+      },
+      "SeasonWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "year": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "year",
+          "name"
         ],
         "type": "object"
       },
@@ -4593,6 +4668,57 @@
           }
         },
         "summary": "Resolve clean original-audio streams and subtitle files from Kinopoisk mirror players",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
+    "/api/catalog/recommendations": {
+      "get": {
+        "operationId": "get-catalog-recommendations",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "seasons",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendationsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get recently completed anime recommendations from previous broadcast seasons",
         "tags": [
           "Catalog"
         ]

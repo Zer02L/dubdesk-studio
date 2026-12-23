@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import {
   apiClient,
   normalizeCatalogDetails,
+  normalizeRecommendationsResponse,
   normalizeSearchResponse,
   normalizeSubtitlesResponse,
   normalizeVideosResponse,
@@ -10,6 +11,7 @@ import {
   type CatalogItem,
   type OnlineVideoSource,
   type ProviderStatus,
+  type SeasonWindow,
   type SubtitleTrack,
 } from '../api/client';
 import {
@@ -123,6 +125,15 @@ export const useCatalogStore = defineStore('catalog', () => {
   const hasSearched = ref(false);
   const items = ref<CatalogItem[]>([]);
   const statuses = ref<ProviderStatus[]>([]);
+
+  const recommendations = ref<CatalogItem[]>([]);
+  const recommendationSeasons = ref<SeasonWindow[]>([]);
+  const recommendationsLoading = ref(false);
+  const recommendationsError = ref('');
+  const recommendationsLoaded = ref(false);
+  const selectedRecSeason = ref('all');
+  let recommendationsExpiresAt = 0;
+  let recommendationsInFlight: Promise<void> | null = null;
 
   const selectedId = ref<string | null>(null);
   const catalogPane = ref<'list' | 'details'>('list');
@@ -410,6 +421,52 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
   }
 
+  async function loadRecommendations(force = false): Promise<void> {
+    if (!force && recommendationsLoaded.value && recommendationsExpiresAt > Date.now()) {
+      return;
+    }
+    if (!force && recommendationsInFlight) {
+      return recommendationsInFlight;
+    }
+    let promise: Promise<void> | null = null;
+    promise = (async (): Promise<void> => {
+      recommendationsLoading.value = true;
+      recommendationsError.value = '';
+      try {
+        const { data, error } = await apiClient.GET('/api/catalog/recommendations', {
+          params: {
+            query: {
+              seasons: 3,
+              limit: 24,
+            },
+          },
+        });
+        if (error || !data) {
+          recommendationsError.value = 'Не удалось загрузить рекомендации сезонов';
+          return;
+        }
+        const norm = normalizeRecommendationsResponse(data);
+        recommendationSeasons.value = norm.seasons;
+        recommendations.value = norm.items;
+        recommendationsLoaded.value = true;
+        if (!norm.status.ok && norm.items.length === 0) {
+          recommendationsError.value = 'Сервисы рекомендаций временно недоступны';
+          return;
+        }
+        recommendationsExpiresAt = Date.now() + 10 * 60_000;
+      } catch {
+        recommendationsError.value = 'Не удалось загрузить рекомендации сезонов';
+      } finally {
+        recommendationsLoading.value = false;
+        if (promise && recommendationsInFlight === promise) {
+          recommendationsInFlight = null;
+        }
+      }
+    })();
+    recommendationsInFlight = promise;
+    return promise;
+  }
+
   async function inspectItem(item: CatalogItem): Promise<void> {
     const token = ++inspectSeq;
     const isNewTitle = selectedId.value !== item.id;
@@ -503,6 +560,12 @@ export const useCatalogStore = defineStore('catalog', () => {
     hasSearched,
     items,
     statuses,
+    recommendations,
+    recommendationSeasons,
+    recommendationsLoading,
+    recommendationsError,
+    recommendationsLoaded,
+    selectedRecSeason,
     selectedId,
     catalogPane,
     selectedSeason,
@@ -519,6 +582,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     ...torrent,
     ...kinopoiskMirrors,
     runSearch,
+    loadRecommendations,
     inspectItem,
     ensureMatchingDetailsForSnapshot,
     getCachedVideos,

@@ -35,6 +35,8 @@ export type ActorWorkload = NonNullArrays<components['schemas']['ActorWorkload']
 export type SystemHealth = NonNullArrays<components['schemas']['SystemHealthOutputBody']>;
 export type CatalogItem = NonNullArrays<components['schemas']['CatalogItem']>;
 export type CatalogDetails = NonNullArrays<components['schemas']['CatalogDetails']>;
+export type SeasonWindow = components['schemas']['SeasonWindow'];
+export type RecommendationsResponse = NonNullArrays<components['schemas']['RecommendationsResponse']>;
 export type SubtitleTrack = components['schemas']['SubtitleTrack'];
 export type SearchResponse = NonNullArrays<components['schemas']['SearchResponse']>;
 export type SubtitlesResponse = NonNullArrays<components['schemas']['SubtitlesResponse']>;
@@ -101,6 +103,16 @@ export function normalizeSearchResponse(raw: components['schemas']['SearchRespon
   return {
     items: (raw.items || []).map(normalizeCatalogItem),
     statuses: raw.statuses || [],
+  };
+}
+
+export function normalizeRecommendationsResponse(
+  raw: components['schemas']['RecommendationsResponse']
+): RecommendationsResponse {
+  return {
+    seasons: raw.seasons || [],
+    items: (raw.items || []).map(normalizeCatalogItem),
+    status: raw.status,
   };
 }
 

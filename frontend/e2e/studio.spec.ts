@@ -44,6 +44,17 @@ async function stubExternalCatalog(page: Page): Promise<void> {
       body: JSON.stringify({ items: [], statuses: [] }),
     });
   });
+  await page.route('**/api/catalog/recommendations*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        seasons: [],
+        items: [],
+        status: { provider: 'recommendations', ok: true, cached: false, latency_ms: 0, count: 0 },
+      }),
+    });
+  });
 }
 
 test.describe('DubDesk Studio binary E2E smoke', () => {

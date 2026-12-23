@@ -88,6 +88,7 @@ type Service struct {
 	detailsEnricher  DetailsEnricher
 	bestSubsFetcher  BestSubtitlesFetcher
 	subExtraSearcher SubtitleExtraSearcher
+	seasonalRec      SeasonalRecommender
 
 	searchMu       sync.Mutex
 	searchMem      map[string]cachedSearchEntry
@@ -97,6 +98,7 @@ type Service struct {
 	subsSF    *ttlSingleflight[SubtitlesResponse]
 	videosSF  *ttlSingleflight[VideosResponse]
 	charsSF   *ttlSingleflight[CharacterSearchResponse]
+	recSF     *ttlSingleflight[RecommendationsResponse]
 }
 
 type cachedSearchEntry struct {
@@ -126,6 +128,7 @@ func NewService(cache *Cache, limiter *HostLimiter, providers ...CatalogProvider
 		subsSF:         newTTLSingleflight[SubtitlesResponse](128),
 		videosSF:       newTTLSingleflight[VideosResponse](128),
 		charsSF:        newTTLSingleflight[CharacterSearchResponse](128),
+		recSF:          newTTLSingleflight[RecommendationsResponse](16),
 	}
 }
 
@@ -144,6 +147,7 @@ func (s *Service) SetBestSubtitlesFetcher(b BestSubtitlesFetcher) { s.bestSubsFe
 func (s *Service) SetSubtitleExtraSearcher(x SubtitleExtraSearcher) {
 	s.subExtraSearcher = x
 }
+func (s *Service) SetSeasonalRecommender(r SeasonalRecommender) { s.seasonalRec = r }
 
 func cloneSearchResponseCached(resp SearchResponse) SearchResponse {
 	items := make([]CatalogItem, len(resp.Items))
@@ -356,7 +360,7 @@ func (s *Service) Details(ctx context.Context, providerName, externalID string) 
 		return nil, fmt.Errorf("catalog: unknown provider %q", providerName)
 	}
 
-	cacheKey := fmt.Sprintf("details:v3:%s:%s", prov.Name(), externalID)
+	cacheKey := fmt.Sprintf("details:v4:%s:%s", prov.Name(), externalID)
 	det, _, err := s.detailsSF.Do(
 		ctx,
 		cacheKey,
@@ -724,6 +728,128 @@ func (s *Service) SearchCharacters(ctx context.Context, q CharacterSearchQuery) 
 	)
 	if err != nil {
 		return CharacterSearchResponse{Characters: []CharacterSearchResult{}, Warning: err.Error()}
+	}
+	return resp
+}
+
+// Recommendations returns recently completed anime from the previous count broadcast seasons.
+func (s *Service) Recommendations(ctx context.Context, seasonsCount, limit int) RecommendationsResponse {
+	if seasonsCount <= 0 {
+		seasonsCount = 3
+	}
+	if seasonsCount > 4 {
+		seasonsCount = 4
+	}
+	if limit <= 0 {
+		limit = 24
+	}
+	if limit > 40 {
+		limit = 40
+	}
+
+	windows := RecentCompletedAnimeSeasons(time.Now().UTC(), seasonsCount)
+	if s.seasonalRec == nil {
+		return RecommendationsResponse{
+			Seasons: windows,
+			Items:   []CatalogItem{},
+			Status: ProviderStatus{
+				Provider: "recommendations",
+				OK:       true,
+				Count:    0,
+			},
+		}
+	}
+
+	keys := make([]string, len(windows))
+	for i, w := range windows {
+		keys[i] = w.Key
+	}
+	cacheKey := fmt.Sprintf("rec:v1:%s:%d", strings.Join(keys, ","), limit)
+
+	cloneCached := func(resp RecommendationsResponse) RecommendationsResponse {
+		items := make([]CatalogItem, len(resp.Items))
+		copy(items, resp.Items)
+		seasons := make([]SeasonWindow, len(resp.Seasons))
+		copy(seasons, resp.Seasons)
+		st := resp.Status
+		if st.OK && len(items) > 0 {
+			st.Cached = true
+		}
+		return RecommendationsResponse{Seasons: seasons, Items: items, Status: st}
+	}
+
+	resp, cachedHit, err := s.recSF.Do(
+		ctx,
+		cacheKey,
+		s.cache != nil,
+		15*time.Minute,
+		func(r RecommendationsResponse) bool { return len(r.Items) > 0 },
+		func(fctx context.Context) (RecommendationsResponse, error) {
+			started := time.Now()
+			var cached RecommendationsResponse
+			if s.cache != nil && s.cache.Get(fctx, cacheKey, &cached) && len(cached.Items) > 0 {
+				cached.Status.Cached = true
+				cached.Status.LatencyMs = time.Since(started).Milliseconds()
+				if cached.Seasons == nil {
+					cached.Seasons = windows
+				}
+				return cloneCached(cached), nil
+			}
+
+			rctx, cancel := context.WithTimeout(fctx, 7*time.Second)
+			defer cancel()
+			items, rerr := s.seasonalRec.RecentCompletedAnime(rctx, windows, limit)
+			if rerr != nil {
+				return RecommendationsResponse{
+					Seasons: windows,
+					Items:   []CatalogItem{},
+					Status: ProviderStatus{
+						Provider:  "recommendations",
+						OK:        false,
+						LatencyMs: time.Since(started).Milliseconds(),
+						Error:     rerr.Error(),
+						Count:     0,
+					},
+				}, nil
+			}
+			if items == nil {
+				items = []CatalogItem{}
+			}
+			out := RecommendationsResponse{
+				Seasons: windows,
+				Items:   items,
+				Status: ProviderStatus{
+					Provider:  "recommendations",
+					OK:        true,
+					LatencyMs: time.Since(started).Milliseconds(),
+					Count:     len(items),
+				},
+			}
+			if s.cache != nil && len(items) > 0 {
+				s.cache.Set(fctx, cacheKey, "recommendations", out, 2*time.Hour)
+			}
+			return out, nil
+		},
+	)
+	if err != nil {
+		return RecommendationsResponse{
+			Seasons: windows,
+			Items:   []CatalogItem{},
+			Status: ProviderStatus{
+				Provider: "recommendations",
+				OK:       false,
+				Error:    err.Error(),
+			},
+		}
+	}
+	if resp.Seasons == nil {
+		resp.Seasons = windows
+	}
+	if resp.Items == nil {
+		resp.Items = []CatalogItem{}
+	}
+	if cachedHit {
+		return cloneCached(resp)
 	}
 	return resp
 }

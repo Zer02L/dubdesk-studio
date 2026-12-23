@@ -176,6 +176,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/catalog/recommendations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get recently completed anime recommendations from previous broadcast seasons */
+        get: operations["get-catalog-recommendations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/catalog/search": {
         parameters: {
             query?: never;
@@ -1095,8 +1112,11 @@ export interface components {
             mal_id?: number;
             poster?: string;
             provider: string;
+            released_on?: string;
             score?: string;
             score_sources?: components["schemas"]["CatalogScoreSource"][] | null;
+            season_key?: string;
+            season_label?: string;
             synopsis?: string;
             title_en: string;
             title_ja?: string;
@@ -1766,6 +1786,17 @@ export interface components {
             ok: boolean;
             provider: string;
         };
+        RecommendationsResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/RecommendationsResponse.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["CatalogItem"][] | null;
+            seasons: components["schemas"]["SeasonWindow"][] | null;
+            status: components["schemas"]["ProviderStatus"];
+        };
         RenderJobDTO: {
             /**
              * Format: uri
@@ -1795,6 +1826,13 @@ export interface components {
             readonly $schema?: string;
             items: components["schemas"]["CatalogItem"][] | null;
             statuses: components["schemas"]["ProviderStatus"][] | null;
+        };
+        SeasonWindow: {
+            key: string;
+            label: string;
+            name: string;
+            /** Format: int64 */
+            year: number;
         };
         SessionOutBody: {
             /**
@@ -2600,6 +2638,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KPMirrorStreamResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-catalog-recommendations": {
+        parameters: {
+            query?: {
+                seasons?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecommendationsResponse"];
                 };
             };
             /** @description Error */

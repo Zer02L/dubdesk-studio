@@ -174,13 +174,15 @@ func runMain(cfg mainConfig) error {
 	}
 
 	httpClient := newCatalogHTTPClient()
+	shikiProv := providers.NewShikimori("", httpClient)
+	jikanProv := providers.NewJikan("", httpClient)
 	catSvc := catalog.NewService(
 		catalog.NewCache(db),
 		catalog.NewHostLimiter(),
-		providers.NewShikimori("", httpClient),
+		shikiProv,
 		providers.NewAniLibria("", "", httpClient),
 		providers.NewYummyAnimeCatalog("", httpClient),
-		providers.NewJikan("", httpClient),
+		jikanProv,
 		providers.NewCinemeta("", httpClient),
 		providers.NewOpenSubtitles("", "", httpClient),
 	)
@@ -202,6 +204,7 @@ func runMain(cfg mainConfig) error {
 	catSvc.SetDetailsEnricher(detEnrich)
 	catSvc.SetBestSubtitlesFetcher(subDisc)
 	catSvc.SetSubtitleExtraSearcher(subDisc)
+	catSvc.SetSeasonalRecommender(providers.NewSeasonalRecommender(shikiProv, jikanProv))
 
 	if extProvs, perr := providers.LoadManifestProviders(filepath.Join(cfg.absDataDir, "providers"), httpClient); perr == nil {
 		for _, p := range extProvs {

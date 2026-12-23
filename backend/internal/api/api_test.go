@@ -1289,3 +1289,26 @@ func TestUnattributedSRTImportAndVoiceSampleGuard(t *testing.T) {
 		t.Fatalf("expected 422 on legacy round-robin voice sample, got %d", vsRes.StatusCode)
 	}
 }
+
+func TestCatalogRecommendationsEndpoint(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	res, err := http.Get(ts.URL + "/api/catalog/recommendations?seasons=3&limit=12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK from recommendations endpoint, got %d", res.StatusCode)
+	}
+	var payload catalog.RecommendationsResponse
+	if err := json.NewDecoder(res.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode recommendations response: %v", err)
+	}
+	if len(payload.Seasons) != 3 || payload.Items == nil || !payload.Status.OK {
+		t.Fatalf("unexpected recommendations payload: %+v", payload)
+	}
+}

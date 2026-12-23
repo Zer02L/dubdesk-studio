@@ -237,11 +237,12 @@ describe('Responsive timeline, modal, catalog master-detail & cue CRUD regressio
     app.unmount();
   });
 
-  it('switches CatalogView mobile master-detail pane on inspect and returns on back click', async () => {
+  it('switches CatalogView full-width list and details panes on inspect and returns on back click', async () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const catalogStore = useCatalogStore();
     catalogStore.hasSearched = true;
+    catalogStore.recommendationsLoaded = true;
     catalogStore.items = [
       {
         id: 'shikimori:1',
@@ -253,6 +254,10 @@ describe('Responsive timeline, modal, catalog master-detail & cue CRUD regressio
         episodes_count: 26,
       },
     ];
+    catalogStore.statuses = [
+      { provider: 'shikimori', ok: true, cached: false, latency_ms: 120, count: 1 },
+      { provider: 'jikan', ok: false, cached: false, latency_ms: 500, count: 0 },
+    ];
     vi.spyOn(catalogStore, 'inspectItem').mockResolvedValue();
 
     const mountEl = document.createElement('div');
@@ -262,15 +267,17 @@ describe('Responsive timeline, modal, catalog master-detail & cue CRUD regressio
     app.mount(mountEl);
     await nextTick();
 
+    const listPane = mountEl.querySelector('[data-testid="catalog-list-pane"]');
+    const detailsPane = mountEl.querySelector('[data-testid="catalog-details-pane"]');
+    expect(listPane?.className).toContain('lg:col-span-12');
+    expect(detailsPane?.className).toContain('hidden');
+    expect(mountEl.textContent).not.toContain('shikimori · 1');
+    expect(mountEl.textContent).not.toContain('jikan · 0');
+
     const itemBtn = mountEl.querySelector(
       'button[title="Открыть серии, потоки и персонажей"]'
     ) as HTMLButtonElement | null;
     expect(itemBtn).not.toBeNull();
-
-    const listPane = itemBtn?.closest('.lg\\:col-span-4');
-    const detailsPane = mountEl.querySelector('.lg\\:col-span-8');
-    expect(listPane?.className).toContain('flex');
-    expect(detailsPane?.className).toContain('hidden');
 
     itemBtn?.click();
     await nextTick();
@@ -285,8 +292,82 @@ describe('Responsive timeline, modal, catalog master-detail & cue CRUD regressio
     backBtn?.click();
     await nextTick();
     expect(listPane?.className).toContain('flex');
+    expect(listPane?.className).toContain('lg:col-span-12');
     expect(detailsPane?.className).toContain('hidden');
-    expect(detailsPane?.className).toContain('lg:col-span-8');
+
+    app.unmount();
+  });
+
+  it('loads seasonal recommendations ribbon, filters by season pill, and opens title details on click', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const catalogStore = useCatalogStore();
+    catalogStore.hasSearched = true;
+    vi.spyOn(apiClient, 'GET').mockImplementation((async (path: string) => {
+      if (path === '/api/catalog/recommendations') {
+        return {
+          data: {
+            seasons: [
+              { key: 'summer_2026', label: 'Лето 2026', year: 2026, name: 'summer' },
+              { key: 'spring_2026', label: 'Весна 2026', year: 2026, name: 'spring' },
+              { key: 'winter_2026', label: 'Зима 2026', year: 2026, name: 'winter' },
+            ],
+            items: [
+              {
+                id: 'shikimori:61316',
+                provider: 'shikimori',
+                mal_id: 61316,
+                title_en: 'Re:Zero 4',
+                title_ru: 'Re:Zero 4',
+                type: 'anime',
+                episodes_count: 19,
+                score: '9.04',
+                season_key: 'spring_2026',
+                season_label: 'Весна 2026',
+              },
+              {
+                id: 'shikimori:59978',
+                provider: 'shikimori',
+                mal_id: 59978,
+                title_en: 'Frieren 2',
+                title_ru: 'Фрирен 2',
+                type: 'anime',
+                episodes_count: 10,
+                score: '8.83',
+                season_key: 'winter_2026',
+                season_label: 'Зима 2026',
+              },
+            ],
+            status: { provider: 'recommendations', ok: true, cached: false, latency_ms: 40, count: 2 },
+          },
+          error: undefined,
+        };
+      }
+      return { data: undefined, error: undefined };
+    }) as typeof apiClient.GET);
+    const inspectSpy = vi.spyOn(catalogStore, 'inspectItem').mockResolvedValue();
+
+    const mountEl = document.createElement('div');
+    document.body.appendChild(mountEl);
+    const app = createApp(CatalogView);
+    app.use(pinia);
+    app.mount(mountEl);
+
+    await vi.waitFor(() => {
+      expect(mountEl.querySelectorAll('[data-testid="recommendation-card"]').length).toBe(2);
+    });
+
+    const winterBtn = Array.from(mountEl.querySelectorAll('button')).find((b) => b.textContent?.includes('Зима 2026'));
+    expect(winterBtn).toBeTruthy();
+    winterBtn?.click();
+    await nextTick();
+    expect(mountEl.querySelectorAll('[data-testid="recommendation-card"]').length).toBe(1);
+    expect(mountEl.querySelector('[data-testid="recommendation-card"]')?.textContent).toContain('Фрирен 2');
+
+    (mountEl.querySelector('[data-testid="recommendation-card"]') as HTMLButtonElement).click();
+    await nextTick();
+    expect(inspectSpy).toHaveBeenCalledTimes(1);
+    expect(catalogStore.catalogPane).toBe('details');
 
     app.unmount();
   });
@@ -296,6 +377,7 @@ describe('Responsive timeline, modal, catalog master-detail & cue CRUD regressio
     setActivePinia(pinia);
     const catalogStore = useCatalogStore();
     catalogStore.hasSearched = true;
+    catalogStore.recommendationsLoaded = true;
     const item = {
       id: 'shikimori:1',
       provider: 'shikimori',
@@ -425,6 +507,7 @@ describe('Responsive timeline, modal, catalog master-detail & cue CRUD regressio
     await nextTick();
 
     const epSelect = mountEl.querySelector('select[aria-label="Серия"]') as HTMLSelectElement | null;
+    expect(mountEl.querySelector('select[aria-label="Сезон"]')).toBeNull();
     expect(epSelect).not.toBeNull();
     expect(Array.from(epSelect!.options).map((o) => o.value)).toEqual(['1', '2', '3', '4']);
     appWithCount.unmount();

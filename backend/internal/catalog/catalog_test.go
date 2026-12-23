@@ -426,3 +426,74 @@ func TestDetailsSingleflightDeduplication(t *testing.T) {
 		t.Fatalf("unexpected call count %d", prov.calls)
 	}
 }
+
+type stubSeasonalRecommender struct {
+	calls atomic.Int32
+	items []catalog.CatalogItem
+	err   error
+}
+
+func (s *stubSeasonalRecommender) RecentCompletedAnime(_ context.Context, _ []catalog.SeasonWindow, _ int) ([]catalog.CatalogItem, error) {
+	s.calls.Add(1)
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.items, nil
+}
+
+func TestRecentCompletedAnimeSeasonsAndRecommendations(t *testing.T) {
+	// Q4 rollover: Dec 2026 -> Summer, Spring, Winter 2026
+	q4 := catalog.RecentCompletedAnimeSeasons(time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC), 3)
+	wantQ4 := []string{"summer_2026", "spring_2026", "winter_2026"}
+	if len(q4) != len(wantQ4) {
+		t.Fatalf("expected %d Q4 windows, got %+v", len(wantQ4), q4)
+	}
+	for i, key := range wantQ4 {
+		if q4[i].Key != key {
+			t.Fatalf("Q4[%d].Key = %q, want %q", i, q4[i].Key, key)
+		}
+	}
+
+	// Q1 rollover across year boundary: Feb 2026 -> Fall, Summer, Spring 2025
+	q1 := catalog.RecentCompletedAnimeSeasons(time.Date(2026, time.February, 10, 0, 0, 0, 0, time.UTC), 3)
+	wantQ1 := []string{"fall_2025", "summer_2025", "spring_2025"}
+	for i, key := range wantQ1 {
+		if q1[i].Key != key {
+			t.Fatalf("Q1[%d].Key = %q, want %q", i, q1[i].Key, key)
+		}
+	}
+
+	// Empty recommender fallback returns non-nil empty slice and valid windows.
+	emptySvc := catalog.NewService(nil, catalog.NewHostLimiter())
+	emptyResp := emptySvc.Recommendations(context.Background(), 3, 12)
+	if emptyResp.Items == nil || len(emptyResp.Items) != 0 || len(emptyResp.Seasons) != 3 || !emptyResp.Status.OK {
+		t.Fatalf("unexpected empty recommendations response: %+v", emptyResp)
+	}
+
+	// Caching via SQLite-backed store (nil-safe check: use temp DB).
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "rec.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	rec := &stubSeasonalRecommender{
+		items: []catalog.CatalogItem{
+			{ID: "shikimori:1", Provider: "shikimori", TitleRu: "Фрирен 2", Type: "anime", Score: "8.83", SeasonKey: "winter_2026", SeasonLabel: "Зима 2026"},
+		},
+	}
+	svc := catalog.NewService(catalog.NewCache(db), catalog.NewHostLimiter())
+	svc.SetSeasonalRecommender(rec)
+
+	first := svc.Recommendations(context.Background(), 3, 24)
+	if len(first.Items) != 1 || first.Status.Cached || !first.Status.OK {
+		t.Fatalf("unexpected first recommendations response: %+v", first)
+	}
+	second := svc.Recommendations(context.Background(), 3, 24)
+	if len(second.Items) != 1 || !second.Status.Cached || !second.Status.OK {
+		t.Fatalf("expected cached second recommendations response, got %+v", second)
+	}
+	if rec.calls.Load() != 1 {
+		t.Fatalf("expected recommender called once due to cache, got %d", rec.calls.Load())
+	}
+}

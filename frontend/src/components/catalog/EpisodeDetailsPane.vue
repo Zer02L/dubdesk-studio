@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { ArrowLeft, ArrowRight, Film, Loader2, Play, Subtitles, Tv, Users } from '@lucide/vue';
 import { proxiedImageUrl, type CatalogDetails } from '../../api/client';
 import EpisodeCharactersTab from './EpisodeCharactersTab.vue';
@@ -64,19 +65,49 @@ const {
   emitGoToCasting: () => emit('go-to-casting'),
   emitAppliedToStudio: () => emit('applied-to-studio'),
 });
+
+const primaryScoreBadge = computed(() => {
+  const cur = item.value;
+  if (!cur) return '';
+  if (cur.score_sources && cur.score_sources.length > 0) return cur.score_sources[0].score;
+  return cur.score || '';
+});
+
+const metadataTooltip = computed(() => {
+  const cur = item.value;
+  if (!cur) return '';
+  const parts: string[] = [];
+  if (cur.score_sources?.length) {
+    parts.push(...cur.score_sources.map((s) => `${s.label}: ${s.score}`));
+  }
+  if (cur.mal_id) parts.push(`MAL #${cur.mal_id}`);
+  if (cur.anidb_id) parts.push(`AniDB #${cur.anidb_id}`);
+  if (cur.imdb_id) parts.push(`IMDb ${cur.imdb_id}`);
+  if (cur.anilibria_id) parts.push(`AniLibria #${cur.anilibria_id}`);
+  return parts.join(' · ');
+});
 </script>
 
 <template>
   <section class="flex h-full min-h-0 flex-col overflow-hidden bg-canvas text-xs">
-    <div v-if="showBackButton" class="flex shrink-0 items-center border-b border-hairline bg-surface px-3 py-2">
-      <button
-        type="button"
-        class="inline-flex items-center gap-1.5 rounded border border-hairline bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-amber/60"
-        @click="emit('back')"
-      >
-        <ArrowLeft class="h-3.5 w-3.5 text-amber" />
-        <span>К общему каталогу</span>
-      </button>
+    <div
+      v-if="showBackButton"
+      class="flex shrink-0 items-center justify-between gap-2 border-b border-hairline bg-surface px-3 py-2 sm:px-4"
+    >
+      <div class="flex min-w-0 items-center gap-2">
+        <button
+          type="button"
+          class="inline-flex shrink-0 items-center gap-1.5 rounded border border-hairline bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink transition-colors hover:border-amber/60"
+          @click="emit('back')"
+        >
+          <ArrowLeft class="h-3.5 w-3.5 text-amber" />
+          <span>К общему каталогу</span>
+        </button>
+        <span v-if="item" class="truncate text-[11px] text-ink-muted">
+          {{ item.title_ru || item.title_en }}
+          <span class="font-mono-tabular text-ink-subtle"> · {{ selectionTag }}</span>
+        </span>
+      </div>
     </div>
 
     <div v-if="props.loading" class="flex flex-1 items-center justify-center gap-2 p-6 text-ink-muted">
@@ -146,29 +177,26 @@ const {
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center gap-1.5 font-mono-tabular text-xs text-ink-muted">
-              <span
-                v-for="src in item.score_sources || []"
-                :key="src.source"
-                class="rounded bg-amber/15 px-1.5 py-0.5 font-bold text-amber"
-              >
-                ★ {{ src.score }} · {{ src.label }}
+            <div
+              class="flex flex-wrap items-center gap-1.5 font-mono-tabular text-xs text-ink-muted"
+              :title="metadataTooltip || undefined"
+            >
+              <span v-if="primaryScoreBadge" class="rounded bg-amber/15 px-2 py-0.5 font-bold text-amber">
+                ★ {{ primaryScoreBadge }}
               </span>
               <span
-                v-if="(!item.score_sources || item.score_sources.length === 0) && item.score"
-                class="rounded bg-amber/15 px-1.5 py-0.5 font-bold text-amber"
+                v-if="item.season_label"
+                class="rounded bg-teal/15 px-2 py-0.5 font-sans text-[11px] font-medium text-teal"
               >
-                ★ {{ item.score }}
+                {{ item.season_label }}
               </span>
-              <span v-if="item.mal_id" class="rounded bg-elevated px-1.5 py-0.5">MAL #{{ item.mal_id }}</span>
-              <span v-if="item.anidb_id" class="rounded bg-elevated px-1.5 py-0.5 text-teal"
-                >AniDB #{{ item.anidb_id }}</span
+              <span v-if="item.year" class="rounded bg-elevated px-2 py-0.5">{{ item.year }}</span>
+              <span
+                v-if="!isMovie && (item.episodes_count || episodes.length > 0)"
+                class="rounded bg-elevated px-2 py-0.5"
               >
-              <span v-if="item.imdb_id" class="rounded bg-elevated px-1.5 py-0.5">IMDb {{ item.imdb_id }}</span>
-              <span v-if="item.anilibria_id" class="rounded bg-teal/15 px-1.5 py-0.5 text-teal"
-                >AniLibria #{{ item.anilibria_id }}</span
-              >
-              <span v-if="item.year" class="rounded bg-elevated px-1.5 py-0.5">{{ item.year }}</span>
+                {{ item.episodes_count || episodes.length }} эп.
+              </span>
             </div>
 
             <p v-if="item.synopsis" class="line-clamp-2 text-xs leading-relaxed text-ink-muted">
@@ -203,13 +231,12 @@ const {
           </div>
 
           <div v-if="!isMovie" class="flex items-center gap-1.5 font-mono-tabular text-xs">
-            <label class="flex items-center gap-1 text-ink-muted">
+            <label v-if="seasons.length > 1" class="flex items-center gap-1 text-ink-muted">
               <span>Сезон</span>
               <select
                 v-model.number="selectedSeason"
-                :disabled="seasons.length <= 1"
                 aria-label="Сезон"
-                class="w-14 rounded border border-hairline bg-elevated px-1.5 py-0.5 text-center text-ink disabled:cursor-default disabled:opacity-75"
+                class="w-14 rounded border border-hairline bg-elevated px-1.5 py-0.5 text-center text-ink"
                 @change="selectSeason(selectedSeason)"
               >
                 <option v-for="s in seasons" :key="s" :value="s">
